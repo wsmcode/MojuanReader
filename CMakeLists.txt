@@ -27,6 +27,8 @@ set(MOJUAN_DATA_SOURCES
     src/data/OrganizationDao.cpp
     src/app/AppSettings.h
     src/app/AppSettings.cpp
+    src/app/LibraryPaths.h
+    src/app/LibraryPaths.cpp
 )
 
 qt_add_executable(MojuanReader WIN32

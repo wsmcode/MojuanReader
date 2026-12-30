@@ -1003,6 +1003,7 @@ void DataTests::appSettingsDefaults()
     QCOMPARE(s.fileTransferRule(), QStringLiteral("copy"));
     QCOMPARE(s.zipEncoding(), QStringLiteral("auto"));
     QCOMPARE(s.privacyMode(), false);
+    QVERIFY(s.libraryRoot().isEmpty());   // 还没在位置选择里确认过
     QVERIFY(!s.windowGeometry().isValid());
     QCOMPARE(s.windowMaximized(), false);
 
@@ -1141,6 +1142,7 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
         s.setFileTransferRule(QStringLiteral("link"));
         s.setZipEncoding(QStringLiteral("gbk"));
         s.setPrivacyMode(true);
+        s.setLibraryRoot(QStringLiteral("F:/my/TestLibrary"));
         s.setWindowGeometry(QRect(100, 120, 1280, 800));
         s.setWindowMaximized(true);
         s.sync();
@@ -1160,6 +1162,7 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
         QCOMPARE(s.fileTransferRule(), QStringLiteral("link"));
         QCOMPARE(s.zipEncoding(), QStringLiteral("gbk"));
         QCOMPARE(s.privacyMode(), true);
+        QCOMPARE(s.libraryRoot(), QStringLiteral("F:/my/TestLibrary"));
         QCOMPARE(s.windowGeometry(), QRect(100, 120, 1280, 800));
         QCOMPARE(s.windowMaximized(), true);
     }

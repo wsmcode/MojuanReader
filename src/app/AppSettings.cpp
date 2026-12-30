@@ -17,6 +17,7 @@ const QString kMaxWindows = QStringLiteral("reading/maxWindows");
 const QString kFileTransferRule = QStringLiteral("import/fileTransferRule");
 const QString kZipEncoding = QStringLiteral("import/zipEncoding");
 const QString kPrivacyMode = QStringLiteral("privacy/mode");
+const QString kLibraryRoot = QStringLiteral("library/root");
 const QString kWindowGeometry = QStringLiteral("window/geometry");
 const QString kWindowMaximized = QStringLiteral("window/maximized");
 
@@ -278,6 +279,18 @@ bool AppSettings::privacyMode() const
 void AppSettings::setPrivacyMode(bool enabled)
 {
     setRawIfChanged(kPrivacyMode, enabled);
+}
+
+// ---- 书库位置 ----
+
+QString AppSettings::libraryRoot() const
+{
+    return m_settings->value(kLibraryRoot, QString()).toString().trimmed();
+}
+
+void AppSettings::setLibraryRoot(const QString &path)
+{
+    setRawIfChanged(kLibraryRoot, path.trimmed());
 }
 
 // ---- 窗口 ----

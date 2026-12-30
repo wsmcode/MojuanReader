@@ -1,11 +1,12 @@
 #include "Database.h"
 
+#include "app/LibraryPaths.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QStandardPaths>
 #include <QStringList>
 #include <QUuid>
 
@@ -35,10 +36,8 @@ Database::~Database()
 
 QString Database::defaultPath()
 {
-    // 标准用户数据目录：Windows 下是 %APPDATA%\<Organization>\<Application>\
-    // main.cpp 里设置了 organization = "Mojuan"、application = "MojuanReader"
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    return QDir(dir).filePath(QStringLiteral("mojuan.db"));
+    // 默认正式库路径（开发期在 F:/my/MojuanReader-data，不再默认写到 C 盘 AppData）
+    return LibraryPaths::databasePath(LibraryPaths::mainRoot());
 }
 
 bool Database::open(QString *error)

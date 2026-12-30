@@ -86,6 +86,10 @@ public:
     bool privacyMode() const;                    // 默认 false
     void setPrivacyMode(bool enabled);
 
+    // ---- 书库位置（为空表示用户还没在首次启动弹窗里选过） ----
+    QString libraryRoot() const;
+    void setLibraryRoot(const QString &path);
+
     // ---- 窗口状态（键名沿用旧版，兼容已保存的配置） ----
     QRect windowGeometry() const;                // 默认 QRect()
     void setWindowGeometry(const QRect &rect);

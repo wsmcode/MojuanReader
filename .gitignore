@@ -32,3 +32,12 @@ CMakeLists.txt.user*
 # Windows 杂项
 Thumbs.db
 desktop.ini
+
+# 测试资源 / 测试书库：绝不提交到 GitHub（实际放在仓库外 F:\my\MojuanReader-testdata）
+testdata/
+*.testdata/
+MojuanReader-testdata/
+MojuanReader-data/
+*.cbz
+*.cbr
+*.zip
