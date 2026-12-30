@@ -7,6 +7,7 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QCoreApplication>
+#include <QCursor>
 #include <QGuiApplication>
 #include <QMoveEvent>
 #include <QPainter>
@@ -260,10 +261,10 @@ void FramelessWindow::updateCardLayout()
     } else if (const QScreen *scr = screen()) {
         const QRect avail = scr->availableGeometry();
         const QRect g = geometry();
-        if (g.left() - avail.left() <= 2)    left = 0;
-        if (avail.right() - g.right() <= 2)  right = 0;
-        if (g.top() - avail.top() <= 2)      top = 0;
-        if (avail.bottom() - g.bottom() <= 2) bottom = 0;
+        if (qAbs(g.left() - avail.left()) <= 1)    left = 0;
+        if (qAbs(avail.right() - g.right()) <= 1)  right = 0;
+        if (qAbs(g.top() - avail.top()) <= 1)      top = 0;
+        if (qAbs(avail.bottom() - g.bottom()) <= 1) bottom = 0;
     }
 
     const QRect card(left, top, width() - left - right, height() - top - bottom);
@@ -299,6 +300,72 @@ void FramelessWindow::updateCardLayout()
     m_shadowDpr = dpr;
     update();                    // 重绘卡片和阴影
     updateTitleBarBackdrop();    // 标题栏宽度 / 位置变了，毛玻璃快照要重抓
+}
+
+void FramelessWindow::beginDragFromMaximized()
+{
+#ifdef Q_OS_WIN
+    const HWND hwnd = reinterpret_cast<HWND>(winId());
+
+    // 1) 还原成普通窗口，并把卡片布局算到还原后的位置大小
+    showNormal();
+    updateCardLayout();
+
+    const QPoint cur = QCursor::pos();   // 逻辑坐标
+
+    auto placeForCursor = [&](const QPoint &cur) {
+        // 让光标落在“可见标题栏”的同一相对位置：
+        // 竖直保持原来的像素偏移（标题栏高度不变，光标不会跳），
+        // 水平按卡片宽度等比缩放（和系统比例算法一致，只是按可见卡片算，不含阴影边距）
+        const qreal relX = m_maxDragCardWidth > 0
+                ? qreal(m_maxDragGrab.x()) / m_maxDragCardWidth : 0.0;
+        QPoint windowPos(cur.x() - qRound(relX * m_cardRect.width()) - m_cardRect.left(),
+                         cur.y() - m_maxDragGrab.y() - m_cardRect.top());
+
+        // 别把“可见卡片”拖出工作区（透明阴影边距临时伸到屏幕外没关系）
+        if (const QScreen *scr = screen()) {
+            const QRect avail = scr->availableGeometry();
+            const int loX = avail.left() - m_cardRect.left();
+            const int hiX = avail.right() - m_cardRect.width() + 1 - m_cardRect.left();
+            const int loY = avail.top() - m_cardRect.top();
+            const int hiY = avail.bottom() - m_cardRect.height() + 1 - m_cardRect.top();
+            if (loX <= hiX)
+                windowPos.setX(qBound(loX, windowPos.x(), hiX));
+            if (loY <= hiY)
+                windowPos.setY(qBound(loY, windowPos.y(), hiY));
+
+            // 避开“贴边判定带”：updateCardLayout 会把贴屏幕边那一侧的阴影边距收掉。
+            // 还原瞬间窗口若正好压在判定带上，卡片会被再挪 18px、光标又对不上；
+            // 轻轻推到判定带外侧 2px（只是透明边距探出屏幕）布局就保持稳定
+            if (qAbs(windowPos.x() - avail.left()) <= 1)
+                windowPos.setX(avail.left() - 2);
+            if (qAbs(windowPos.y() - avail.top()) <= 1)
+                windowPos.setY(avail.top() - 2);
+            if (qAbs(windowPos.x() + width() - 1 - avail.right()) <= 1)
+                windowPos.setX(avail.right() + 2 - width() + 1);
+            if (qAbs(windowPos.y() + height() - 1 - avail.bottom()) <= 1)
+                windowPos.setY(avail.bottom() + 2 - height() + 1);
+        }
+        move(windowPos);
+    };
+
+    placeForCursor(cur);
+
+    // 4) 交回系统原生移动循环：后续跟手拖动 + 拖到屏幕边 Aero Snap 都由系统接管。
+    //    原生循环会以“队列里最早的那条鼠标移动消息”为锚点，所以先清掉旧的鼠标移动消息，
+    //    再按最新光标位置补正一次窗口位置，这样循环接管时光标仍在标题栏同一位置
+    MSG m;
+    while (PeekMessageW(&m, nullptr, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE)) {}
+    while (PeekMessageW(&m, nullptr, WM_NCMOUSEMOVE, WM_NCMOUSEMOVE, PM_REMOVE)) {}
+    const QPoint cur2 = QCursor::pos();
+    if (cur2 != cur)
+        placeForCursor(cur2);
+
+    POINT pt;
+    GetCursorPos(&pt);
+    ReleaseCapture();
+    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(pt.x, pt.y));
+#endif
 }
 
 void FramelessWindow::rebuildShadow()
@@ -350,6 +417,52 @@ bool FramelessWindow::nativeEvent(const QByteArray &eventType, void *message, qi
         // 实测本窗口（无 WS_CAPTION）最大化时窗口矩形正好等于屏幕可用区域，
         // 不需要像带系统标题栏的窗口那样再往里缩一圈
         if (msg->message == WM_NCCALCSIZE && msg->wParam) {
+            *result = 0;
+            return true;
+        }
+
+        // ---------- 最大化时按住标题栏：自己处理“还原 + 拖动” ----------
+        // 不交给系统默认处理：系统按“窗口矩形”算还原位置，而我们的窗口矩形四周有 18px
+        // 透明阴影边距，可见标题栏比窗口矩形低一截，系统会把光标算到标题栏上面去
+        // （看起来就是：一拖，窗口变成普通大小，鼠标却往上跳了一截）。
+        // 做法：按下时先只记住位置并捕获鼠标；真拖出阈值后，自己还原窗口、
+        // 把光标留在可见标题栏的同一位置，再把拖动交回系统原生移动循环（保留 Aero Snap）。
+        if (m_maxDragPending) {
+            if (msg->message == WM_MOUSEMOVE) {
+                POINT pt;
+                GetCursorPos(&pt);
+                const QPoint d = QPoint(pt.x, pt.y) - m_maxDragStartPhys;
+                if (qAbs(d.x()) > GetSystemMetrics(SM_CXDRAG)
+                    || qAbs(d.y()) > GetSystemMetrics(SM_CYDRAG)) {
+                    m_maxDragPending = false;
+                    ReleaseCapture();
+                    beginDragFromMaximized();
+                    *result = 0;
+                    return true;
+                }
+                return true;   // 还没拖出阈值：吞掉移动消息
+            }
+            if (msg->message == WM_LBUTTONUP || msg->message == WM_NCLBUTTONUP) {
+                // 只是点了一下标题栏，没拖动：不还原
+                m_maxDragPending = false;
+                ReleaseCapture();
+                *result = 0;
+                return true;
+            }
+            if (msg->message == WM_CAPTURECHANGED) {
+                m_maxDragPending = false;   // 鼠标捕获被抢走（比如切了窗口），放弃这次等待
+            }
+        }
+
+        if (msg->message == WM_NCLBUTTONDOWN && msg->wParam == HTCAPTION
+            && isMaximized() && m_titleBar) {
+            POINT pt;
+            GetCursorPos(&pt);
+            m_maxDragPending = true;
+            m_maxDragStartPhys = QPoint(pt.x, pt.y);
+            m_maxDragGrab = QCursor::pos() - mapToGlobal(m_cardRect.topLeft());
+            m_maxDragCardWidth = m_cardRect.width();
+            SetCapture(msg->hwnd);
             *result = 0;
             return true;
         }

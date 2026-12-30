@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QPixmap>
+#include <QPoint>
 #include <QWidget>
 
 class QMoveEvent;
@@ -50,6 +51,7 @@ private:
     void initNativeFrame();
     void updateCardLayout();      // 算卡片矩形 / 四个角的圆角半径，同步子控件和阴影
     void rebuildShadow();         // 根据当前卡片生成自绘阴影图
+    void beginDragFromMaximized(); // 最大化时按住标题栏拖动：自己还原并把光标留在标题栏上
     void updateTitleBarBackdrop();
     void rememberNormalGeometry();
     QRect defaultGeometry() const;
@@ -69,4 +71,10 @@ private:
     qreal m_rBL = 0;
     QPixmap m_shadow;            // 自绘阴影（和窗口等大，带 dpr）
     qreal m_shadowDpr = 0;       // 上次生成布局时的 DPI 缩放比，用来判断是否需要重算
+
+    // ---- 最大化时拖动标题栏的“延迟判断”：先按下，拖出阈值才还原 ----
+    bool m_maxDragPending = false;
+    QPoint m_maxDragStartPhys;   // 按下时光标的物理屏幕坐标
+    QPoint m_maxDragGrab;        // 按下点在标题栏（卡片）里的逻辑偏移
+    int m_maxDragCardWidth = 0;  // 最大化时卡片宽度（逻辑像素），用于水平等比缩放
 };
