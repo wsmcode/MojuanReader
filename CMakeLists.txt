@@ -11,6 +11,7 @@ qt_standard_project_setup()
 
 qt_add_executable(MojuanReader WIN32
     src/main.cpp
+    src/ui/CornerPath.h
     src/ui/FramelessWindow.h
     src/ui/FramelessWindow.cpp
     src/ui/TitleBar.h
@@ -20,8 +21,3 @@ qt_add_executable(MojuanReader WIN32
 )
 
 target_link_libraries(MojuanReader PRIVATE Qt6::Widgets)
-
-if (WIN32)
-    # DWM 投影 / 窗口效果
-    target_link_libraries(MojuanReader PRIVATE dwmapi)
-endif()

@@ -1,20 +1,27 @@
 #pragma once
 
+#include <QPixmap>
 #include <QWidget>
 
 class QMoveEvent;
+class QPaintEvent;
 class QScrollArea;
 class TitleBar;
 
 /**
- * 无边框顶层窗口（含毛玻璃吸顶标题栏）：
+ * 无边框圆角顶层窗口（含毛玻璃吸顶标题栏）：
  *  - 去掉系统标题栏和边框（FramelessWindowHint），自带自定义标题栏
+ *  - 圆角 + 柔和阴影：窗口用分层透明（WA_TranslucentBackground）铺满整个窗口矩形，
+ *    自己画一张“圆角纸白卡片”和卡片四周的模糊阴影（Win10 的 DWM 不给分层窗口画投影，
+ *    而 SetWindowRgn / setMask 的圆角是锯齿的，所以走自绘）
+ *  - 普通状态：卡片四周留 kShadowMargin 的透明阴影边距；最大化时卡片铺满工作区、无圆角；
+ *    拖到屏幕边 / 分屏时，贴屏幕的那几边去掉阴影边距（避免露出桌面缝）
  *  - Windows 上用 WM_NCHITTEST 原生命中测试：
  *      标题栏空白区 -> HTCAPTION（系统原生拖动 / 贴边 Aero Snap / 双击最大化 / 右键系统菜单）
- *      窗口四周 8px -> HTLEFT / HTRIGHT / HTTOP / HTBOTTOM / 四个角（系统原生缩放）
+ *      卡片四周 8px -> HTLEFT / HTRIGHT / HTTOP / HTBOTTOM / 四个角（系统原生缩放）
  *  - 补回 WS_THICKFRAME 等样式（Aero Snap 需要），并用 WM_NCCALCSIZE 把客户区铺满窗口
- *  - DWM 系统投影；记录 / 恢复窗口位置大小（适配多显示器与不同 DPI）
- *  - 布局：滚动内容区铺满整个窗口，标题栏浮在最上层（吸顶）；
+ *  - 记录 / 恢复窗口位置大小（适配多显示器与不同 DPI）
+ *  - 布局：滚动内容区铺满整个卡片，标题栏浮在最上层（吸顶）；
  *    滚动时抓取标题栏下方的一条内容 -> 模糊 -> 交给标题栏当底图（毛玻璃）
  */
 class FramelessWindow : public QWidget
@@ -28,6 +35,7 @@ public:
 
 protected:
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
+    void paintEvent(QPaintEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void moveEvent(QMoveEvent *event) override;
@@ -40,6 +48,8 @@ private:
     void applyStyle();
     void syncWindowState();
     void initNativeFrame();
+    void updateCardLayout();      // 算卡片矩形 / 四个角的圆角半径，同步子控件和阴影
+    void rebuildShadow();         // 根据当前卡片生成自绘阴影图
     void updateTitleBarBackdrop();
     void rememberNormalGeometry();
     QRect defaultGeometry() const;
@@ -50,5 +60,13 @@ private:
     TitleBar *m_titleBar = nullptr;
     QScrollArea *m_scroll = nullptr;
     QRect m_normalGeometry;      // 最大化之前的“普通状态”位置大小
-    bool m_nativeReady = false;
+
+    // ---- 圆角卡片与阴影 ----
+    QRect m_cardRect;            // 可见卡片（纸白区域）在窗口内的矩形
+    qreal m_rTL = 0;             // 四个角的圆角半径（逻辑像素）
+    qreal m_rTR = 0;
+    qreal m_rBR = 0;
+    qreal m_rBL = 0;
+    QPixmap m_shadow;            // 自绘阴影（和窗口等大，带 dpr）
+    qreal m_shadowDpr = 0;       // 上次生成布局时的 DPI 缩放比，用来判断是否需要重算
 };

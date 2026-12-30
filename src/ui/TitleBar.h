@@ -27,6 +27,9 @@ public:
     // 毛玻璃底图：内容区正处在标题栏下方那一条的模糊快照
     void setBackdrop(const QImage &backdrop);
 
+    // 标题栏上方两个角的圆角半径（由 FramelessWindow 的卡片圆角决定；0 表示直角）
+    void setCornerRadii(qreal topLeft, qreal topRight);
+
 signals:
     void minimizeRequested();
     void maximizeToggleRequested();
@@ -44,4 +47,6 @@ private:
     QToolButton *m_maxBtn = nullptr;
     QToolButton *m_closeBtn = nullptr;
     QImage m_backdrop;
+    qreal m_radiusTopLeft = 0;
+    qreal m_radiusTopRight = 0;
 };

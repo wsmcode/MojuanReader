@@ -1,5 +1,7 @@
 #include "TitleBar.h"
 
+#include "CornerPath.h"
+
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -72,10 +74,24 @@ void TitleBar::setBackdrop(const QImage &backdrop)
     update();   // 触发重绘
 }
 
+void TitleBar::setCornerRadii(qreal topLeft, qreal topRight)
+{
+    if (qFuzzyCompare(m_radiusTopLeft, topLeft) && qFuzzyCompare(m_radiusTopRight, topRight))
+        return;
+    m_radiusTopLeft = topLeft;
+    m_radiusTopRight = topRight;
+    update();
+}
+
 void TitleBar::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event)
     QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    // 只画在“上面两个角是圆角”的区域内：标题栏是盖在卡片顶部的子控件，
+    // 不裁剪的话它的直角底图 / 蒙层会把卡片上面的圆角重新盖成直角
+    p.setClipPath(roundedPath(QRectF(rect()), m_radiusTopLeft, m_radiusTopRight, 0, 0));
 
     // 1) 底层：内容区下方的模糊快照（没有快照时退回纯纸白）
     if (!m_backdrop.isNull()) {

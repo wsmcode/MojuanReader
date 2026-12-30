@@ -1,13 +1,16 @@
 #include "FramelessWindow.h"
 
+#include "CornerPath.h"
 #include "DemoContent.h"
 #include "TitleBar.h"
 
 #include <QCloseEvent>
+#include <QColor>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QMoveEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QScreen>
@@ -20,14 +23,17 @@
 #include <QWheelEvent>
 
 #ifdef Q_OS_WIN
-#  include <dwmapi.h>
 #  include <windows.h>
 #  include <windowsx.h>
 #endif
 
 namespace {
 
-constexpr int kResizeBorder = 8;   // 四周缩放热区厚度（逻辑像素，随 DPI 自动缩放）
+constexpr int kResizeBorder = 8;    // 四周缩放热区厚度（逻辑像素，随 DPI 自动缩放）
+constexpr int kCornerRadius = 10;   // 窗口圆角半径（逻辑像素）
+constexpr int kShadowMargin = 18;   // 卡片四周留给自绘阴影的透明边距（逻辑像素）
+
+const QColor kPaper(0xf1, 0xef, 0xe8);   // 纸白底色
 
 // ---------- 毛玻璃（快速模糊） ----------
 
@@ -71,9 +77,18 @@ QImage boxBlur3(const QImage &src)
  */
 QImage frostedFrom(const QPixmap &shot)
 {
-    QImage img = shot.toImage().convertToFormat(QImage::Format_ARGB32);
-    if (img.isNull())
-        return img;
+    if (shot.isNull())
+        return QImage();
+
+    // 滚动区自己不再画底色（纸白由 FramelessWindow 的圆角卡片统一画），
+    // 所以抓到的快照里空白处是透明的：先垫一层纸白，再做模糊
+    QImage img(shot.size(), QImage::Format_ARGB32);
+    img.fill(kPaper);
+    {
+        QPainter p(&img);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        p.drawPixmap(img.rect(), shot);   // 快照带 dpr，按目标矩形铺满
+    }
 
     const qreal dpr = shot.devicePixelRatio() > 0 ? shot.devicePixelRatio() : 1.0;
     // 约 8 个逻辑像素压成 1 个像素，滚动时模糊程度在所有 DPI 下观感一致
@@ -95,6 +110,10 @@ FramelessWindow::FramelessWindow(QWidget *parent)
     buildUi();
     applyStyle();
     restoreLastGeometry();
+    // 在窗口第一次显示之前就改好原生样式（去掉 WS_POPUP、补 WS_THICKFRAME）。
+    // 不要等 showEvent 再改：分层透明窗口显示后再 SetWindowPos(SWP_FRAMECHANGED)
+    // 会把 Qt 已经写进分层表面的画面清掉，导致窗口看起来全透明
+    initNativeFrame();
 }
 
 QWidget *FramelessWindow::contentArea() const
@@ -111,8 +130,12 @@ void FramelessWindow::buildUi()
     // 其余两个让它在任务栏里拥有正常窗口行为（最小化/最大化/系统菜单快捷键）
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint
                    | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint);
-    setAttribute(Qt::WA_StyledBackground, true);
-    setMinimumSize(960, 600);
+    // 分层透明窗口（Windows 上对应 WS_EX_LAYERED）：窗口矩形本身透明，
+    // 圆角纸白卡片和四周阴影都由下面的 paintEvent 自己画，圆角边缘才有抗锯齿
+    // （SetWindowRgn / setMask 做出来的圆角是锯齿状的）
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    // 最小尺寸按“卡片区域 960×600”算，再加上四周阴影边距
+    setMinimumSize(960 + 2 * kShadowMargin, 600 + 2 * kShadowMargin);
 
     // ---------- 内容层：滚动区铺满整个窗口（包括标题栏下方） ----------
     m_scroll = new QScrollArea(this);
@@ -122,7 +145,8 @@ void FramelessWindow::buildUi()
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_scroll->viewport()->setAutoFillBackground(false);
-    m_scroll->viewport()->setStyleSheet(QStringLiteral("background: #f1efe8;"));
+    // 滚动区背景透明：纸白底由父窗口的圆角卡片统一绘制，圆角处才不会露出直角
+    m_scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
     m_scroll->setWidget(new DemoContent(m_scroll));   // 演示用滚动占位
 
     // ---------- 标题栏：浮在内容上面（吸顶），本身画毛玻璃 ----------
@@ -145,10 +169,11 @@ void FramelessWindow::buildUi()
 
 void FramelessWindow::applyStyle()
 {
+    // 注意：窗口自己的背景不在这里写——FramelessWindow 重写了 paintEvent，
+    // 负责画“圆角纸白卡片 + 自绘阴影”。这里只把子控件背景设成透明，透出卡片底色
     setStyleSheet(QStringLiteral(R"QSS(
-#FramelessWindow { background: #f1efe8; }
-#ContentScroll { border: none; background: #f1efe8; }
-#ContentCanvas { background: #f1efe8; }
+#ContentScroll { border: none; background: transparent; }
+#ContentCanvas { background: transparent; }
 
 /* 细滚动条 */
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
@@ -204,6 +229,117 @@ void FramelessWindow::updateTitleBarBackdrop()
     m_titleBar->setBackdrop(frostedFrom(shot));
 }
 
+void FramelessWindow::paintEvent(QPaintEvent *event)
+{
+    Q_UNUSED(event)
+    if (m_cardRect.isEmpty())
+        return;
+
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    // 1) 自绘的柔和投影（分层透明窗口在 Win10 上没有 DWM 系统投影）
+    if (!m_shadow.isNull())
+        p.drawPixmap(0, 0, m_shadow);
+
+    // 2) 圆角纸白卡片（透明边距处不画，露出桌面）
+    p.fillPath(roundedPath(QRectF(m_cardRect), m_rTL, m_rTR, m_rBR, m_rBL), kPaper);
+}
+
+void FramelessWindow::updateCardLayout()
+{
+    const qreal dpr = devicePixelRatioF();
+    const bool zoomed = isMaximized() || isFullScreen();
+
+    // 默认四周都留阴影边距；最大化时铺满整屏；贴着屏幕边（拖到边缘 / 分屏）的那一边也不留，
+    // 否则透明边距会在屏幕边缘露出一条桌面缝
+    int left = kShadowMargin, top = kShadowMargin, right = kShadowMargin, bottom = kShadowMargin;
+    if (zoomed) {
+        left = top = right = bottom = 0;
+    } else if (const QScreen *scr = screen()) {
+        const QRect avail = scr->availableGeometry();
+        const QRect g = geometry();
+        if (g.left() - avail.left() <= 2)    left = 0;
+        if (avail.right() - g.right() <= 2)  right = 0;
+        if (g.top() - avail.top() <= 2)      top = 0;
+        if (avail.bottom() - g.bottom() <= 2) bottom = 0;
+    }
+
+    const QRect card(left, top, width() - left - right, height() - top - bottom);
+    const qreal r = zoomed ? 0.0 : qreal(kCornerRadius);
+    // 角的两条邻边只要有一条贴了屏幕边，这个角就不做圆角
+    const qreal rTL = (left > 0 && top > 0) ? r : 0.0;
+    const qreal rTR = (right > 0 && top > 0) ? r : 0.0;
+    const qreal rBR = (right > 0 && bottom > 0) ? r : 0.0;
+    const qreal rBL = (left > 0 && bottom > 0) ? r : 0.0;
+
+    // 窗口只是在桌面中间移动时，卡片不会变：直接返回，避免每次 moveEvent 都重算阴影
+    if (card == m_cardRect && rTL == m_rTL && rTR == m_rTR && rBR == m_rBR && rBL == m_rBL
+        && m_shadowDpr == dpr)
+        return;
+
+    m_cardRect = card;
+    m_rTL = rTL;
+    m_rTR = rTR;
+    m_rBR = rBR;
+    m_rBL = rBL;
+
+    // 内容层铺满整个卡片；标题栏吸顶在卡片顶部
+    if (m_scroll)
+        m_scroll->setGeometry(m_cardRect);
+    if (m_titleBar) {
+        m_titleBar->setGeometry(m_cardRect.left(), m_cardRect.top(),
+                                m_cardRect.width(), TitleBar::kHeight);
+        m_titleBar->setCornerRadii(m_rTL, m_rTR);   // 标题栏自己裁掉上面两个圆角
+        m_titleBar->raise();
+    }
+
+    rebuildShadow();
+    m_shadowDpr = dpr;
+    update();                    // 重绘卡片和阴影
+    updateTitleBarBackdrop();    // 标题栏宽度 / 位置变了，毛玻璃快照要重抓
+}
+
+void FramelessWindow::rebuildShadow()
+{
+    if (m_cardRect == rect()) {
+        // 最大化 / 铺满整个窗口时不需要阴影
+        m_shadow = QPixmap();
+        return;
+    }
+
+    const qreal dpr = devicePixelRatioF();
+
+    // 第一步：把“卡片形状、稍微下移一点”的深色影子画到一张和窗口等大的透明图上
+    QPixmap raw(qRound(width() * dpr), qRound(height() * dpr));
+    raw.setDevicePixelRatio(dpr);
+    raw.fill(Qt::transparent);
+    {
+        QPainter p(&raw);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(28, 22, 12, 135));   // 带一点暖调的墨色
+        p.drawPath(roundedPath(QRectF(m_cardRect).translated(0.0, 2.0),
+                               m_rTL, m_rTR, m_rBR, m_rBL));
+    }
+
+    // 第二步：缩小 -> 三次盒式模糊 -> 放大，把硬边影子糊成柔和光晕
+    // （和毛玻璃同一套快速模糊思路，只是模糊范围更大）
+    QImage img = raw.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const qreal factor = qMax<qreal>(2.0, 5.0 * dpr);
+    const QSize smallSize(qMax(1, qRound(img.width() / factor)),
+                          qMax(1, qRound(img.height() / factor)));
+    QImage small = img.scaled(smallSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    small = boxBlur3(small);
+    small = boxBlur3(small);
+    small = boxBlur3(small);
+    img = small.scaled(img.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+
+    m_shadow = QPixmap::fromImage(img);
+    m_shadow.setDevicePixelRatio(dpr);
+}
+
 bool FramelessWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result)
 {
 #ifdef Q_OS_WIN
@@ -228,16 +364,20 @@ bool FramelessWindow::nativeEvent(const QByteArray &eventType, void *message, qi
             const QPoint localPhys(phys.x() - origin.x, phys.y() - origin.y);
 
             const qreal dpr = devicePixelRatioF();   // 本机 110 DPI -> 1.1458
-            const int w = qRound(width() * dpr);
-            const int h = qRound(height() * dpr);
 
-            // 1) 四周 8px 缩放热区（最大化 / 全屏时没有边框可拉）
+            // 1) 四周 8px 缩放热区（最大化 / 全屏时没有边框可拉）。
+            //    热区以“看得见的卡片边缘”为准：卡片外侧的阴影边也算，卡片内侧 8px 也算，
+            //    这样鼠标移到看得见的窗口边缘附近就能拉，不会被透明边距挡住
             if (!isMaximized() && !isFullScreen()) {
                 const int t = qRound(kResizeBorder * dpr);
-                const bool left = localPhys.x() < t;
-                const bool right = localPhys.x() >= w - t;
-                const bool top = localPhys.y() < t;
-                const bool bottom = localPhys.y() >= h - t;
+                const int cl = qRound(m_cardRect.left() * dpr);
+                const int ct = qRound(m_cardRect.top() * dpr);
+                const int cr = qRound((m_cardRect.left() + m_cardRect.width()) * dpr);
+                const int cb = qRound((m_cardRect.top() + m_cardRect.height()) * dpr);
+                const bool left = localPhys.x() < cl + t;
+                const bool right = localPhys.x() >= cr - t;
+                const bool top = localPhys.y() < ct + t;
+                const bool bottom = localPhys.y() >= cb - t;
 
                 if (left || right || top || bottom) {
                     if (left && top)          *result = HTTOPLEFT;
@@ -271,29 +411,24 @@ bool FramelessWindow::nativeEvent(const QByteArray &eventType, void *message, qi
 
 void FramelessWindow::changeEvent(QEvent *event)
 {
-    if (event->type() == QEvent::WindowStateChange)
+    if (event->type() == QEvent::WindowStateChange) {
         syncWindowState();
+        updateCardLayout();   // 最大化：去掉圆角和阴影边距，卡片铺满整个工作区
+    }
     QWidget::changeEvent(event);
 }
 
 void FramelessWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-
-    // 内容层铺满整个窗口；标题栏吸顶浮在最上面
-    if (m_scroll)
-        m_scroll->setGeometry(rect());
-    if (m_titleBar) {
-        m_titleBar->setGeometry(0, 0, width(), TitleBar::kHeight);
-        m_titleBar->raise();
-    }
+    updateCardLayout();   // 重算卡片矩形 / 圆角 / 阴影 / 子控件位置
     rememberNormalGeometry();
-    updateTitleBarBackdrop();
 }
 
 void FramelessWindow::moveEvent(QMoveEvent *event)
 {
     QWidget::moveEvent(event);
+    updateCardLayout();   // 窗口贴到屏幕边时去掉那一侧的阴影边距
     rememberNormalGeometry();
 }
 
@@ -307,13 +442,13 @@ void FramelessWindow::rememberNormalGeometry()
 void FramelessWindow::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    if (!m_nativeReady) {
-        m_nativeReady = true;
-        initNativeFrame();
-        syncWindowState();
-        // 等第一轮布局完成后，再抓一次毛玻璃底图
-        QTimer::singleShot(0, this, [this] { updateTitleBarBackdrop(); });
-    }
+    syncWindowState();
+    updateCardLayout();
+    // 等第一轮布局（以及“启动即最大化”这类窗口状态）稳定后，再校正一次布局和毛玻璃底图
+    QTimer::singleShot(0, this, [this] {
+        updateCardLayout();
+        updateTitleBarBackdrop();
+    });
 }
 
 void FramelessWindow::wheelEvent(QWheelEvent *event)
@@ -343,13 +478,11 @@ void FramelessWindow::initNativeFrame()
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 
-    // 让 DWM 为无边框窗口绘制系统投影（窗口四周的柔和阴影）
-    const MARGINS margins{1, 1, 1, 1};
-    DwmExtendFrameIntoClientArea(hwnd, &margins);
-
-    // 强制打开非客户区渲染，保证投影稳定出现
-    const DWMNCRENDERINGPOLICY policy = DWMNCRP_ENABLED;
-    DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
+    // 注意：这里不再用 DwmExtendFrameIntoClientArea 让系统画投影。
+    // 圆角需要窗口是“分层透明窗口”（WA_TranslucentBackground），而 Win10 不会给
+    // 分层窗口画 DWM 投影，所以投影改由 paintEvent + rebuildShadow() 自绘（见上面）。
+    // （Win11 可以用 DwmSetWindowAttribute 的 DWMWA_WINDOW_CORNER_PREFERENCE 做原生圆角，
+    //   但本机是 Win10，为了两个系统效果一致，这里统一走自绘圆角 + 自绘阴影。）
 #endif
 }
 
