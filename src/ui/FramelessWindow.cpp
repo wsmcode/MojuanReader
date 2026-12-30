@@ -1,8 +1,10 @@
 #include "FramelessWindow.h"
 
+#include "AppShell.h"
 #include "CornerPath.h"
-#include "DemoContent.h"
+#include "Theme.h"
 #include "TitleBar.h"
+#include "TopBar.h"
 
 #include <QCloseEvent>
 #include <QColor>
@@ -15,8 +17,6 @@
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QScreen>
-#include <QScrollArea>
-#include <QScrollBar>
 #include <QSettings>
 #include <QShowEvent>
 #include <QTimer>
@@ -34,7 +34,7 @@ constexpr int kResizeBorder = 8;    // 四周缩放热区厚度（逻辑像素�
 constexpr int kCornerRadius = 10;   // 窗口圆角半径（逻辑像素）
 constexpr int kShadowMargin = 18;   // 卡片四周留给自绘阴影的透明边距（逻辑像素）
 
-const QColor kPaper(0xf1, 0xef, 0xe8);   // 纸白底色
+// 纸白底色在 Theme.h（Theme::kPaper），这里不再单独定义
 
 // ---------- 毛玻璃（快速模糊） ----------
 
@@ -84,7 +84,7 @@ QImage frostedFrom(const QPixmap &shot)
     // 滚动区自己不再画底色（纸白由 FramelessWindow 的圆角卡片统一画），
     // 所以抓到的快照里空白处是透明的：先垫一层纸白，再做模糊
     QImage img(shot.size(), QImage::Format_ARGB32);
-    img.fill(kPaper);
+    img.fill(Theme::kPaper);
     {
         QPainter p(&img);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -119,7 +119,7 @@ FramelessWindow::FramelessWindow(QWidget *parent)
 
 QWidget *FramelessWindow::contentArea() const
 {
-    return m_scroll;
+    return m_shell;
 }
 
 void FramelessWindow::buildUi()
@@ -138,17 +138,10 @@ void FramelessWindow::buildUi()
     // 最小尺寸按“卡片区域 960×600”算，再加上四周阴影边距
     setMinimumSize(960 + 2 * kShadowMargin, 600 + 2 * kShadowMargin);
 
-    // ---------- 内容层：滚动区铺满整个窗口（包括标题栏下方） ----------
-    m_scroll = new QScrollArea(this);
-    m_scroll->setObjectName(QStringLiteral("ContentScroll"));
-    m_scroll->setFrameShape(QFrame::NoFrame);
-    m_scroll->setWidgetResizable(true);
-    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_scroll->viewport()->setAutoFillBackground(false);
-    // 滚动区背景透明：纸白底由父窗口的圆角卡片统一绘制，圆角处才不会露出直角
-    m_scroll->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
-    m_scroll->setWidget(new DemoContent(m_scroll));   // 演示用滚动占位
+    // ---------- 内容层：主界面外壳铺满整个卡片（标题栏浮在它上面） ----------
+    // AppShell 里包含：左侧导航栏、顶部工具栏（浮在页面栈上方）、三页（阅读 / 书架 / 设置）。
+    // 页面滚动区从卡片最顶部就开始铺，内容向上滚时会穿过工具栏和标题栏，被糊成毛玻璃
+    m_shell = new AppShell(this);
 
     // ---------- 标题栏：浮在内容上面（吸顶），本身画毛玻璃 ----------
     m_titleBar = new TitleBar(QStringLiteral("墨卷"), this);
@@ -163,20 +156,17 @@ void FramelessWindow::buildUi()
     });
     connect(m_titleBar, &TitleBar::closeRequested, this, &QWidget::close);
 
-    // 内容滚动时，同步刷新标题栏的毛玻璃底图
-    connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged,
-            this, [this] { updateTitleBarBackdrop(); });
+    // 页面滚动 / 切页 / 窗口尺寸变化时，刷新标题栏和工具栏的毛玻璃底图
+    connect(m_shell, &AppShell::contentScrolled, this, &FramelessWindow::updateTitleBarBackdrop);
 }
 
 void FramelessWindow::applyStyle()
 {
     // 注意：窗口自己的背景不在这里写——FramelessWindow 重写了 paintEvent，
-    // 负责画“圆角纸白卡片 + 自绘阴影”。这里只把子控件背景设成透明，透出卡片底色
+    // 负责画“圆角纸白卡片 + 自绘阴影”。这里只放全局滚动条和标题栏文字；
+    // 主界面骨架（导航 / 工具栏 / 页面）的样式在 AppShell::applyStyle() 里
     setStyleSheet(QStringLiteral(R"QSS(
-#ContentScroll { border: none; background: transparent; }
-#ContentCanvas { background: transparent; }
-
-/* 细滚动条 */
+/* 细滚动条（所有页面共用） */
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar::handle:vertical {
     background: rgba(28, 26, 21, 0.22);
@@ -190,13 +180,6 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: trans
 
 /* 标题栏文字；三个窗口按钮的背景颜色过渡由 WinButton 自己绘制 */
 #TitleText { color: #1c1a15; font-size: 13px; font-weight: bold; background: transparent; }
-
-/* 演示占位内容 */
-#DemoTip { color: #8c8578; font-size: 12px; background: transparent; }
-#DemoCard { background: #fbfaf6; border: 1px solid #e1dcd0; border-radius: 6px; }
-#DemoTitle { color: #1c1a15; font-size: 14px; font-weight: bold; background: transparent; }
-#DemoMeta { color: #8c8578; font-size: 11px; background: transparent; }
-#DemoLine { background: #d5cfc1; border-radius: 4px; }
 )QSS"));
 }
 
@@ -209,13 +192,23 @@ void FramelessWindow::syncWindowState()
 
 void FramelessWindow::updateTitleBarBackdrop()
 {
-    if (!m_titleBar || !m_scroll || !m_titleBar->isVisible())
+    if (!m_titleBar || !m_shell || !m_titleBar->isVisible())
         return;
 
-    // 抓取内容区里正处在标题栏下方的那一条（逻辑坐标，大小与标题栏相同）
-    const QRect strip(0, 0, m_titleBar->width(), m_titleBar->height());
-    const QPixmap shot = m_scroll->grab(strip);
-    m_titleBar->setBackdrop(frostedFrom(shot));
+    // 1) 标题栏毛玻璃：抓取外壳顶端那一条（左侧导航栏 + 右侧页面滚动区的最上面 38px）
+    const QRect titleStrip(m_titleBar->x() - m_shell->x(), m_titleBar->y() - m_shell->y(),
+                           m_titleBar->width(), m_titleBar->height());
+    m_titleBar->setBackdrop(frostedFrom(m_shell->grab(titleStrip)));
+
+    // 2) 顶部工具栏毛玻璃：抓页面栈里正处在工具栏下方的那一条
+    //    （工具栏是页面栈的兄弟控件，直接抓页面栈不会把工具栏自己抓进去）
+    TopBar *topBar = m_shell->topBar();
+    QWidget *stack = m_shell->pageStack();
+    if (topBar && stack && topBar->isVisible() && stack->width() > 0) {
+        const QRect barStrip(topBar->x() - stack->x(), topBar->y() - stack->y(),
+                             topBar->width(), topBar->height());
+        topBar->setBackdrop(frostedFrom(stack->grab(barStrip)));
+    }
 }
 
 void FramelessWindow::paintEvent(QPaintEvent *event)
@@ -235,7 +228,7 @@ void FramelessWindow::paintEvent(QPaintEvent *event)
     }
 
     // 2) 圆角纸白卡片（透明边距处不画，露出桌面）
-    p.fillPath(roundedPath(QRectF(m_cardRect), m_rTL, m_rTR, m_rBR, m_rBL), kPaper);
+    p.fillPath(roundedPath(QRectF(m_cardRect), m_rTL, m_rTR, m_rBR, m_rBL), Theme::kPaper);
 }
 
 void FramelessWindow::updateCardLayout()
@@ -277,8 +270,8 @@ void FramelessWindow::updateCardLayout()
     m_rBL = rBL;
 
     // 内容层铺满整个卡片；标题栏吸顶在卡片顶部
-    if (m_scroll)
-        m_scroll->setGeometry(m_cardRect);
+    if (m_shell)
+        m_shell->setGeometry(m_cardRect);
     if (m_titleBar) {
         m_titleBar->setGeometry(m_cardRect.left(), m_cardRect.top(),
                                 m_cardRect.width(), TitleBar::kHeight);
@@ -557,10 +550,9 @@ void FramelessWindow::showEvent(QShowEvent *event)
 
 void FramelessWindow::wheelEvent(QWheelEvent *event)
 {
-    // 鼠标停在毛玻璃标题栏上滚轮时，把滚动交给下面的内容区
-    if (m_scroll) {
-        QCoreApplication::sendEvent(m_scroll->viewport(), event);
-        event->accept();
+    // 鼠标停在毛玻璃标题栏上滚轮时，把滚动交给当前页面的滚动区
+    if (m_shell) {
+        m_shell->scrollActiveByWheel(event);
         return;
     }
     QWidget::wheelEvent(event);

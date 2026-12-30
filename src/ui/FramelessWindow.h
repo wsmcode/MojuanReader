@@ -4,9 +4,9 @@
 #include <QPoint>
 #include <QWidget>
 
+class AppShell;
 class QMoveEvent;
 class QPaintEvent;
-class QScrollArea;
 class TitleBar;
 
 /**
@@ -31,7 +31,7 @@ class FramelessWindow : public QWidget
 public:
     explicit FramelessWindow(QWidget *parent = nullptr);
 
-    // 内容容器（后续真实页面挂在这里；目前里面是演示用的滚动占位）
+    // 内容容器（第 5 步起是 AppShell 主界面外壳）
     QWidget *contentArea() const;
 
 protected:
@@ -60,7 +60,7 @@ private:
     static bool isVisibleOnSomeScreen(const QRect &rect);
 
     TitleBar *m_titleBar = nullptr;
-    QScrollArea *m_scroll = nullptr;
+    AppShell *m_shell = nullptr;  // 主界面外壳：左边导航 + 顶部工具栏 + 三页（阅读 / 书架 / 设置）
     QRect m_normalGeometry;      // 最大化之前的“普通状态”位置大小
 
     // ---- 圆角卡片与阴影 ----

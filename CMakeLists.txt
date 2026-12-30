@@ -13,12 +13,26 @@ qt_add_executable(MojuanReader WIN32
     src/main.cpp
     src/ui/CornerPath.h
     src/ui/Motion.h
+    src/ui/Theme.h
+    src/ui/Glyphs.h
     src/ui/FramelessWindow.h
     src/ui/FramelessWindow.cpp
     src/ui/TitleBar.h
     src/ui/TitleBar.cpp
-    src/ui/DemoContent.h
-    src/ui/DemoContent.cpp
+    src/ui/CoverPlaceholder.h
+    src/ui/CoverPlaceholder.cpp
+    src/ui/SideBar.h
+    src/ui/SideBar.cpp
+    src/ui/TopBar.h
+    src/ui/TopBar.cpp
+    src/ui/AppShell.h
+    src/ui/AppShell.cpp
+    src/ui/pages/ReadingPage.h
+    src/ui/pages/ReadingPage.cpp
+    src/ui/pages/ShelfPage.h
+    src/ui/pages/ShelfPage.cpp
+    src/ui/pages/SettingsPage.h
+    src/ui/pages/SettingsPage.cpp
 )
 
 target_link_libraries(MojuanReader PRIVATE Qt6::Widgets)

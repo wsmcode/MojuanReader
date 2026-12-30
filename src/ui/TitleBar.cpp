@@ -2,6 +2,7 @@
 
 #include "CornerPath.h"
 #include "Motion.h"
+#include "Theme.h"
 
 #include <QEasingCurve>
 #include <QEnterEvent>
@@ -22,10 +23,10 @@ const QString kGlyphClose    = QStringLiteral("\uE8BB");
 
 constexpr int kButtonWidth = 46;   // 逻辑像素，和 Windows 10 标题栏按钮同宽
 
-const QColor kPaper(0xf1, 0xef, 0xe8);          // 纸白底色
-const QColor kGlassTint(0xf1, 0xef, 0xe8, 165); // 毛玻璃蒙层：纸白 + 约 65% 不透明度
-const QColor kHairline(0xe1, 0xdc, 0xd0);       // 底部细分隔线
-const QColor kInk(0x1c, 0x1a, 0x15);            // 主文字色
+const QColor kPaper = Theme::kPaper;
+const QColor kGlassTint = Theme::kGlassTint;
+const QColor kHairline = Theme::kHairline;
+const QColor kInk = Theme::kInk;
 
 /**
  * 标题栏窗口按钮：背景（悬停 / 按下）和图标颜色自己画，
