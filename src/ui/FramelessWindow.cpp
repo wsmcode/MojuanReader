@@ -5,6 +5,7 @@
 #include "Theme.h"
 #include "TitleBar.h"
 #include "TopBar.h"
+#include "app/AppSettings.h"
 
 #include <QCloseEvent>
 #include <QColor>
@@ -17,7 +18,6 @@
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QScreen>
-#include <QSettings>
 #include <QShowEvent>
 #include <QTimer>
 #include <QToolButton>
@@ -108,6 +108,8 @@ QImage frostedFrom(const QPixmap &shot)
 FramelessWindow::FramelessWindow(QWidget *parent)
     : QWidget(parent)
 {
+    // 应用级偏好的统一入口（窗口位置 / 最大化状态也走这里，键名沿用 window/geometry、window/maximized）
+    m_settings = new AppSettings(this);
     buildUi();
     applyStyle();
     restoreLastGeometry();
@@ -620,8 +622,7 @@ void FramelessWindow::restoreLastGeometry()
     // 自己存逻辑坐标矩形（整数），不走 saveGeometry：
     // 我们改过窗口原生样式（WS_THICKFRAME），QWidget::restoreGeometry 会按系统边框
     // 做补偿，导致位置偏移；直接记 rect 才和关闭时的位置一模一样
-    QSettings settings;
-    const QRect saved = settings.value(QStringLiteral("window/geometry")).toRect();
+    const QRect saved = m_settings->windowGeometry();
 
     if (saved.isValid() && isVisibleOnSomeScreen(saved))
         setGeometry(saved);
@@ -630,13 +631,12 @@ void FramelessWindow::restoreLastGeometry()
 
     m_normalGeometry = geometry();
 
-    if (settings.value(QStringLiteral("window/maximized"), false).toBool())
+    if (m_settings->windowMaximized())
         setWindowState(windowState() | Qt::WindowMaximized);
 }
 
 void FramelessWindow::saveGeometryAndState()
 {
-    QSettings settings;
-    settings.setValue(QStringLiteral("window/geometry"), m_normalGeometry);
-    settings.setValue(QStringLiteral("window/maximized"), isMaximized());
+    m_settings->setWindowGeometry(m_normalGeometry);
+    m_settings->setWindowMaximized(isMaximized());
 }

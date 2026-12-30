@@ -1,0 +1,102 @@
+#pragma once
+
+#include <QColor>
+#include <QObject>
+#include <QRect>
+#include <QSettings>
+#include <QString>
+
+/**
+ * 应用偏好设置（QSettings 封装）。
+ *
+ * 为什么要包一层：
+ *  - 所有键名集中在这里，避免各页面手写字符串“拼错不报错”
+ *  - 每个设置项都有默认值与合法范围（例如历史记录上限 100~10000）
+ *  - 写入后统一 emit changed(key)，需要的界面/模块监听即可
+ *
+ * 存储位置：
+ *  - 默认构造：QSettings 原生位置（Windows 为注册表 HKCU\Software\Mojuan\MojuanReader）
+ *  - QString 构造：指定的 .ini 文件（测试用，隔离且不污染真实配置）
+ *
+ * 注意：这里只放“应用级偏好”，书库数据（条目/进度/历史事件等）在 SQLite 里。
+ * 以后若接入账号密码等敏感信息，走系统凭据加密，不直接写 QSettings。
+ */
+class AppSettings : public QObject
+{
+    Q_OBJECT
+
+public:
+    // 合法范围常量（测试与界面都可以引用）
+    static constexpr int kMinUiFontSize = 10;
+    static constexpr int kMaxUiFontSize = 28;
+    static constexpr int kMinNovelFontSize = 12;
+    static constexpr int kMaxNovelFontSize = 36;
+    static constexpr double kMinLineHeight = 1.2;
+    static constexpr double kMaxLineHeight = 3.0;
+    static constexpr int kMinPreloadPages = 1;
+    static constexpr int kMaxPreloadPages = 20;
+    static constexpr int kMinHistoryLimit = 100;
+    static constexpr int kMaxHistoryLimit = 10000;
+    static constexpr int kMinMaxWindows = 1;
+    static constexpr int kMaxMaxWindows = 5;
+
+    explicit AppSettings(QObject *parent = nullptr);
+    explicit AppSettings(const QString &iniPath, QObject *parent = nullptr);
+    ~AppSettings() override;
+
+    // 通用
+    bool contains(const QString &key) const;
+    QVariant rawValue(const QString &key, const QVariant &defaultValue = QVariant()) const;
+    void remove(const QString &key);
+    void sync();
+
+    // ---- 外观 ----
+    QString theme() const;                       // 默认 "paper"
+    void setTheme(const QString &theme);
+    QColor accentColor() const;                  // 默认赭石棕 #9a5f2f
+    void setAccentColor(const QColor &color);
+    int uiFontSize() const;                      // 默认 14，范围 10~28
+    void setUiFontSize(int px);
+
+    // ---- 启动 ----
+    QString startupPage() const;                 // 默认 "reading"，可选 reading / shelf / last
+    void setStartupPage(const QString &page);
+
+    // ---- 阅读 ----
+    QString readingMode() const;                 // 默认 "single"，可选 single / double 等
+    void setReadingMode(const QString &mode);
+    int novelFontSize() const;                   // 默认 18，范围 12~36
+    void setNovelFontSize(int px);
+    double novelLineHeight() const;              // 默认 1.8，范围 1.2~3.0
+    void setNovelLineHeight(double factor);
+    int preloadPages() const;                    // 默认 4，范围 1~20
+    void setPreloadPages(int pages);
+    int historyLimit() const;                    // 默认 1000，范围 100~10000
+    void setHistoryLimit(int limit);
+    int maxWindows() const;                      // 默认 1，范围 1~5
+    void setMaxWindows(int count);
+
+    // ---- 导入 ----
+    QString fileTransferRule() const;            // 默认 "copy"，可选 copy / move / link
+    void setFileTransferRule(const QString &rule);
+    QString zipEncoding() const;                 // 默认 "auto"，可选 auto / gbk / utf-8 等
+    void setZipEncoding(const QString &encoding);
+
+    // ---- 隐私 ----
+    bool privacyMode() const;                    // 默认 false
+    void setPrivacyMode(bool enabled);
+
+    // ---- 窗口状态（键名沿用旧版，兼容已保存的配置） ----
+    QRect windowGeometry() const;                // 默认 QRect()
+    void setWindowGeometry(const QRect &rect);
+    bool windowMaximized() const;                // 默认 false
+    void setWindowMaximized(bool maximized);
+
+signals:
+    void changed(const QString &key);
+
+private:
+    void setRawIfChanged(const QString &key, const QVariant &value);
+
+    QSettings *m_settings = nullptr;
+};

@@ -1,0 +1,45 @@
+#pragma once
+
+#include "Models.h"
+
+#include <QList>
+#include <QString>
+
+#include <optional>
+
+class Database;
+
+/**
+ * 阅读状态 DAO（三块相关数据放在一起）：
+ *  - 阅读进度：每本一条，saveProgress 用 UPSERT（有则更新、无则插入）
+ *  - 阅读历史：每次阅读一条事件，另提供最近历史（联表带出书名/类型）、时长统计、按天聚合、裁剪
+ *  - 待读清单：加入 / 移除 / 列表 / 拖拽后重排
+ */
+class ReadingDao
+{
+public:
+    explicit ReadingDao(Database &database);
+
+    // ---- 进度 ----
+    bool saveProgress(const ReadingProgress &progress, QString *error = nullptr);
+    std::optional<ReadingProgress> progressFor(qint64 bookId, QString *error = nullptr) const;
+    bool clearProgress(qint64 bookId, QString *error = nullptr);
+
+    // ---- 历史 ----
+    qint64 addHistory(const HistoryEntry &entry, QString *error = nullptr);
+    QList<HistoryItem> recentHistory(int limit = 50, QString *error = nullptr) const;
+    QList<HistoryEntry> historyForBook(qint64 bookId, int limit = 50, QString *error = nullptr) const;
+    qint64 totalDurationSeconds(qint64 since = 0, QString *error = nullptr) const;
+    int historyCount(qint64 since = 0, QString *error = nullptr) const;
+    QList<DailyReadingStat> durationByDay(qint64 since = 0, QString *error = nullptr) const;
+    int pruneHistory(int keep, QString *error = nullptr);
+
+    // ---- 待读清单 ----
+    bool addToReadingList(qint64 bookId, QString *error = nullptr);
+    bool removeFromReadingList(qint64 bookId, QString *error = nullptr);
+    QList<ReadingListItem> readingList(QString *error = nullptr) const;
+    bool reorderReadingList(const QList<qint64> &bookIdsInOrder, QString *error = nullptr);
+
+private:
+    Database &m_db;
+};

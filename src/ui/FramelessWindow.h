@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class AppShell;
+class AppSettings;
 class QMoveEvent;
 class QPaintEvent;
 class TitleBar;
@@ -61,6 +62,7 @@ private:
 
     TitleBar *m_titleBar = nullptr;
     AppShell *m_shell = nullptr;  // 主界面外壳：左边导航 + 顶部工具栏 + 三页（阅读 / 书架 / 设置）
+    AppSettings *m_settings = nullptr;  // 应用偏好（QSettings 封装），负责窗口位置/最大化状态
     QRect m_normalGeometry;      // 最大化之前的“普通状态”位置大小
 
     // ---- 圆角卡片与阴影 ----

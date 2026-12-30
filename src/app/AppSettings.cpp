@@ -1,0 +1,303 @@
+#include "AppSettings.h"
+
+#include <algorithm>
+
+namespace {
+
+const QString kTheme = QStringLiteral("appearance/theme");
+const QString kAccent = QStringLiteral("appearance/accent");
+const QString kUiFontSize = QStringLiteral("appearance/fontSize");
+const QString kStartupPage = QStringLiteral("startup/page");
+const QString kReadingMode = QStringLiteral("reading/mode");
+const QString kNovelFontSize = QStringLiteral("reading/novelFontSize");
+const QString kNovelLineHeight = QStringLiteral("reading/novelLineHeight");
+const QString kPreloadPages = QStringLiteral("reading/preloadPages");
+const QString kHistoryLimit = QStringLiteral("reading/historyLimit");
+const QString kMaxWindows = QStringLiteral("reading/maxWindows");
+const QString kFileTransferRule = QStringLiteral("import/fileTransferRule");
+const QString kZipEncoding = QStringLiteral("import/zipEncoding");
+const QString kPrivacyMode = QStringLiteral("privacy/mode");
+const QString kWindowGeometry = QStringLiteral("window/geometry");
+const QString kWindowMaximized = QStringLiteral("window/maximized");
+
+int clampInt(int value, int lo, int hi)
+{
+    return std::max(lo, std::min(hi, value));
+}
+
+double clampDouble(double value, double lo, double hi)
+{
+    return std::max(lo, std::min(hi, value));
+}
+
+} // namespace
+
+AppSettings::AppSettings(QObject *parent)
+    : QObject(parent)
+    , m_settings(new QSettings(this))
+{
+}
+
+AppSettings::AppSettings(const QString &iniPath, QObject *parent)
+    : QObject(parent)
+    , m_settings(new QSettings(iniPath, QSettings::IniFormat, this))
+{
+}
+
+AppSettings::~AppSettings()
+{
+    if (m_settings)
+        m_settings->sync();
+}
+
+bool AppSettings::contains(const QString &key) const
+{
+    return m_settings->contains(key);
+}
+
+QVariant AppSettings::rawValue(const QString &key, const QVariant &defaultValue) const
+{
+    return m_settings->value(key, defaultValue);
+}
+
+void AppSettings::remove(const QString &key)
+{
+    if (!m_settings->contains(key))
+        return;
+    m_settings->remove(key);
+    emit changed(key);
+}
+
+void AppSettings::sync()
+{
+    m_settings->sync();
+}
+
+void AppSettings::setRawIfChanged(const QString &key, const QVariant &value)
+{
+    const QVariant old = m_settings->value(key);
+    if (old.isValid() && old == value)
+        return;
+    // 如果键原本不存在，且新值等于该键的隐式默认值，也直接跳过，避免把默认值写死进配置文件
+    m_settings->setValue(key, value);
+    emit changed(key);
+}
+
+// ---- 外观 ----
+
+QString AppSettings::theme() const
+{
+    const QString v = m_settings->value(kTheme, QStringLiteral("paper")).toString().trimmed();
+    return v.isEmpty() ? QStringLiteral("paper") : v;
+}
+
+void AppSettings::setTheme(const QString &theme)
+{
+    const QString clean = theme.trimmed();
+    setRawIfChanged(kTheme, clean.isEmpty() ? QStringLiteral("paper") : clean);
+}
+
+QColor AppSettings::accentColor() const
+{
+    const QColor fallback(QStringLiteral("#9a5f2f"));
+    const QVariant raw = m_settings->value(kAccent);
+    if (!raw.isValid())
+        return fallback;
+    const QColor c(raw.toString());
+    return c.isValid() ? c : fallback;
+}
+
+void AppSettings::setAccentColor(const QColor &color)
+{
+    if (!color.isValid())
+        return;
+    setRawIfChanged(kAccent, color.name(QColor::HexRgb));
+}
+
+int AppSettings::uiFontSize() const
+{
+    bool ok = false;
+    int v = m_settings->value(kUiFontSize, 14).toInt(&ok);
+    if (!ok)
+        v = 14;
+    return clampInt(v, kMinUiFontSize, kMaxUiFontSize);
+}
+
+void AppSettings::setUiFontSize(int px)
+{
+    setRawIfChanged(kUiFontSize, clampInt(px, kMinUiFontSize, kMaxUiFontSize));
+}
+
+// ---- 启动 ----
+
+QString AppSettings::startupPage() const
+{
+    const QString v = m_settings->value(kStartupPage, QStringLiteral("reading")).toString().trimmed();
+    if (v == QLatin1String("reading") || v == QLatin1String("shelf") || v == QLatin1String("last"))
+        return v;
+    return QStringLiteral("reading");
+}
+
+void AppSettings::setStartupPage(const QString &page)
+{
+    const QString clean = page.trimmed();
+    if (clean == QLatin1String("reading") || clean == QLatin1String("shelf") || clean == QLatin1String("last"))
+        setRawIfChanged(kStartupPage, clean);
+    else
+        setRawIfChanged(kStartupPage, QStringLiteral("reading"));
+}
+
+// ---- 阅读 ----
+
+QString AppSettings::readingMode() const
+{
+    const QString v = m_settings->value(kReadingMode, QStringLiteral("single")).toString().trimmed();
+    return v.isEmpty() ? QStringLiteral("single") : v;
+}
+
+void AppSettings::setReadingMode(const QString &mode)
+{
+    const QString clean = mode.trimmed();
+    setRawIfChanged(kReadingMode, clean.isEmpty() ? QStringLiteral("single") : clean);
+}
+
+int AppSettings::novelFontSize() const
+{
+    bool ok = false;
+    int v = m_settings->value(kNovelFontSize, 18).toInt(&ok);
+    if (!ok)
+        v = 18;
+    return clampInt(v, kMinNovelFontSize, kMaxNovelFontSize);
+}
+
+void AppSettings::setNovelFontSize(int px)
+{
+    setRawIfChanged(kNovelFontSize, clampInt(px, kMinNovelFontSize, kMaxNovelFontSize));
+}
+
+double AppSettings::novelLineHeight() const
+{
+    bool ok = false;
+    double v = m_settings->value(kNovelLineHeight, 1.8).toDouble(&ok);
+    if (!ok)
+        v = 1.8;
+    return clampDouble(v, kMinLineHeight, kMaxLineHeight);
+}
+
+void AppSettings::setNovelLineHeight(double factor)
+{
+    // 保留两位小数，避免浮点误差反复触发 changed
+    const double v = clampDouble(factor, kMinLineHeight, kMaxLineHeight);
+    const double rounded = qRound(v * 100.0) / 100.0;
+    const double old = novelLineHeight();
+    if (m_settings->contains(kNovelLineHeight) && qFuzzyCompare(old, rounded))
+        return;
+    m_settings->setValue(kNovelLineHeight, rounded);
+    emit changed(kNovelLineHeight);
+}
+
+int AppSettings::preloadPages() const
+{
+    bool ok = false;
+    int v = m_settings->value(kPreloadPages, 4).toInt(&ok);
+    if (!ok)
+        v = 4;
+    return clampInt(v, kMinPreloadPages, kMaxPreloadPages);
+}
+
+void AppSettings::setPreloadPages(int pages)
+{
+    setRawIfChanged(kPreloadPages, clampInt(pages, kMinPreloadPages, kMaxPreloadPages));
+}
+
+int AppSettings::historyLimit() const
+{
+    bool ok = false;
+    int v = m_settings->value(kHistoryLimit, 1000).toInt(&ok);
+    if (!ok)
+        v = 1000;
+    return clampInt(v, kMinHistoryLimit, kMaxHistoryLimit);
+}
+
+void AppSettings::setHistoryLimit(int limit)
+{
+    setRawIfChanged(kHistoryLimit, clampInt(limit, kMinHistoryLimit, kMaxHistoryLimit));
+}
+
+int AppSettings::maxWindows() const
+{
+    bool ok = false;
+    int v = m_settings->value(kMaxWindows, 1).toInt(&ok);
+    if (!ok)
+        v = 1;
+    return clampInt(v, kMinMaxWindows, kMaxMaxWindows);
+}
+
+void AppSettings::setMaxWindows(int count)
+{
+    setRawIfChanged(kMaxWindows, clampInt(count, kMinMaxWindows, kMaxMaxWindows));
+}
+
+// ---- 导入 ----
+
+QString AppSettings::fileTransferRule() const
+{
+    const QString v = m_settings->value(kFileTransferRule, QStringLiteral("copy")).toString().trimmed().toLower();
+    if (v == QLatin1String("copy") || v == QLatin1String("move") || v == QLatin1String("link"))
+        return v;
+    return QStringLiteral("copy");
+}
+
+void AppSettings::setFileTransferRule(const QString &rule)
+{
+    const QString clean = rule.trimmed().toLower();
+    const QString v = (clean == QLatin1String("move") || clean == QLatin1String("link"))
+            ? clean : QStringLiteral("copy");
+    setRawIfChanged(kFileTransferRule, v);
+}
+
+QString AppSettings::zipEncoding() const
+{
+    const QString v = m_settings->value(kZipEncoding, QStringLiteral("auto")).toString().trimmed();
+    return v.isEmpty() ? QStringLiteral("auto") : v;
+}
+
+void AppSettings::setZipEncoding(const QString &encoding)
+{
+    const QString clean = encoding.trimmed();
+    setRawIfChanged(kZipEncoding, clean.isEmpty() ? QStringLiteral("auto") : clean);
+}
+
+// ---- 隐私 ----
+
+bool AppSettings::privacyMode() const
+{
+    return m_settings->value(kPrivacyMode, false).toBool();
+}
+
+void AppSettings::setPrivacyMode(bool enabled)
+{
+    setRawIfChanged(kPrivacyMode, enabled);
+}
+
+// ---- 窗口 ----
+
+QRect AppSettings::windowGeometry() const
+{
+    return m_settings->value(kWindowGeometry, QRect()).toRect();
+}
+
+void AppSettings::setWindowGeometry(const QRect &rect)
+{
+    setRawIfChanged(kWindowGeometry, rect);
+}
+
+bool AppSettings::windowMaximized() const
+{
+    return m_settings->value(kWindowMaximized, false).toBool();
+}
+
+void AppSettings::setWindowMaximized(bool maximized)
+{
+    setRawIfChanged(kWindowMaximized, maximized);
+}

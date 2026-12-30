@@ -1,0 +1,50 @@
+#pragma once
+
+#include <QSqlDatabase>
+#include <QString>
+#include <QStringList>
+
+/**
+ * 数据库连接 + 建表 / 迁移入口（SQLite，Qt SQL 的 QSQLITE 驱动）。
+ *
+ * 职责：
+ *  - 打开 / 关闭数据库，设置 PRAGMA（外键、WAL、busy_timeout 等）
+ *  - 按 PRAGMA user_version 依次执行迁移脚本：当前只有 v1（全部初始表）
+ *  - 对外提供 QSqlDatabase 给各个 DAO 使用
+ *
+ * 不负责：具体业务查询（在各 DAO 里）、应用偏好设置（在 AppSettings 里）。
+ *
+ * 默认数据库文件位置：QStandardPaths::AppDataLocation + "/mojuan.db"
+ * （本机在 %APPDATA%\Mojuan\MojuanReader\mojuan.db）。
+ */
+class Database
+{
+public:
+    static constexpr int kSchemaVersion = 1;   // 当前代码期望的数据库结构版本
+
+    explicit Database(const QString &path = defaultPath(), const QString &connectionName = QString());
+    ~Database();
+
+    Database(const Database &) = delete;
+    Database &operator=(const Database &) = delete;
+
+    bool open(QString *error = nullptr);
+    void close();
+    bool isOpen() const;
+
+    QSqlDatabase db() const;
+    QString path() const { return m_path; }
+
+    // 读当前数据库的 PRAGMA user_version（未打开时返回 -1）
+    int schemaVersion(QString *error = nullptr) const;
+
+    static QString defaultPath();
+
+private:
+    bool applyPragmas(QString *error);
+    bool migrate(QString *error);
+    static QStringList migrationV1();
+
+    QString m_path;
+    QString m_connectionName;
+};
