@@ -1,0 +1,34 @@
+# 构建输出
+build/
+build-*/
+out/
+cmake-build-*/
+
+# CMake 生成物（如果直接在源码目录配置过）
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+build.ninja
+.ninja_deps
+.ninja_log
+
+# Qt Creator / 编辑器
+CMakeLists.txt.user*
+*.pro.user*
+*.autosave
+.qtc_clangd/
+.vscode/
+.idea/
+
+# 编译中间产物
+*.obj
+*.o
+*.a
+*.exe
+*.dll
+*.pdb
+*.ilk
+
+# Windows 杂项
+Thumbs.db
+desktop.ini
