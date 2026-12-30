@@ -1,11 +1,17 @@
 #include "TitleBar.h"
 
 #include "CornerPath.h"
+#include "Motion.h"
 
+#include <QEasingCurve>
+#include <QEnterEvent>
+#include <QFont>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QToolButton>
+#include <QVariantAnimation>
 
 namespace {
 // Windows 10/11 自带的 Segoe MDL2 Assets 字体图标
@@ -19,6 +25,112 @@ constexpr int kButtonWidth = 46;   // 逻辑像素，和 Windows 10 标题栏按
 const QColor kPaper(0xf1, 0xef, 0xe8);          // 纸白底色
 const QColor kGlassTint(0xf1, 0xef, 0xe8, 165); // 毛玻璃蒙层：纸白 + 约 65% 不透明度
 const QColor kHairline(0xe1, 0xdc, 0xd0);       // 底部细分隔线
+const QColor kInk(0x1c, 0x1a, 0x15);            // 主文字色
+
+/**
+ * 标题栏窗口按钮：背景（悬停 / 按下）和图标颜色自己画，
+ * 用短动画在 透明 <-> 悬停 <-> 按下 之间过渡（时长、缓动统一来自 Motion.h）。
+ * 关闭按钮悬停时渐变成警示红、图标渐变成白色。
+ */
+class WinButton : public QToolButton
+{
+public:
+    WinButton(const QString &glyph, bool danger, QWidget *parent = nullptr)
+        : QToolButton(parent), m_danger(danger)
+    {
+        setText(glyph);
+        setFixedSize(kButtonWidth, TitleBar::kHeight);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_Hover, true);
+
+        m_hoverAnim = new QVariantAnimation(this);
+        m_hoverAnim->setDuration(Motion::kFast);
+        m_hoverAnim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_hoverAnim, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant &v) { m_hover = v.toReal(); update(); });
+
+        m_pressAnim = new QVariantAnimation(this);
+        m_pressAnim->setDuration(Motion::kPress);
+        m_pressAnim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_pressAnim, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant &v) { m_press = v.toReal(); update(); });
+    }
+
+protected:
+    void enterEvent(QEnterEvent *e) override
+    {
+        animateTo(m_hoverAnim, m_hover, 1.0);
+        QToolButton::enterEvent(e);
+    }
+
+    void leaveEvent(QEvent *e) override
+    {
+        animateTo(m_hoverAnim, m_hover, 0.0);
+        animateTo(m_pressAnim, m_press, 0.0);
+        QToolButton::leaveEvent(e);
+    }
+
+    void mousePressEvent(QMouseEvent *e) override
+    {
+        if (e->button() == Qt::LeftButton)
+            animateTo(m_pressAnim, m_press, 1.0);
+        QToolButton::mousePressEvent(e);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *e) override
+    {
+        if (e->button() == Qt::LeftButton)
+            animateTo(m_pressAnim, m_press, 0.0);
+        QToolButton::mouseReleaseEvent(e);
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        QColor glyph = kInk;
+        if (m_hover > 0.001) {
+            if (m_danger) {
+                // 关闭按钮：底色 红(悬停) -> 浅红(按下)，透明度随悬停进度淡入
+                const QColor hover(0xe8, 0x11, 0x23);
+                const QColor press(0xf1, 0x70, 0x7a);
+                QColor bg = Motion::mixColor(hover, press, m_press);
+                bg.setAlphaF(qBound(0.0, m_hover, 1.0));
+                p.fillRect(rect(), bg);
+                glyph = Motion::mixColor(kInk, QColor(Qt::white), m_hover);
+            } else {
+                // 最小化 / 最大化：墨色淡背景，按下更深一点
+                const qreal alpha = qBound(0.0, m_hover, 1.0) * (0.08 + 0.08 * m_press);
+                p.fillRect(rect(), QColor(28, 26, 21, qRound(alpha * 255.0)));
+            }
+        }
+
+        QFont f(QStringLiteral("Segoe MDL2 Assets"));
+        f.setPixelSize(10);
+        p.setFont(f);
+        p.setPen(glyph);
+        p.drawText(rect(), Qt::AlignCenter, text());
+    }
+
+private:
+    void animateTo(QVariantAnimation *anim, qreal &value, qreal target)
+    {
+        if (qAbs(value - target) < 0.001)
+            return;
+        anim->stop();
+        anim->setStartValue(value);
+        anim->setEndValue(target);
+        anim->start();
+    }
+
+    bool m_danger = false;
+    qreal m_hover = 0.0;
+    qreal m_press = 0.0;
+    QVariantAnimation *m_hoverAnim = nullptr;
+    QVariantAnimation *m_pressAnim = nullptr;
+};
+
 } // namespace
 
 TitleBar::TitleBar(const QString &title, QWidget *parent)
@@ -52,13 +164,10 @@ TitleBar::TitleBar(const QString &title, QWidget *parent)
 QToolButton *TitleBar::createButton(const QString &glyph, const QString &objectName,
                                     const QString &toolTip)
 {
-    auto *btn = new QToolButton(this);
+    auto *btn = new WinButton(glyph, objectName == QLatin1String("BtnClose"), this);
     btn->setObjectName(objectName);
-    btn->setText(glyph);
     btn->setToolTip(toolTip);
     btn->setAccessibleName(toolTip);
-    btn->setFixedSize(kButtonWidth, kHeight);
-    btn->setFocusPolicy(Qt::NoFocus);
     return btn;
 }
 

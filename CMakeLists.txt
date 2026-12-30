@@ -12,6 +12,7 @@ qt_standard_project_setup()
 qt_add_executable(MojuanReader WIN32
     src/main.cpp
     src/ui/CornerPath.h
+    src/ui/Motion.h
     src/ui/FramelessWindow.h
     src/ui/FramelessWindow.cpp
     src/ui/TitleBar.h
