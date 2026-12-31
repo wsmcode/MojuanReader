@@ -14,9 +14,11 @@
 #include "app/AppSettings.h"
 #include "data/BookDao.h"
 #include "data/Database.h"
+#include "data/FileDao.h"
 #include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
 #include "import/ImportQueue.h"
+#include "import/ImportService.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -274,6 +276,22 @@ void AppShell::openReader(qint64 bookId)
         showToast(QStringLiteral("无法打开阅读窗口：书库数据库未打开"), 5000);
         return;
     }
+    // 原始文件丢失：不打开空白阅读窗，提示原存储位置并引导去简介页重新对接
+    const QList<BookFile> sourceFiles = FileDao(*m_database).listByBook(bookId);
+    if (!sourceFiles.isEmpty()) {
+        bool anyAvailable = false;
+        for (const BookFile &f : sourceFiles) {
+            if (ImportService::sourceExists(f)) {
+                anyAvailable = true;
+                break;
+            }
+        }
+        if (!anyAvailable) {
+            const QString path = QDir::toNativeSeparators(sourceFiles.first().path);
+            showToast(QStringLiteral("文件丢失，无法开始阅读。丢失前的存储位置：%1\n请在简介页点「重新检测」，或点「更改存储位置…」重新指向文件").arg(path), 8000);
+            return;
+        }
+    }
     // 同一本书已经开着：直接提到最前面
     for (const QPointer<ReadingWindow> &existing : std::as_const(m_readers)) {
         if (existing && existing->bookId() == bookId) {
@@ -354,6 +372,23 @@ QLabel#DetailMeta      { color: #6b6458; font-size: 12px; background: transparen
 QLabel#FieldLabel      { color: #6b6458; font-size: 11px; font-weight: 600; background: transparent; }
 QLabel#InfoValue       { color: #1c1a15; font-size: 12px; background: transparent; }
 QLabel#PathValue       { color: #8c8578; font-size: 11px; background: transparent; }
+
+/* ---------- 简介页：文件丢失提示条 ---------- */
+QFrame#MissingCard {
+    background: #f7efe2;
+    border: 1px solid #e2cba9;
+    border-radius: 10px;
+}
+QLabel#MissingBadge {
+    background: #9a5f2f;
+    color: #fbfaf6;
+    border-radius: 11px;
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#MissingTitle { color: #7a4a24; font-size: 13px; font-weight: 700; background: transparent; }
+QLabel#MissingPath  { color: #3b2f24; font-size: 12px; font-weight: 600; background: transparent; }
+QLabel#MissingHint  { color: #6b5a48; font-size: 11px; background: transparent; }
 QLabel#FavoriteState   { color: #8c8578; font-size: 12px; background: transparent; }
 QLabel#FavoriteState[active="true"] { color: #865127; font-weight: 600; }
 QLabel#DescText {

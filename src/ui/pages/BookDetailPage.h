@@ -11,6 +11,7 @@
 class AppSettings;
 class CoverPlaceholder;
 class Database;
+class QFrame;
 class QLabel;
 class QLayout;
 class QLineEdit;
@@ -66,6 +67,10 @@ private:
     void toggleBookFolder(qint64 folderId, bool inside);
     void createFolderAndAdd();
     void refreshFileInfo();
+    bool sourceFileAvailable() const;
+    void refreshMissingBanner();            // 文件丢失提示条：丢失原因、原存储位置与恢复按钮
+    void recheckSourceFile();               // 「重新检测」：文件还在原位置（或换盘符后）时刷新记录
+    void changeSourceLocation();            // 「更改存储位置…」：文件移动到新位置 / 改名后重新关联
     void enterEditMode();
     void leaveEditMode();
     void saveChanges();
@@ -126,6 +131,12 @@ private:
     QPlainTextEdit *m_descEdit = nullptr;
     QPushButton *m_cancelEditBtn = nullptr;
     QPushButton *m_saveBtn = nullptr;
+
+    // 文件丢失提示条（位于封面卡片上方，只有原始文件找不到时才显示）
+    QFrame *m_missingCard = nullptr;
+    QLabel *m_missingPath = nullptr;
+    QLabel *m_missingHint = nullptr;
+    bool m_sourceMissing = false;
 
     // 文件信息区
     QLabel *m_infoType = nullptr;

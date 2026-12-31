@@ -2019,7 +2019,7 @@ void ShelfPage::convertBooks(const QList<qint64> &bookIds, bool toTraditional)
         }
     }
     if (wroteAny)
-        reloadKeepingScroll();
+        refreshEntriesInPlace();   // 原地更新卡片文字，不重建卡片，避免整架闪烁
     if (failed > 0) {
         emit messageRequested(QStringLiteral("转换了 %1 本，%2 本写入失败：%3")
                               .arg(changed).arg(failed).arg(firstError));
@@ -2028,6 +2028,80 @@ void ShelfPage::convertBooks(const QList<qint64> &bookIds, bool toTraditional)
     } else {
         emit messageRequested(QStringLiteral("已把 %1 本书转为%2").arg(changed).arg(target));
     }
+}
+
+void ShelfPage::refreshEntriesInPlace()
+{
+    if (!m_database || !m_database->isOpen() || !m_cardsHost)
+        return;
+    BookDao dao(*m_database);
+    for (ShelfEntry &entry : m_entries) {
+        const std::optional<Book> fresh = dao.findById(entry.summary.book.id);
+        if (!fresh)
+            continue;
+        entry.summary.book.title = fresh->title;
+        entry.summary.book.author = fresh->author;
+        entry.summary.book.originalTitle = fresh->originalTitle;
+    }
+
+    // 按新的排序规则（仅按标题排序时顺序可能变化）重排现有卡片，不删除控件
+    if (m_sortMode == ShelfQuery::Sort::TitleAsc) {
+        std::stable_sort(m_entries.begin(), m_entries.end(), [](const ShelfEntry &a, const ShelfEntry &b) {
+            const int cmp = QString::compare(a.summary.book.title, b.summary.book.title, Qt::CaseInsensitive);
+            return cmp != 0 ? cmp < 0 : a.summary.book.id < b.summary.book.id;
+        });
+    }
+
+    const QList<BookCard *> cards = m_cardsHost->findChildren<BookCard *>();
+    QHash<qint64, BookCard *> cardById;
+    for (BookCard *card : cards) {
+        cardById.insert(card->bookId(), card);
+        const ShelfEntry *entry = findEntry(card->bookId());
+        if (!entry)
+            continue;
+        const Book &book = entry->summary.book;
+        const QString newTitle = book.title;
+        for (const char *name : {"ShelfTitle", "CardTitle"}) {
+            if (auto *title = card->findChild<QLabel *>(QString::fromLatin1(name))) {
+                if (title->text() != newTitle) {
+                    title->setText(newTitle);
+                    title->setToolTip(newTitle);
+                    title->update();
+                }
+            }
+        }
+        if (auto *meta = card->findChild<QLabel *>(QStringLiteral("CardMeta"))) {
+            const QString newMeta = entryMetaText(*entry);
+            if (meta->text() != newMeta)
+                meta->setText(newMeta);
+        }
+        const QList<CoverPlaceholder *> covers = card->findChildren<CoverPlaceholder *>();
+        for (CoverPlaceholder *cover : covers) {
+            if (!cover->hasCoverImage() && cover->title() != newTitle)
+                cover->setTitle(newTitle);
+        }
+    }
+
+    if (m_sortMode == ShelfQuery::Sort::TitleAsc && !cards.isEmpty()) {
+        QWidget *host = cards.first()->parentWidget();
+        QLayout *layout = host ? host->layout() : nullptr;
+        if (auto *grid = qobject_cast<QGridLayout *>(layout)) {
+            while (QLayoutItem *item = grid->takeAt(0))
+                delete item;
+            for (int i = 0; i < m_entries.size(); ++i) {
+                if (BookCard *card = cardById.value(m_entries.at(i).summary.book.id))
+                    grid->addWidget(card, i / kGridColumns, i % kGridColumns);
+            }
+        } else if (auto *list = qobject_cast<QVBoxLayout *>(layout)) {
+            while (QLayoutItem *item = list->takeAt(0))
+                delete item;
+            for (const ShelfEntry &entry : m_entries) {
+                if (BookCard *card = cardById.value(entry.summary.book.id))
+                    list->addWidget(card);
+            }
+        }
+    }
+    viewport()->update();
 }
 
 void ShelfPage::removeBookWithConfirm(qint64 bookId)

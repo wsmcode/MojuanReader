@@ -14,6 +14,8 @@
 #include <QCloseEvent>
 #include <QCursor>
 #include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -209,6 +211,10 @@ bool ReadingWindow::loadBook(qint64 bookId, QString *error)
         readable = files.first();
     if (!readable)
         return fail(QStringLiteral("这本书没有可读取的文件记录"));
+    if (readable->path.trimmed().isEmpty() || !QFileInfo::exists(readable->path))
+        return fail(QStringLiteral("文件丢失（丢失前的存储位置：%1）。请到简介页点「重新检测」或「更改存储位置…」")
+                    .arg(readable->path.trimmed().isEmpty() ? QStringLiteral("（空）")
+                                                            : QDir::toNativeSeparators(readable->path)));
 
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(bookId);
 

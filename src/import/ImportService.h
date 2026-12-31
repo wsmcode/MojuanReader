@@ -62,6 +62,19 @@ struct ImportSummary
     int failed() const { return count(ImportStatus::Failed); }
 };
 
+/** 文件丢失后的重新检测 / 更改存储位置结果 */
+struct SourceRelinkResult
+{
+    bool ok = false;
+    bool missing = false;      // 记录的位置上找不到文件
+    bool changed = false;      // 文件指纹、页数 / 章节与旧记录不同
+    bool relocated = false;    // 改到了新的存储位置
+    QString path;              // 检查或新指定的路径
+    QString message;           // 成功时的结果说明
+    QString error;             // 失败原因
+    int unitCount = 0;         // 漫画页数 / 小说章节数
+};
+
 /** 导入选项（由调用方从 AppSettings 读取后传入，核心层不直接依赖 QSettings） */
 struct ImportOptions
 {
@@ -94,8 +107,18 @@ public:
     ImportSummary importPaths(const QStringList &paths, const ProgressCallback &progress = ProgressCallback()) const;
     ImportResult importOne(const QString &path) const;
 
+    // ---- 第 14 步：原始文件丢失后的对接 ----
+    // 路径存在、类型与文件记录匹配（文件夹 / ZIP·CBZ / TXT）
+    static bool sourceExists(const BookFile &file);
+    // 在原位置重新检测：存在则校验并按当前内容刷新 MD5 / 大小 / 页数或章节（保持书名、封面、元数据、进度）
+    SourceRelinkResult refreshBookSource(qint64 bookId, qint64 fileId = 0) const;
+    // 文件移动到新位置：校验 newPath 后把文件记录改指向它，并刷新页数 / 章节 / 进度
+    SourceRelinkResult relocateBookSource(qint64 bookId, qint64 fileId, const QString &newPath) const;
+
 private:
     ImportResult importOneCore(const QString &path) const;
+    SourceRelinkResult applyRelink(qint64 bookId, const Book &book, BookFile file,
+                                   const QString &path, bool locationChanged) const;
     void recordQuarantine(const QString &sourcePath, const QString &reason) const;
     ImportResult importFolder(const QString &dirPath) const;
     ImportResult importArchive(const QString &archivePath, const QString &extension) const;

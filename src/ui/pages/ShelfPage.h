@@ -127,6 +127,7 @@ private:
     void refreshCollapsedBar();          // 收起时的一段竖条快捷按钮
     void updateCoverHeights();           // 按当前列宽统一重算网格封面高度（保持默认封面比例）
     void convertBooks(const QList<qint64> &bookIds, bool toTraditional);   // 批量简繁核心（直接写库）
+    void refreshEntriesInPlace();   // 简繁转换后原地更新卡片标题 / 作者，不销毁重建，避免闪烁
     void toggleBatchSelection(qint64 bookId);
     void selectAllBatch();
     void clearBatchSelection();

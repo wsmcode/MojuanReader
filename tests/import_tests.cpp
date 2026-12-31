@@ -19,6 +19,7 @@
 #include "data/ChapterDao.h"
 #include "data/Database.h"
 #include "data/FileDao.h"
+#include "data/ReadingDao.h"
 #include "import/MetadataTools.h"
 #include "import/ArchiveExtract.h"
 #include "import/ImportQueue.h"
@@ -192,6 +193,7 @@ private slots:
     void importZipDeflateAndDuplicate();
     void importZipGbkFilename();
     void importMoveAndLinkRules();
+    void sourceRelinkMissingAndMoved();
     void badFilesAreIsolated();
     void importNestedZip();
     void import7zArchive();
@@ -538,6 +540,152 @@ void ImportTests::importMoveAndLinkRules()
     QCOMPARE(linkedFiles.size(), 1);
     QCOMPARE(linkedFiles.first().path, QDir::cleanPath(QFileInfo(linkDir).absoluteFilePath()));
     QVERIFY(!QFileInfo::exists(root + QStringLiteral("/files/") + linkedFiles.first().md5));
+}
+
+void ImportTests::sourceRelinkMissingAndMoved()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+    ImportOptions linkOpt;
+    linkOpt.fileTransferRule = QStringLiteral("link");
+    ImportService service(db, root, linkOpt);
+
+    // ---- 漫画文件夹（link 模式）：模拟移动硬盘拔出 → 原位置放回不同内容 → 移动到新位置 ----
+    const QString srcDir = tmp.filePath(QStringLiteral("src/ComicA"));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/1.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/2.png"), makePng(Qt::green)));
+    const ImportResult imported = service.importOne(srcDir);
+    QVERIFY2(imported.status == ImportStatus::Imported, qPrintable(imported.message));
+    const qint64 comicId = imported.bookId;
+    const QList<BookFile> files0 = FileDao(db).listByBook(comicId);
+    QCOMPARE(files0.size(), 1);
+    const qint64 comicFileId = files0.first().id;
+    const QString oldMd5 = files0.first().md5;
+
+    // 元数据与进度：重新关联后都必须保留
+    Book book = *BookDao(db).findById(comicId);
+    book.title = QStringLiteral("我手动改过的书名");
+    book.author = QStringLiteral("作者甲");
+    book.favoriteLevel = 4;
+    QVERIFY(BookDao(db).update(book));
+    ReadingProgress prog;
+    prog.bookId = comicId;
+    prog.fileId = comicFileId;
+    prog.pageIndex = 1;
+    prog.pageCount = 2;
+    prog.percent = 50.0;
+    QVERIFY(ReadingDao(db).saveProgress(prog));
+
+    // 1) 文件不见了（移动硬盘未接入）
+    QVERIFY(QDir(srcDir).removeRecursively());
+    SourceRelinkResult r = service.refreshBookSource(comicId);
+    QVERIFY(!r.ok);
+    QVERIFY(r.missing);
+    QCOMPARE(FileDao(db).listByBook(comicId).first().status, FileStatus::Missing);
+
+    // 2) 同一位置重新放入，但内容不同（多了一页 + 第一页换了颜色）：重新检测应能对接并刷新页数 / MD5
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/1.png"), makePng(Qt::blue, QSize(100, 150))));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/2.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/3.png"), makePng(Qt::yellow)));
+    r = service.refreshBookSource(comicId, comicFileId);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(r.missing == false);
+    QVERIFY(r.changed);
+    QCOMPARE(r.unitCount, 3);
+    const BookFile refreshed = FileDao(db).listByBook(comicId).first();
+    QCOMPARE(refreshed.status, FileStatus::Ok);
+    QVERIFY(refreshed.md5 != oldMd5);
+    QVERIFY(refreshed.fileSize > 0);
+    QCOMPARE(ChapterDao(db).listByBook(comicId).first().wordCount, 3);
+    const Book afterRefresh = *BookDao(db).findById(comicId);
+    QCOMPARE(afterRefresh.title, QStringLiteral("我手动改过的书名"));
+    QCOMPARE(afterRefresh.author, QStringLiteral("作者甲"));
+    QCOMPARE(afterRefresh.favoriteLevel, 4);
+    const ReadingProgress progAfterRefresh = *ReadingDao(db).progressFor(comicId);
+    QCOMPARE(progAfterRefresh.pageCount, 3);
+    QCOMPARE(progAfterRefresh.pageIndex, 1);
+
+    // 3) 改错类型：给漫画文件夹选一个 txt 文件 -> 拒绝且不改记录
+    const QString wrongPath = tmp.filePath(QStringLiteral("src/not_folder.txt"));
+    QVERIFY(writeBytes(wrongPath, QByteArray("hello")));
+    r = service.relocateBookSource(comicId, comicFileId, wrongPath);
+    QVERIFY(!r.ok);
+    QVERIFY(!r.error.isEmpty());
+    QCOMPARE(FileDao(db).listByBook(comicId).first().path, refreshed.path);
+
+    // 4) 文件夹移动了位置，且只剩 1 页：更改存储位置应把记录指向新位置并把进度夹回有效范围
+    const QString movedDir = tmp.filePath(QStringLiteral("moved/ComicA-renamed"));
+    QVERIFY(writeBytes(movedDir + QStringLiteral("/only.png"), makePng(Qt::magenta)));
+    QVERIFY(QDir(srcDir).removeRecursively());
+    r = service.relocateBookSource(comicId, comicFileId, movedDir);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(r.relocated);
+    QVERIFY(r.changed);
+    QCOMPARE(r.unitCount, 1);
+    const BookFile relocated = FileDao(db).listByBook(comicId).first();
+    QCOMPARE(relocated.path, QDir::cleanPath(QFileInfo(movedDir).absoluteFilePath()));
+    QCOMPARE(relocated.status, FileStatus::Ok);
+    QCOMPARE(ChapterDao(db).listByBook(comicId).first().wordCount, 1);
+    const ReadingProgress progAfterMove = *ReadingDao(db).progressFor(comicId);
+    QCOMPARE(progAfterMove.pageCount, 1);
+    QCOMPARE(progAfterMove.pageIndex, 0);
+    QCOMPARE(BookDao(db).findById(comicId)->title, QStringLiteral("我手动改过的书名"));
+
+    // 5) 同一份新内容的文件被另一本书引用时，不允许重复关联
+    const QString otherDir = tmp.filePath(QStringLiteral("src/OtherBook"));
+    QVERIFY(writeBytes(otherDir + QStringLiteral("/1.png"), makePng(Qt::blue, QSize(100, 150))));
+    QVERIFY(writeBytes(otherDir + QStringLiteral("/2.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(otherDir + QStringLiteral("/3.png"), makePng(Qt::yellow)));
+    const ImportResult otherImport = service.importOne(otherDir);
+    QVERIFY2(otherImport.status == ImportStatus::Imported, qPrintable(otherImport.message));
+    r = service.relocateBookSource(comicId, comicFileId, otherDir);
+    QVERIFY(!r.ok);
+    QVERIFY(r.error.contains(QStringLiteral("不能重复关联")));
+    QCOMPARE(FileDao(db).listByBook(comicId).first().path, relocated.path);
+
+    // ---- TXT 小说：同一位置内容变化（章节 2 → 3 → 1）也能继续对接 ----
+    const QString txtPath = tmp.filePath(QStringLiteral("src/NovelA.txt"));
+    QVERIFY(writeBytes(txtPath, QByteArray("第一章 起点\r\n林深推开门。\r\n\r\n第二章 终点\r\n天亮了。\r\n")));
+    const ImportResult novelImport = service.importOne(txtPath);
+    QVERIFY2(novelImport.status == ImportStatus::Imported, qPrintable(novelImport.message));
+    const qint64 novelId = novelImport.bookId;
+    Book novelBook = *BookDao(db).findById(novelId);
+    novelBook.title = QStringLiteral("小说自定义标题");
+    QVERIFY(BookDao(db).update(novelBook));
+    const QList<BookFile> novelFiles = FileDao(db).listByBook(novelId);
+    ReadingProgress novelProg;
+    novelProg.bookId = novelId;
+    novelProg.fileId = novelFiles.first().id;
+    novelProg.chapterIndex = 1;
+    novelProg.position = 0.4;
+    novelProg.percent = 60.0;
+    QVERIFY(ReadingDao(db).saveProgress(novelProg));
+
+    QVERIFY(writeBytes(txtPath, QByteArray(
+            "第一章 起点\r\n林深推开门。\r\n\r\n第二章 中途\r\n雨落下来。\r\n\r\n第三章 终点\r\n天亮了。\r\n")));
+    r = service.refreshBookSource(novelId);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(r.changed);
+    QCOMPARE(r.unitCount, 3);
+    QCOMPARE(ChapterDao(db).listByBook(novelId).size(), 3);
+    QCOMPARE(BookDao(db).findById(novelId)->title, QStringLiteral("小说自定义标题"));
+    ReadingProgress novelAfter = *ReadingDao(db).progressFor(novelId);
+    QCOMPARE(novelAfter.chapterIndex, 1);
+    QCOMPARE(novelAfter.percent, 60.0);
+    QCOMPARE(novelAfter.chapterId, qint64(0));
+
+    // 缩成 1 章：阅读位置夹回第 0 章，不越界
+    QVERIFY(writeBytes(txtPath, QByteArray("第一章 全篇\r\n新的结局。\r\n")));
+    r = service.refreshBookSource(novelId);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QCOMPARE(r.unitCount, 1);
+    QCOMPARE(ChapterDao(db).listByBook(novelId).first().title, QStringLiteral("第一章 全篇"));
+    novelAfter = *ReadingDao(db).progressFor(novelId);
+    QCOMPARE(novelAfter.chapterIndex, 0);
+    QCOMPARE(novelAfter.position, 0.4);
 }
 
 void ImportTests::badFilesAreIsolated()

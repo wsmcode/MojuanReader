@@ -8,6 +8,7 @@
 #include "../TopBar.h"
 #include "../../app/AppSettings.h"
 #include "../../app/LibraryPaths.h"
+#include "../../import/ImportService.h"
 
 #include "data/BookDao.h"
 #include "data/ChapterDao.h"
@@ -161,6 +162,49 @@ void BookDetailPage::buildUi()
     titleCol->addWidget(makeLabel(QStringLiteral("查看书籍信息，整理简介、标签、评分、阅读状态与收藏夹；简介默认只读，点「编辑」才可修改"),
                                   QStringLiteral("PageSub"), canvas));
     root->addLayout(titleCol);
+
+    // ---------- 文件丢失提示条（默认隐藏；原始文件找不到时显示，位于封面卡片上方保证一打开就能看到） ----------
+    m_missingCard = new QFrame(canvas);
+    m_missingCard->setObjectName(QStringLiteral("MissingCard"));
+    auto *missingLay = new QVBoxLayout(m_missingCard);
+    missingLay->setContentsMargins(20, 14, 20, 14);
+    missingLay->setSpacing(7);
+    auto *missingHead = new QHBoxLayout;
+    missingHead->setSpacing(9);
+    auto *missingBadge = new QLabel(QStringLiteral("!"), m_missingCard);
+    missingBadge->setObjectName(QStringLiteral("MissingBadge"));
+    missingBadge->setAlignment(Qt::AlignCenter);
+    missingBadge->setFixedSize(22, 22);
+    missingBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    missingHead->addWidget(missingBadge, 0, Qt::AlignVCenter);
+    missingHead->addWidget(makeLabel(QStringLiteral("文件丢失"), QStringLiteral("MissingTitle"), m_missingCard), 0, Qt::AlignVCenter);
+    missingHead->addStretch(1);
+    auto *recheckBtn = new QPushButton(QStringLiteral("重新检测"), m_missingCard);
+    recheckBtn->setObjectName(QStringLiteral("GhostBtn"));
+    recheckBtn->setCursor(Qt::PointingHandCursor);
+    recheckBtn->setFocusPolicy(Qt::NoFocus);
+    recheckBtn->setFixedHeight(30);
+    recheckBtn->setToolTip(QStringLiteral("移动硬盘 / U 盘重新接入后点这里，检查原存储位置并刷新文件记录"));
+    connect(recheckBtn, &QPushButton::clicked, this, &BookDetailPage::recheckSourceFile);
+    missingHead->addWidget(recheckBtn);
+    auto *changeSourceBtn = new QPushButton(QStringLiteral("更改存储位置…"), m_missingCard);
+    changeSourceBtn->setObjectName(QStringLiteral("GhostBtn"));
+    changeSourceBtn->setCursor(Qt::PointingHandCursor);
+    changeSourceBtn->setFocusPolicy(Qt::NoFocus);
+    changeSourceBtn->setFixedHeight(30);
+    changeSourceBtn->setToolTip(QStringLiteral("文件被移动、改名或换了盘符时，选择它现在所在的位置重新关联"));
+    connect(changeSourceBtn, &QPushButton::clicked, this, &BookDetailPage::changeSourceLocation);
+    missingHead->addWidget(changeSourceBtn);
+    missingLay->addLayout(missingHead);
+    m_missingPath = makeLabel(QString(), QStringLiteral("MissingPath"), m_missingCard);
+    m_missingPath->setWordWrap(true);
+    m_missingPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    missingLay->addWidget(m_missingPath);
+    m_missingHint = makeLabel(QString(), QStringLiteral("MissingHint"), m_missingCard);
+    m_missingHint->setWordWrap(true);
+    missingLay->addWidget(m_missingHint);
+    m_missingCard->hide();
+    root->addWidget(m_missingCard);
 
     // ---------- 顶部卡片：封面 + 标题 / 收藏评分 / 操作 ----------
     auto *hero = new QFrame(canvas);
@@ -866,6 +910,7 @@ void BookDetailPage::refreshFileInfo()
 {
     if (!m_book)
         return;
+    refreshMissingBanner();
     const Book &book = *m_book;
 
     m_infoType->setText(typeText(book.type));
@@ -917,6 +962,144 @@ void BookDetailPage::refreshFileInfo()
     } else {
         m_infoAdded->setText(QStringLiteral("—"));
     }
+}
+
+bool BookDetailPage::sourceFileAvailable() const
+{
+    for (const BookFile &file : m_files) {
+        if (ImportService::sourceExists(file))
+            return true;
+    }
+    return false;
+}
+
+void BookDetailPage::refreshMissingBanner()
+{
+    if (!m_missingCard)
+        return;
+
+    // 同步 book_files.status：路径不存在标 Missing；重新接入后恢复 Ok
+    if (m_database && m_database->isOpen() && !m_files.isEmpty()) {
+        FileDao fileDao(*m_database);
+        for (BookFile &file : m_files) {
+            const FileStatus want = ImportService::sourceExists(file) ? FileStatus::Ok : FileStatus::Missing;
+            if (file.status != want) {
+                QString error;
+                if (fileDao.setStatus(file.id, want, &error))
+                    file.status = want;
+            }
+        }
+    }
+
+    const bool missing = !m_files.isEmpty() && !sourceFileAvailable();
+    m_sourceMissing = missing;
+    m_missingCard->setVisible(missing);
+
+    if (missing) {
+        const BookFile *bad = &m_files.first();
+        int missingCount = 0;
+        for (const BookFile &file : m_files) {
+            if (!ImportService::sourceExists(file)) {
+                if (missingCount == 0)
+                    bad = &file;
+                ++missingCount;
+            }
+        }
+        const QString native = bad->path.trimmed().isEmpty()
+                ? QStringLiteral("（原文件记录没有保存路径）")
+                : QDir::toNativeSeparators(bad->path);
+        QString pathLine = QStringLiteral("丢失前的存储位置：%1").arg(native);
+        if (missingCount > 1)
+            pathLine += QStringLiteral("（共 %1 个文件找不到）").arg(missingCount);
+        m_missingPath->setText(pathLine);
+        m_missingPath->setToolTip(native);
+        m_missingHint->setText(QStringLiteral(
+            "可能是移动硬盘 / U 盘没有接入，或者文件被移动、改名了。重新接入原存储位置后点「重新检测」；"
+            "如果文件换了位置，点「更改存储位置…」指向它现在所在的地方。\n"
+            "重新关联只更新文件记录，不改书名、简介、封面和书签；即使文件标题、画质或页数 / 章节和之前不同，也会按当前文件对接后继续阅读。"));
+    }
+
+    if (m_readBtn) {
+        m_readBtn->setEnabled(!missing);
+        m_readBtn->setToolTip(missing ? QStringLiteral("文件丢失，请先重新检测或更改存储位置") : QString());
+    }
+    if (m_revealBtn) {
+        m_revealBtn->setEnabled(!missing);
+        m_revealBtn->setToolTip(missing ? QStringLiteral("文件丢失，原存储位置当前无法访问") : QString());
+    }
+}
+
+void BookDetailPage::recheckSourceFile()
+{
+    if (!m_database || !m_database->isOpen() || m_bookId <= 0)
+        return;
+    if (m_files.isEmpty()) {
+        emit messageRequested(QStringLiteral("这本书没有文件记录，无法重新检测"));
+        return;
+    }
+    QString root = m_settings ? m_settings->libraryRoot() : QString();
+    if (root.isEmpty())
+        root = LibraryPaths::defaultRoot();
+    ImportService service(*m_database, root, ImportOptions());
+    const SourceRelinkResult r = service.refreshBookSource(m_bookId, m_files.first().id);
+    m_files = FileDao(*m_database).listByBook(m_bookId);
+    refreshHeader();
+    if (r.ok) {
+        emit bookChanged(m_bookId);
+        emit messageRequested(r.message);
+    } else if (r.missing) {
+        const QString native = r.path.isEmpty() ? QStringLiteral("（空）") : QDir::toNativeSeparators(r.path);
+        emit messageRequested(QStringLiteral("仍未找到文件。丢失前的存储位置：%1。接入移动硬盘 / U 盘后可再点「重新检测」；文件已移动请点「更改存储位置…」").arg(native));
+    } else {
+        emit messageRequested(QStringLiteral("重新检测失败：%1").arg(r.error));
+    }
+}
+
+void BookDetailPage::changeSourceLocation()
+{
+    if (!m_database || !m_database->isOpen() || m_bookId <= 0)
+        return;
+    if (m_files.isEmpty()) {
+        emit messageRequested(QStringLiteral("这本书没有文件记录，无法更改存储位置"));
+        return;
+    }
+    const BookFile file = m_files.first();
+    QString startDir = QFileInfo(file.path).absolutePath();
+    if (startDir.isEmpty() || !QDir(startDir).exists())
+        startDir = QDir::homePath();
+
+    QString selected;
+    if (file.kind == FileKind::Folder) {
+        selected = QFileDialog::getExistingDirectory(
+                this, QStringLiteral("选择漫画文件夹现在的位置"), startDir);
+    } else if (file.kind == FileKind::Txt) {
+        selected = QFileDialog::getOpenFileName(
+                this, QStringLiteral("选择 TXT 小说现在的位置"), startDir,
+                QStringLiteral("TXT 文本 (*.txt)"));
+    } else if (file.kind == FileKind::Zip || file.kind == FileKind::Cbz) {
+        selected = QFileDialog::getOpenFileName(
+                this, QStringLiteral("选择漫画压缩包现在的位置"), startDir,
+                QStringLiteral("漫画压缩包 (*.zip *.cbz)"));
+    } else {
+        emit messageRequested(QStringLiteral("暂不支持重新关联这种文件类型"));
+        return;
+    }
+    if (selected.isEmpty())
+        return;
+
+    QString root = m_settings ? m_settings->libraryRoot() : QString();
+    if (root.isEmpty())
+        root = LibraryPaths::defaultRoot();
+    ImportService service(*m_database, root, ImportOptions());
+    const SourceRelinkResult r = service.relocateBookSource(m_bookId, file.id, selected);
+    if (!r.ok) {
+        emit messageRequested(QStringLiteral("无法重新关联：%1").arg(r.error));
+        return;
+    }
+    m_files = FileDao(*m_database).listByBook(m_bookId);
+    refreshHeader();
+    emit bookChanged(m_bookId);
+    emit messageRequested(r.message);
 }
 
 void BookDetailPage::refreshStars()

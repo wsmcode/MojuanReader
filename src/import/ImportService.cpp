@@ -9,6 +9,7 @@
 #include "../data/ChapterDao.h"
 #include "../data/Database.h"
 #include "../data/FileDao.h"
+#include "../data/ReadingDao.h"
 #include "../reading/NovelDocument.h"
 
 #include <QBuffer>
@@ -152,6 +153,156 @@ bool fingerprintFolder(const QString &dirPath, const QStringList &relPages,
     if (totalSizeOut)
         *totalSizeOut = totalSize;
     return true;
+}
+
+// ---------------------------------------------------------------------
+// 第 14 步：文件丢失后的重新关联辅助
+// ---------------------------------------------------------------------
+
+struct InspectedSource
+{
+    bool ok = false;
+    QString error;
+    FileKind kind = FileKind::Other;
+    QString md5;
+    qint64 fileSize = 0;
+    qint64 modifiedAt = 0;
+    int unitCount = 0;             // 漫画页数 / 小说章节数
+    QStringList chapterTitles;
+    QList<int> chapterCharCounts;
+};
+
+/** 按与导入完全相同的过滤和自然排序扫出文件夹里的图片页 */
+bool scanFolderPages(const QString &dirPath, QStringList *relPages, QString *error)
+{
+    QDir dir(dirPath);
+    if (!dir.exists()) {
+        setErr(error, QStringLiteral("文件夹不存在"));
+        return false;
+    }
+    relPages->clear();
+    QDirIterator it(dirPath, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString abs = it.next();
+        const QString rel = dir.relativeFilePath(abs);
+        if (ZipArchive::isIgnoredPath(rel) || !ZipArchive::isImageName(rel))
+            continue;
+        relPages->append(QDir::fromNativeSeparators(rel));
+    }
+    std::sort(relPages->begin(), relPages->end(),
+              [](const QString &a, const QString &b) { return ZipArchive::naturalLess(a, b); });
+    if (relPages->isEmpty()) {
+        setErr(error, QStringLiteral("文件夹里没有支持的图片（jpg / png / webp / bmp / gif）"));
+        return false;
+    }
+    return true;
+}
+
+/** 校验一个位置能否作为这本书的源：类型一致、内容可读，并算出最新指纹 / 页数或章节 */
+bool inspectSource(const QString &path, FileKind expectedKind, const QString &zipEncoding, InspectedSource *out)
+{
+    out->ok = false;
+    const QFileInfo info(path);
+    if (path.isEmpty() || !info.exists()) {
+        out->error = QStringLiteral("文件不存在");
+        return false;
+    }
+
+    if (expectedKind == FileKind::Folder) {
+        if (!info.isDir()) {
+            out->error = QStringLiteral("原来记录的是漫画文件夹，请选择一个文件夹");
+            return false;
+        }
+        QStringList pages;
+        QString err;
+        if (!scanFolderPages(path, &pages, &err)) {
+            out->error = err;
+            return false;
+        }
+        qint64 totalSize = 0;
+        if (!fingerprintFolder(path, pages, &out->md5, &totalSize, &err)) {
+            out->error = err;
+            return false;
+        }
+        out->ok = true;
+        out->kind = FileKind::Folder;
+        out->fileSize = totalSize;
+        out->modifiedAt = info.lastModified().toSecsSinceEpoch();
+        out->unitCount = pages.size();
+        return true;
+    }
+
+    if (!info.isFile()) {
+        out->error = QStringLiteral("这里不是文件，请选择对应的文件");
+        return false;
+    }
+
+    if (expectedKind == FileKind::Txt) {
+        const QString suffix = info.suffix().toLower();
+        if (suffix != QLatin1String("txt")) {
+            out->error = QStringLiteral("原来记录的是 TXT 小说，请选择 .txt 文件");
+            return false;
+        }
+        QString err;
+        if (!md5OfFile(path, &out->md5, &out->fileSize, &out->modifiedAt, &err)) {
+            out->error = err;
+            return false;
+        }
+        const QString text = NovelDocument::readTextFile(path, &err);
+        if (text.isEmpty()) {
+            out->error = err.isEmpty() ? QStringLiteral("文本为空") : err;
+            return false;
+        }
+        QStringList bodies;
+        NovelDocument::splitChapters(text, &out->chapterTitles, &bodies);
+        if (out->chapterTitles.isEmpty()) {
+            out->error = QStringLiteral("没有可读取的文本内容");
+            return false;
+        }
+        out->chapterCharCounts.clear();
+        for (const QString &body : bodies) {
+            int n = 0;
+            for (const QChar ch : body) {
+                if (!ch.isSpace())
+                    ++n;
+            }
+            out->chapterCharCounts.append(n);
+        }
+        out->ok = true;
+        out->kind = FileKind::Txt;
+        out->unitCount = out->chapterTitles.size();
+        return true;
+    }
+
+    if (expectedKind == FileKind::Zip || expectedKind == FileKind::Cbz) {
+        const QString suffix = info.suffix().toLower();
+        if (suffix != QLatin1String("zip") && suffix != QLatin1String("cbz")) {
+            out->error = QStringLiteral("原来记录的是 ZIP / CBZ 漫画包，请选择 .zip 或 .cbz 文件");
+            return false;
+        }
+        QString err;
+        if (!md5OfFile(path, &out->md5, &out->fileSize, &out->modifiedAt, &err)) {
+            out->error = err;
+            return false;
+        }
+        ZipArchive zip;
+        if (!zip.open(path, zipEncoding, &err)) {
+            out->error = QStringLiteral("无法解析压缩包：%1").arg(err);
+            return false;
+        }
+        const QList<ZipArchive::Entry> pages = zip.imageEntries();
+        if (pages.isEmpty() || zip.hasNestedArchive()) {
+            out->error = QStringLiteral("压缩包里没有可直接阅读的图片（jpg / png / webp / bmp / gif）");
+            return false;
+        }
+        out->ok = true;
+        out->kind = suffix == QLatin1String("cbz") ? FileKind::Cbz : FileKind::Zip;
+        out->unitCount = pages.size();
+        return true;
+    }
+
+    out->error = QStringLiteral("暂不支持重新关联这种文件类型");
+    return false;
 }
 
 QImage decodeImage(const QByteArray &bytes)
@@ -358,6 +509,262 @@ ImportService::ImportService(Database &database, const QString &libraryRoot, con
     if (m_options.coverRule != QLatin1String("index") && m_options.coverRule != QLatin1String("manual"))
         m_options.coverRule = QStringLiteral("first");
     m_options.coverIndex = qBound(1, m_options.coverIndex, 999);
+}
+
+bool ImportService::sourceExists(const BookFile &file)
+{
+    if (file.path.trimmed().isEmpty())
+        return false;
+    const QFileInfo info(file.path);
+    if (!info.exists())
+        return false;
+    switch (file.kind) {
+    case FileKind::Folder: return info.isDir();
+    case FileKind::Txt:
+    case FileKind::Zip:
+    case FileKind::Cbz:    return info.isFile();
+    default:               return true;
+    }
+}
+
+SourceRelinkResult ImportService::refreshBookSource(qint64 bookId, qint64 fileId) const
+{
+    SourceRelinkResult r;
+    if (!m_db.isOpen()) {
+        r.error = QStringLiteral("书库数据库未打开");
+        return r;
+    }
+    const std::optional<Book> book = BookDao(m_db).findById(bookId);
+    if (!book) {
+        r.error = QStringLiteral("找不到这本书（可能已被移出书库）");
+        return r;
+    }
+    const QList<BookFile> files = FileDao(m_db).listByBook(bookId);
+    if (files.isEmpty()) {
+        r.error = QStringLiteral("这本书没有文件记录，无法重新检测");
+        return r;
+    }
+    std::optional<BookFile> target;
+    for (const BookFile &f : files) {
+        if (fileId <= 0 || f.id == fileId) {
+            target = f;
+            break;
+        }
+    }
+    if (!target) {
+        r.error = QStringLiteral("找不到这条文件记录");
+        return r;
+    }
+    BookFile file = *target;
+    r.path = file.path.trimmed().isEmpty() ? QString() : QDir::cleanPath(file.path);
+    if (!sourceExists(file)) {
+        r.missing = true;
+        r.message = QStringLiteral("原位置找不到文件");
+        if (file.status != FileStatus::Missing)
+            FileDao(m_db).setStatus(file.id, FileStatus::Missing, nullptr);
+        return r;
+    }
+    return applyRelink(bookId, *book, file, r.path, false);
+}
+
+SourceRelinkResult ImportService::relocateBookSource(qint64 bookId, qint64 fileId, const QString &newPath) const
+{
+    SourceRelinkResult r;
+    r.relocated = true;
+    if (!m_db.isOpen()) {
+        r.error = QStringLiteral("书库数据库未打开");
+        return r;
+    }
+    if (newPath.trimmed().isEmpty()) {
+        r.error = QStringLiteral("没有选择新的存储位置");
+        return r;
+    }
+    const std::optional<Book> book = BookDao(m_db).findById(bookId);
+    if (!book) {
+        r.error = QStringLiteral("找不到这本书（可能已被移出书库）");
+        return r;
+    }
+    const QList<BookFile> files = FileDao(m_db).listByBook(bookId);
+    std::optional<BookFile> target;
+    for (const BookFile &f : files) {
+        if (fileId <= 0 || f.id == fileId) {
+            target = f;
+            break;
+        }
+    }
+    if (!target) {
+        r.error = QStringLiteral("找不到这本书的文件记录，无法重新关联");
+        return r;
+    }
+    const QString clean = QDir::cleanPath(QFileInfo(newPath).absoluteFilePath());
+    r.path = clean;
+    if (!QFileInfo::exists(clean)) {
+        r.missing = true;
+        r.error = QStringLiteral("选择的位置不存在或已无法访问");
+        return r;
+    }
+    return applyRelink(bookId, *book, *target, clean, true);
+}
+
+SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, BookFile file,
+                                              const QString &path, bool locationChanged) const
+{
+    SourceRelinkResult r;
+    r.path = path;
+    r.relocated = locationChanged;
+
+    InspectedSource src;
+    if (!inspectSource(path, file.kind, m_options.zipEncoding, &src)) {
+        r.error = src.error;
+        return r;
+    }
+
+    // 同一个文件内容已经属于另一本书：拒绝重复关联，避免两本书共用一个文件后互相影响
+    const QList<BookFile> sameMd5 = FileDao(m_db).findByMd5(src.md5);
+    for (const BookFile &other : sameMd5) {
+        if (other.bookId == bookId)
+            continue;
+        const std::optional<Book> otherBook = BookDao(m_db).findById(other.bookId);
+        r.error = otherBook
+                ? QStringLiteral("这个文件已经关联到书库里的《%1》（条目 #%2），不能重复关联")
+                      .arg(otherBook->title).arg(other.bookId)
+                : QStringLiteral("这个文件已经关联到书库里的另一本书（条目 #%1）").arg(other.bookId);
+        return r;
+    }
+
+    const QList<Chapter> oldChapters = ChapterDao(m_db).listByBook(bookId);
+    QList<Chapter> newChapters;
+    if (book.type == BookType::Comic) {
+        Chapter c;
+        c.bookId = bookId;
+        c.fileId = file.id;
+        c.indexNo = 1;
+        c.title = !oldChapters.isEmpty() && !oldChapters.first().title.trimmed().isEmpty()
+                ? oldChapters.first().title : QStringLiteral("全一话");
+        c.wordCount = src.unitCount;
+        newChapters.append(c);
+    } else {
+        for (int i = 0; i < src.chapterTitles.size(); ++i) {
+            Chapter c;
+            c.bookId = bookId;
+            c.fileId = file.id;
+            c.indexNo = i + 1;
+            c.title = src.chapterTitles.at(i);
+            c.wordCount = i < src.chapterCharCounts.size() ? src.chapterCharCounts.at(i) : 0;
+            newChapters.append(c);
+        }
+    }
+
+    int oldUnitCount = 0;
+    if (!oldChapters.isEmpty())
+        oldUnitCount = book.type == BookType::Novel ? oldChapters.size() : oldChapters.first().wordCount;
+    bool chaptersChanged = oldChapters.size() != newChapters.size();
+    if (!chaptersChanged) {
+        for (int i = 0; i < newChapters.size(); ++i) {
+            if (oldChapters.at(i).title != newChapters.at(i).title
+                || oldChapters.at(i).wordCount != newChapters.at(i).wordCount
+                || oldChapters.at(i).fileId != newChapters.at(i).fileId) {
+                chaptersChanged = true;
+                break;
+            }
+        }
+    }
+    const bool changed = QDir::cleanPath(file.path) != path
+            || file.kind != src.kind
+            || file.fileSize != src.fileSize
+            || file.md5 != src.md5
+            || oldUnitCount != src.unitCount
+            || chaptersChanged;
+
+    const BookFile oldFile = file;
+    file.path = path;
+    file.kind = src.kind;
+    file.fileSize = src.fileSize;
+    file.modifiedAt = src.modifiedAt;
+    file.md5 = src.md5;
+    file.status = FileStatus::Ok;
+
+    QString error;
+    if (!FileDao(m_db).update(file, &error)) {
+        r.error = QStringLiteral("更新文件记录失败：%1").arg(error);
+        return r;
+    }
+    if (!ChapterDao(m_db).replaceForBook(bookId, newChapters, &error)) {
+        FileDao(m_db).update(oldFile, nullptr);   // 尽量回滚文件记录，保持原样
+        r.error = QStringLiteral("更新页数 / 章节信息失败：%1").arg(error);
+        return r;
+    }
+
+    // 阅读进度按“整本百分比”保留；页数 / 章节数变少时把位置夹回有效范围
+    ReadingDao reading(m_db);
+    if (const std::optional<ReadingProgress> saved = reading.progressFor(bookId)) {
+        ReadingProgress prog = *saved;
+        bool progressChanged = false;
+        if (prog.fileId != file.id) {
+            prog.fileId = file.id;
+            progressChanged = true;
+        }
+        if (book.type == BookType::Comic) {
+            const int pages = qMax(0, src.unitCount);
+            if (prog.pageCount != pages) {
+                prog.pageCount = pages;
+                progressChanged = true;
+            }
+            if (pages > 0) {
+                const int clamped = qBound(0, prog.pageIndex, pages - 1);
+                if (clamped != prog.pageIndex) {
+                    prog.pageIndex = clamped;
+                    if (!prog.finished) {
+                        prog.percent = (clamped + 1) * 100.0 / pages;
+                    }
+                    progressChanged = true;
+                }
+            } else {
+                prog.pageIndex = 0;
+                prog.percent = 0.0;
+                if (prog.finished) {
+                    prog.finished = false;
+                    progressChanged = true;
+                }
+            }
+        } else {
+            const int chapters = src.unitCount;
+            if (chapters > 0) {
+                const int clamped = qBound(0, prog.chapterIndex, chapters - 1);
+                if (clamped != prog.chapterIndex) {
+                    prog.chapterIndex = clamped;
+                    prog.position = qBound(0.0, prog.position, 1.0);
+                    progressChanged = true;
+                }
+            } else {
+                prog.chapterIndex = 0;
+                prog.position = 0.0;
+                progressChanged = true;
+            }
+            if (prog.chapterId != 0) {
+                // chapters 已整本替换，旧 chapter_id 不再指向有效章节；阅读窗口按 chapterIndex + position 恢复
+                prog.chapterId = 0;
+                progressChanged = true;
+            }
+        }
+        if (progressChanged) {
+            prog.updatedAt = QDateTime::currentSecsSinceEpoch();
+            reading.saveProgress(prog, nullptr);
+        }
+    }
+
+    r.ok = true;
+    r.changed = changed;
+    r.unitCount = src.unitCount;
+    if (locationChanged && changed)
+        r.message = QStringLiteral("已重新关联到新位置，并按当前文件更新了页数 / 章节（书名、封面和简介保持不变）");
+    else if (locationChanged)
+        r.message = QStringLiteral("已重新关联到新位置，文件内容与书库记录一致");
+    else if (changed)
+        r.message = QStringLiteral("已在原位置重新检测到文件；内容与之前不同，已按当前文件更新页数 / 章节（书名、封面和简介保持不变）");
+    else
+        r.message = QStringLiteral("文件仍在原位置，内容与书库记录一致");
+    return r;
 }
 
 ImportSummary ImportService::importPaths(const QStringList &paths, const ProgressCallback &progress) const
