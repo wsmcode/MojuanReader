@@ -14,6 +14,7 @@
 #include "app/AppSettings.h"
 #include "data/BookDao.h"
 #include "data/Database.h"
+#include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
 #include "import/ImportQueue.h"
 
@@ -40,6 +41,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <functional>
 #include <utility>
 #include <QWheelEvent>
 
@@ -69,6 +71,33 @@ QString bookTypeLabel(BookType type)
     return type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
 }
 
+QString sortToKey(ShelfQuery::Sort sort)
+{
+    switch (sort) {
+    case ShelfQuery::Sort::CreatedDesc:  return QStringLiteral("created");
+    case ShelfQuery::Sort::TitleAsc:     return QStringLiteral("title");
+    case ShelfQuery::Sort::PublishedDesc:return QStringLiteral("published");
+    case ShelfQuery::Sort::FavoriteDesc: return QStringLiteral("favorite");
+    case ShelfQuery::Sort::LastReadDesc: return QStringLiteral("lastread");
+    case ShelfQuery::Sort::ReadCountDesc:return QStringLiteral("readcount");
+    case ShelfQuery::Sort::FileSizeDesc: return QStringLiteral("filesize");
+    case ShelfQuery::Sort::UpdatedDesc:
+    default:                             return QStringLiteral("updated");
+    }
+}
+
+ShelfQuery::Sort sortFromKey(const QString &key)
+{
+    if (key == QLatin1String("created"))   return ShelfQuery::Sort::CreatedDesc;
+    if (key == QLatin1String("title"))     return ShelfQuery::Sort::TitleAsc;
+    if (key == QLatin1String("published")) return ShelfQuery::Sort::PublishedDesc;
+    if (key == QLatin1String("favorite"))  return ShelfQuery::Sort::FavoriteDesc;
+    if (key == QLatin1String("lastread"))  return ShelfQuery::Sort::LastReadDesc;
+    if (key == QLatin1String("readcount")) return ShelfQuery::Sort::ReadCountDesc;
+    if (key == QLatin1String("filesize"))  return ShelfQuery::Sort::FileSizeDesc;
+    return ShelfQuery::Sort::UpdatedDesc;
+}
+
 } // namespace
 
 AppShell::AppShell(Database *database, AppSettings *settings, const QString &libraryRoot, QWidget *parent)
@@ -88,6 +117,12 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     m_stack->setObjectName(QStringLiteral("PageStack"));
     m_reading = new ReadingPage(m_database, m_stack);
     m_shelf = new ShelfPage(m_database, m_libraryRoot, m_stack);
+    // 第 14 步：应用设置里保存的书架默认视图 / 默认排序
+    if (m_settings) {
+        m_shelf->setViewMode(m_settings->shelfDefaultView() == QLatin1String("list")
+                                 ? ShelfPage::ViewMode::List : ShelfPage::ViewMode::Grid);
+        m_shelf->setSortMode(sortFromKey(m_settings->shelfDefaultSort()));
+    }
     m_settingsPage = new SettingsPage(m_settings, m_stack);
     m_detail = new BookDetailPage(m_database, m_settings, m_stack);
     m_stack->addWidget(m_reading);
@@ -116,6 +151,22 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_reading, &ReadingPage::shelfRequested, this, [this] { showPage(1); });
     connect(m_reading, &ReadingPage::contentChanged, this, &AppShell::contentScrolled);
     connect(m_shelf, &ShelfPage::contentChanged, this, &AppShell::contentScrolled);
+    // 第 14 步：设置页改了书架默认视图 / 排序时立即生效（当前会话立刻切换）
+    if (m_settings) {
+        connect(m_settings, &AppSettings::changed, this, [this](const QString &key) {
+            if (key == QLatin1String("shelf/defaultView")) {
+                const ShelfPage::ViewMode mode = m_settings->shelfDefaultView() == QLatin1String("list")
+                        ? ShelfPage::ViewMode::List : ShelfPage::ViewMode::Grid;
+                if (m_shelf->viewMode() != mode)
+                    m_shelf->setViewMode(mode);
+                syncShelfToolState();
+            } else if (key == QLatin1String("shelf/defaultSort")) {
+                const ShelfQuery::Sort sort = sortFromKey(m_settings->shelfDefaultSort());
+                if (m_shelf->sortMode() != sort)
+                    m_shelf->setSortMode(sort);
+            }
+        });
+    }
     connect(m_shelf, &ShelfPage::messageRequested, this, [this](const QString &text) { showToast(text); });
     connect(m_shelf, &ShelfPage::importRequested, this, [this] { showImportMenu(QCursor::pos()); });
     connect(m_shelf, &ShelfPage::bookOpenRequested, this, &AppShell::showBookDetail);
@@ -681,11 +732,15 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
     }
     if (id == QLatin1String("view_grid")) {
         m_shelf->setViewMode(ShelfPage::ViewMode::Grid);
+        if (m_settings)
+            m_settings->setShelfDefaultView(QStringLiteral("grid"));
         syncShelfToolState();
         return;
     }
     if (id == QLatin1String("view_list")) {
         m_shelf->setViewMode(ShelfPage::ViewMode::List);
+        if (m_settings)
+            m_settings->setShelfDefaultView(QStringLiteral("list"));
         syncShelfToolState();
         return;
     }
@@ -821,7 +876,11 @@ void AppShell::showSortMenu(const QPoint &globalPos)
         { QStringLiteral("最近更新"), ShelfQuery::Sort::UpdatedDesc },
         { QStringLiteral("最近添加"), ShelfQuery::Sort::CreatedDesc },
         { QStringLiteral("标题 A - Z"), ShelfQuery::Sort::TitleAsc },
+        { QStringLiteral("出版时间"), ShelfQuery::Sort::PublishedDesc },
+        { QStringLiteral("收藏级别"), ShelfQuery::Sort::FavoriteDesc },
         { QStringLiteral("最近阅读"), ShelfQuery::Sort::LastReadDesc },
+        { QStringLiteral("阅读次数"), ShelfQuery::Sort::ReadCountDesc },
+        { QStringLiteral("文件大小"), ShelfQuery::Sort::FileSizeDesc },
     };
     for (const SortDef &def : defs) {
         QAction *act = menu.addAction(def.label);
@@ -829,7 +888,11 @@ void AppShell::showSortMenu(const QPoint &globalPos)
         act->setChecked(m_shelf->sortMode() == def.sort);
         group->addAction(act);
         const ShelfQuery::Sort sort = def.sort;
-        connect(act, &QAction::triggered, this, [this, sort] { m_shelf->setSortMode(sort); });
+        connect(act, &QAction::triggered, this, [this, sort] {
+            m_shelf->setSortMode(sort);
+            if (m_settings)
+                m_settings->setShelfDefaultSort(sortToKey(sort));
+        });
     }
     menu.exec(globalPos);
 }
@@ -840,24 +903,184 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
         return;
     QMenu menu(this);
     menu.setStyleSheet(paperMenuStyle());
-    auto *group = new QActionGroup(&menu);
-    group->setExclusive(true);
+    menu.setMinimumWidth(250);
 
-    struct FilterDef { QString label; std::optional<BookType> type; };
-    const QList<FilterDef> defs = {
-        { QStringLiteral("全部"), std::nullopt },
-        { QStringLiteral("漫画"), BookType::Comic },
-        { QStringLiteral("小说"), BookType::Novel },
+    auto addSection = [&menu](const QString &text) {
+        QAction *a = menu.addAction(text);
+        a->setEnabled(false);
     };
-    const std::optional<BookType> current = m_shelf->typeFilter();
-    for (const FilterDef &def : defs) {
-        QAction *act = menu.addAction(def.label);
-        act->setCheckable(true);
-        act->setChecked(current == def.type);
-        group->addAction(act);
-        const std::optional<BookType> type = def.type;
-        connect(act, &QAction::triggered, this, [this, type] { m_shelf->setTypeFilter(type); });
+
+    // ---- 类型 ----
+    addSection(QStringLiteral("类型"));
+    {
+        auto *group = new QActionGroup(&menu);
+        group->setExclusive(true);
+        struct FilterDef { QString label; std::optional<BookType> type; };
+        const QList<FilterDef> defs = {
+            { QStringLiteral("全部"), std::nullopt },
+            { QStringLiteral("漫画"), BookType::Comic },
+            { QStringLiteral("小说"), BookType::Novel },
+        };
+        const std::optional<BookType> current = m_shelf->typeFilter();
+        for (const FilterDef &def : defs) {
+            QAction *act = menu.addAction(def.label);
+            act->setCheckable(true);
+            act->setChecked(current == def.type);
+            group->addAction(act);
+            const std::optional<BookType> type = def.type;
+            connect(act, &QAction::triggered, this, [this, type] { m_shelf->setTypeFilter(type); });
+        }
     }
+    menu.addSeparator();
+
+    // ---- 阅读状态 ----
+    addSection(QStringLiteral("阅读状态"));
+    {
+        auto *group = new QActionGroup(&menu);
+        group->setExclusive(true);
+        struct StateDef { QString label; ShelfQuery::ReadState state; };
+        const QList<StateDef> defs = {
+            { QStringLiteral("全部"), ShelfQuery::ReadState::Any },
+            { QStringLiteral("未读"), ShelfQuery::ReadState::Unread },
+            { QStringLiteral("在读"), ShelfQuery::ReadState::Reading },
+            { QStringLiteral("已读完"), ShelfQuery::ReadState::Finished },
+        };
+        for (const StateDef &def : defs) {
+            QAction *act = menu.addAction(def.label);
+            act->setCheckable(true);
+            act->setChecked(m_shelf->readStateFilter() == def.state);
+            group->addAction(act);
+            const ShelfQuery::ReadState state = def.state;
+            connect(act, &QAction::triggered, this, [this, state] { m_shelf->setReadStateFilter(state); });
+        }
+    }
+    menu.addSeparator();
+
+    // ---- 标签（多选 + AND/OR） ----
+    QMenu *tagMenu = menu.addMenu(QStringLiteral("标签筛选"));
+    tagMenu->setStyleSheet(paperMenuStyle());
+    if (m_database && m_database->isOpen()) {
+        OrganizationDao org(*m_database);
+        const QList<Tag> tags = org.listTags();
+        if (tags.isEmpty()) {
+            QAction *none = tagMenu->addAction(QStringLiteral("还没有标签（可在简介页添加）"));
+            none->setEnabled(false);
+        } else {
+            QAction *andAct = tagMenu->addAction(QStringLiteral("同时满足全部选中标签（AND）"));
+            QAction *orAct = tagMenu->addAction(QStringLiteral("满足任一选中标签（OR）"));
+            andAct->setCheckable(true);
+            orAct->setCheckable(true);
+            andAct->setChecked(m_shelf->tagMatchAll());
+            orAct->setChecked(!m_shelf->tagMatchAll());
+            auto *modeGroup = new QActionGroup(tagMenu);
+            modeGroup->setExclusive(true);
+            modeGroup->addAction(andAct);
+            modeGroup->addAction(orAct);
+            connect(andAct, &QAction::triggered, this, [this] {
+                m_shelf->setTagFilter(m_shelf->tagFilter(), true);
+            });
+            connect(orAct, &QAction::triggered, this, [this] {
+                m_shelf->setTagFilter(m_shelf->tagFilter(), false);
+            });
+            tagMenu->addSeparator();
+            const QList<qint64> active = m_shelf->tagFilter();
+            for (const Tag &tag : tags) {
+                QAction *act = tagMenu->addAction(tag.name);
+                act->setCheckable(true);
+                act->setChecked(active.contains(tag.id));
+                const qint64 tagId = tag.id;
+                connect(act, &QAction::triggered, this, [this, tagId] { m_shelf->toggleTagFilter(tagId); });
+            }
+            tagMenu->addSeparator();
+            QAction *clearAct = tagMenu->addAction(QStringLiteral("清除标签筛选"));
+            clearAct->setEnabled(!active.isEmpty());
+            connect(clearAct, &QAction::triggered, this, [this] { m_shelf->clearTagFilter(); });
+        }
+    }
+
+    // ---- 手动分类（树） ----
+    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类"));
+    catMenu->setStyleSheet(paperMenuStyle());
+    if (m_database && m_database->isOpen()) {
+        OrganizationDao org(*m_database);
+        const QList<Category> cats = org.listCategories();
+        if (cats.isEmpty()) {
+            QAction *none = catMenu->addAction(QStringLiteral("还没有分类（可在书卡右键菜单新建）"));
+            none->setEnabled(false);
+        } else {
+            QAction *allAct = catMenu->addAction(QStringLiteral("全部分类"));
+            allAct->setCheckable(true);
+            allAct->setChecked(m_shelf->categoryFilter() == 0);
+            connect(allAct, &QAction::triggered, this, [this] { m_shelf->setCategoryFilter(0); });
+            catMenu->addSeparator();
+            auto *group = new QActionGroup(catMenu);
+            group->setExclusive(true);
+            std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
+                for (const Category &c : cats) {
+                    if (c.parentId != parentId)
+                        continue;
+                    QAction *act = catMenu->addAction(QString(depth * 2, QChar(0x3000)) + c.name);
+                    act->setCheckable(true);
+                    act->setChecked(m_shelf->categoryFilter() == c.id);
+                    group->addAction(act);
+                    const qint64 id = c.id;
+                    connect(act, &QAction::triggered, this, [this, id] { m_shelf->setCategoryFilter(id); });
+                    addTree(c.id, depth + 1);
+                }
+            };
+            addTree(0, 0);
+        }
+    }
+
+    // ---- 收藏夹（树） ----
+    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹"));
+    favMenu->setStyleSheet(paperMenuStyle());
+    if (m_database && m_database->isOpen()) {
+        OrganizationDao org(*m_database);
+        const QList<FavoriteFolder> folders = org.listFavoriteFolders();
+        QAction *favOnlyAct = favMenu->addAction(QStringLiteral("只看收藏（评分 > 0 或已进收藏夹）"));
+        favOnlyAct->setCheckable(true);
+        favOnlyAct->setChecked(m_shelf->favoriteOnlyFilter());
+        connect(favOnlyAct, &QAction::triggered, this, [this](bool checked) {
+            m_shelf->setFavoriteOnlyFilter(checked);
+        });
+        favMenu->addSeparator();
+        if (folders.isEmpty()) {
+            QAction *none = favMenu->addAction(QStringLiteral("还没有收藏夹（可在书卡右键菜单新建）"));
+            none->setEnabled(false);
+        } else {
+            QAction *allAct = favMenu->addAction(QStringLiteral("全部收藏夹"));
+            allAct->setCheckable(true);
+            allAct->setChecked(m_shelf->favoriteFolderFilter() == 0);
+            connect(allAct, &QAction::triggered, this, [this] { m_shelf->setFavoriteFolderFilter(0); });
+            favMenu->addSeparator();
+            auto *group = new QActionGroup(favMenu);
+            group->setExclusive(true);
+            std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
+                for (const FavoriteFolder &f : folders) {
+                    if (f.parentId != parentId)
+                        continue;
+                    QAction *act = favMenu->addAction(QString(depth * 2, QChar(0x3000)) + f.name);
+                    act->setCheckable(true);
+                    act->setChecked(m_shelf->favoriteFolderFilter() == f.id);
+                    group->addAction(act);
+                    const qint64 id = f.id;
+                    connect(act, &QAction::triggered, this, [this, id] { m_shelf->setFavoriteFolderFilter(id); });
+                    addTree(f.id, depth + 1);
+                }
+            };
+            addTree(0, 0);
+        }
+    }
+
+    menu.addSeparator();
+    QAction *clearAll = menu.addAction(QStringLiteral("清除全部筛选条件"));
+    clearAll->setEnabled(m_shelf->hasExtraFilters() || m_shelf->typeFilter().has_value());
+    connect(clearAll, &QAction::triggered, this, [this] {
+        m_shelf->clearExtraFilters();
+        m_shelf->setTypeFilter(std::nullopt);
+    });
+
     menu.exec(globalPos);
 }
 

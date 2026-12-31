@@ -69,6 +69,8 @@ private slots:
     void organizationCollections();
     void organizationFavoriteFolders();
     void organizationCategories();
+    void shelfExtendedFiltersAndSorts();
+    void shelfDefaultSettings();
     void deletingBookCascadesEverything();
 
     // AppSettings
@@ -1022,6 +1024,158 @@ void DataTests::deletingBookCascadesEverything()
     QCOMPARE(org.listCollections().size(), 1);
     QCOMPARE(org.listFavoriteFolders().size(), 1);
     QCOMPARE(org.listCategories().size(), 1);
+}
+
+// ======================= 第 14 步：书架扩展筛选 / 排序 =======================
+
+void DataTests::shelfExtendedFiltersAndSorts()
+{
+    Database db(newDbPath());
+    QVERIFY(db.open());
+    BookDao books(db);
+    FileDao files(db);
+    ReadingDao reading(db);
+    OrganizationDao org(db);
+    QString error;
+
+    const qint64 a = books.insert(makeBook(BookType::Comic, QStringLiteral("Alpha")));
+    Book bBook = makeBook(BookType::Comic, QStringLiteral("Beta"));
+    bBook.favoriteLevel = 2;
+    const qint64 b = books.insert(bBook);
+    const qint64 c = books.insert(makeBook(BookType::Novel, QStringLiteral("Gamma")));
+    QVERIFY(a > 0 && b > 0 && c > 0);
+
+    auto addFile = [&](qint64 bookId, const QString &md5, qint64 size) {
+        BookFile f;
+        f.bookId = bookId;
+        f.path = QStringLiteral("D:/lib/%1.cbz").arg(md5);
+        f.kind = FileKind::Cbz;
+        f.fileSize = size;
+        f.md5 = md5;
+        return files.add(f, &error);
+    };
+    QVERIFY(addFile(a, QStringLiteral("ma"), 100) > 0);
+    QVERIFY(addFile(b, QStringLiteral("mb"), 300) > 0);
+    QVERIFY(addFile(c, QStringLiteral("mc"), 50) > 0);
+
+    const qint64 tagHot = org.ensureTag(QStringLiteral("热血"), QStringLiteral("genre"), &error);
+    const qint64 tagLove = org.ensureTag(QStringLiteral("恋爱"), QStringLiteral("genre"), &error);
+    QVERIFY(tagHot > 0 && tagLove > 0);
+    QVERIFY(org.addTagToBook(a, tagHot));
+    QVERIFY(org.addTagToBook(a, tagLove));
+    QVERIFY(org.addTagToBook(b, tagHot));
+    QVERIFY(org.addTagToBook(c, tagLove));
+
+    ReadingProgress pa;
+    pa.bookId = a;
+    pa.percent = 100.0;
+    pa.finished = true;
+    QVERIFY(reading.saveProgress(pa, &error));
+    ReadingProgress pb;
+    pb.bookId = b;
+    pb.percent = 30.0;
+    pb.finished = false;
+    QVERIFY(reading.saveProgress(pb, &error));
+    HistoryEntry h;
+    h.bookId = a;
+    h.startedAt = 1000;
+    QVERIFY(reading.addHistory(h) > 0);
+    h = HistoryEntry();
+    h.bookId = b;
+    h.startedAt = 2000;
+    QVERIFY(reading.addHistory(h) > 0);
+    h.startedAt = 3000;
+    QVERIFY(reading.addHistory(h) > 0);
+
+    const qint64 folderId = org.createFavoriteFolder(QStringLiteral("最爱"), 0, 0, &error);
+    const qint64 catId = org.createCategory(QStringLiteral("少年向"), 0, 0, &error);
+    QVERIFY(folderId > 0 && catId > 0);
+    QVERIFY(org.addBookToFavoriteFolder(folderId, a, &error));
+    QVERIFY(org.addBookToFavoriteFolder(folderId, b, &error));
+    QVERIFY(org.addBookToCategory(catId, a, &error));
+
+    auto titles = [&](const ShelfQuery &q) { return stringsOf(books.list(q, &error)); };
+
+    ShelfQuery q;
+    q.tagIds = { tagHot, tagLove };
+    q.tagMatchAll = true;
+    QCOMPARE(titles(q), QStringList{ QStringLiteral("Alpha") });
+    QCOMPARE(books.count(q), 1);
+    q.tagMatchAll = false;
+    const QStringList anyTitles = titles(q);
+    QCOMPARE(anyTitles.size(), 3);
+    QVERIFY(anyTitles.contains(QStringLiteral("Alpha")));
+    QVERIFY(anyTitles.contains(QStringLiteral("Beta")));
+    QVERIFY(anyTitles.contains(QStringLiteral("Gamma")));
+
+    q = ShelfQuery();
+    q.readState = ShelfQuery::ReadState::Unread;
+    QCOMPARE(titles(q), QStringList{ QStringLiteral("Gamma") });
+    q.readState = ShelfQuery::ReadState::Reading;
+    QCOMPARE(titles(q), QStringList{ QStringLiteral("Beta") });
+    q.readState = ShelfQuery::ReadState::Finished;
+    QCOMPARE(titles(q), QStringList{ QStringLiteral("Alpha") });
+
+    q = ShelfQuery();
+    q.favoriteFolderId = folderId;
+    q.sort = ShelfQuery::Sort::TitleAsc;
+    QCOMPARE(titles(q), (QStringList{ QStringLiteral("Alpha"), QStringLiteral("Beta") }));
+    q = ShelfQuery();
+    q.categoryId = catId;
+    QCOMPARE(titles(q), QStringList{ QStringLiteral("Alpha") });
+    q = ShelfQuery();
+    q.favoriteOnly = true;
+    q.sort = ShelfQuery::Sort::TitleAsc;
+    QCOMPARE(titles(q), (QStringList{ QStringLiteral("Alpha"), QStringLiteral("Beta") }));
+
+    q = ShelfQuery();
+    q.sort = ShelfQuery::Sort::ReadCountDesc;
+    const QStringList byRead = titles(q);
+    QCOMPARE(byRead.first(), QStringLiteral("Beta"));
+    q.sort = ShelfQuery::Sort::FileSizeDesc;
+    QCOMPARE(titles(q), (QStringList{ QStringLiteral("Beta"), QStringLiteral("Alpha"), QStringLiteral("Gamma") }));
+
+    q = ShelfQuery();
+    q.sort = ShelfQuery::Sort::FileSizeDesc;
+    const QList<BookSummary> sums = books.list(q, &error);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(sums.size(), 3);
+    QCOMPARE(sums.at(0).book.title, QStringLiteral("Beta"));
+    QCOMPARE(sums.at(0).readCount, 2);
+    QCOMPARE(sums.at(0).totalSize, qint64(300));
+    QCOMPARE(sums.at(1).readCount, 1);
+    QCOMPARE(sums.at(1).totalSize, qint64(100));
+    QCOMPARE(sums.at(2).readCount, 0);
+    QCOMPARE(sums.at(2).totalSize, qint64(50));
+}
+
+void DataTests::shelfDefaultSettings()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ini = dir.filePath(QStringLiteral("shelf-settings.ini"));
+    {
+        AppSettings s(ini);
+        QCOMPARE(s.shelfDefaultSort(), QStringLiteral("updated"));
+        QCOMPARE(s.shelfDefaultView(), QStringLiteral("grid"));
+        s.setShelfDefaultSort(QStringLiteral("readcount"));
+        s.setShelfDefaultView(QStringLiteral("list"));
+        QCOMPARE(s.shelfDefaultSort(), QStringLiteral("readcount"));
+        QCOMPARE(s.shelfDefaultView(), QStringLiteral("list"));
+        // 非法值回退默认
+        s.setShelfDefaultSort(QStringLiteral("bogus"));
+        QCOMPARE(s.shelfDefaultSort(), QStringLiteral("updated"));
+        s.setShelfDefaultSort(QStringLiteral("filesize"));
+        s.setShelfDefaultView(QStringLiteral("weird"));
+        QCOMPARE(s.shelfDefaultView(), QStringLiteral("grid"));
+        s.setShelfDefaultView(QStringLiteral("list"));
+        s.sync();
+    }
+    {
+        AppSettings s(ini);
+        QCOMPARE(s.shelfDefaultSort(), QStringLiteral("filesize"));
+        QCOMPARE(s.shelfDefaultView(), QStringLiteral("list"));
+    }
 }
 
 // ======================= 标签目录 / AppSettings =======================

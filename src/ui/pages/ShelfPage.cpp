@@ -9,6 +9,7 @@
 #include "data/ChapterDao.h"
 #include "data/Database.h"
 #include "data/FileDao.h"
+#include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
 
 #include <QContextMenuEvent>
@@ -22,12 +23,15 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QHash>
+#include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProcess>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTimer>
@@ -35,8 +39,11 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 
 namespace {
+
+void makeMouseTransparent(QWidget *w);
 
 constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
 constexpr int kMaxContentWidth = 1000;
@@ -80,14 +87,92 @@ QString kindText(FileKind kind)
 QString entryMetaText(const ShelfPage::ShelfEntry &entry)
 {
     const Book &book = entry.summary.book;
+    QStringList parts;
     if (book.type == BookType::Novel) {
-        if (entry.summary.percent > 0.0)
-            return QStringLiteral("小说 · 已读 %1%").arg(qRound(entry.summary.percent));
-        return QStringLiteral("小说 · 未读");
+        if (entry.summary.finished)
+            parts << QStringLiteral("小说 · 已读完");
+        else if (entry.summary.percent > 0.0)
+            parts << QStringLiteral("小说 · 已读 %1%").arg(qRound(entry.summary.percent));
+        else
+            parts << QStringLiteral("小说 · 未读");
+    } else {
+        if (entry.pageCount > 0)
+            parts << QStringLiteral("%1 · %2 页").arg(kindText(entry.fileKind)).arg(entry.pageCount);
+        else
+            parts << kindText(entry.fileKind);
+        if (entry.summary.finished)
+            parts << QStringLiteral("已读完");
+        else if (entry.summary.percent > 0.0)
+            parts << QStringLiteral("已读 %1%").arg(qRound(entry.summary.percent));
     }
-    if (entry.pageCount > 0)
-        return QStringLiteral("%1 · %2 页").arg(kindText(entry.fileKind)).arg(entry.pageCount);
-    return kindText(entry.fileKind);
+    if (book.favoriteLevel > 0)
+        parts << QStringLiteral("★ %1").arg(book.favoriteLevel);
+    return parts.join(QStringLiteral(" · "));
+}
+
+/** 封面角标 / 底部细进度条（网格视图用）：叠在封面同格里，不改原封面控件 */
+QWidget *makeCoverTile(const ShelfPage::ShelfEntry &entry, QWidget *parent)
+{
+    const Book &book = entry.summary.book;
+    auto *tile = new QWidget(parent);
+    tile->setAttribute(Qt::WA_TranslucentBackground, true);
+    tile->setFixedHeight(232);
+    auto *grid = new QGridLayout(tile);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSpacing(0);
+
+    auto *cover = new CoverPlaceholder(book.title, tile);
+    cover->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    if (!book.coverPath.isEmpty()) {
+        const QPixmap pixmap(book.coverPath);
+        if (!pixmap.isNull())
+            cover->setCoverPixmap(pixmap);
+    }
+    makeMouseTransparent(cover);
+    grid->addWidget(cover, 0, 0);
+
+    auto *overlay = new QWidget(tile);
+    overlay->setAttribute(Qt::WA_TranslucentBackground, true);
+    makeMouseTransparent(overlay);
+    auto *v = new QVBoxLayout(overlay);
+    v->setContentsMargins(8, 8, 8, 0);
+    v->setSpacing(0);
+    auto *top = new QHBoxLayout;
+    top->setSpacing(4);
+    if (entry.summary.finished) {
+        auto *done = new QLabel(QStringLiteral("已读完"), overlay);
+        done->setStyleSheet(QStringLiteral(
+            "background: rgba(251,250,246,0.94); color: #6d4a2a; border-radius: 8px;"
+            "padding: 1px 7px; font-size: 11px; font-weight: 600;"));
+        makeMouseTransparent(done);
+        top->addWidget(done);
+    }
+    top->addStretch(1);
+    if (book.favoriteLevel > 0) {
+        auto *star = new QLabel(QStringLiteral("★ %1").arg(book.favoriteLevel), overlay);
+        star->setStyleSheet(QStringLiteral(
+            "background: rgba(251,250,246,0.94); color: #9a5f2f; border-radius: 8px;"
+            "padding: 1px 7px; font-size: 11px; font-weight: 600;"));
+        makeMouseTransparent(star);
+        top->addWidget(star);
+    }
+    v->addLayout(top);
+    v->addStretch(1);
+    if (!entry.summary.finished && entry.summary.percent > 0.0) {
+        auto *bar = new QProgressBar(overlay);
+        bar->setObjectName(QStringLiteral("CoverProgress"));
+        bar->setRange(0, 1000);
+        bar->setValue(qBound(0, qRound(entry.summary.percent * 10.0), 1000));
+        bar->setTextVisible(false);
+        bar->setFixedHeight(4);
+        bar->setStyleSheet(QStringLiteral(
+            "QProgressBar#CoverProgress { background: rgba(28,26,21,0.22); border: none; border-radius: 2px; }"
+            "QProgressBar#CoverProgress::chunk { background: #d9b98c; border-radius: 2px; }"));
+        makeMouseTransparent(bar);
+        v->addWidget(bar);
+    }
+    grid->addWidget(overlay, 0, 0);
+    return tile;
 }
 
 bool pathIsUnder(const QString &path, const QString &dir)
@@ -97,6 +182,56 @@ bool pathIsUnder(const QString &path, const QString &dir)
     const QString p = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
     const QString d = QDir::cleanPath(QFileInfo(dir).absoluteFilePath()) + QLatin1Char('/');
     return p.startsWith(d, Qt::CaseInsensitive);
+}
+
+QString paperDialogStyle()
+{
+    return QStringLiteral(R"QSS(
+        QDialog, QInputDialog { background: #fbfaf6; }
+        QLabel { color: #1c1a15; font-size: 12px; }
+        QLineEdit, QComboBox {
+            border: 1px solid #e1dcd0; background: #fffdf8; color: #1c1a15;
+            border-radius: 6px; padding: 4px 8px; font-size: 12px; min-height: 20px;
+        }
+        QPushButton {
+            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
+            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
+        }
+        QPushButton:hover { background: #f1eee6; }
+    )QSS");
+}
+
+/** 纸白风格的文本输入框；取消或空字符串返回空 */
+QString promptText(QWidget *parent, const QString &title, const QString &label, bool *okOut = nullptr)
+{
+    QInputDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setStyleSheet(paperDialogStyle());
+    dialog.setLabelText(label);
+    dialog.setOkButtonText(QStringLiteral("确定"));
+    dialog.setCancelButtonText(QStringLiteral("取消"));
+    const bool ok = dialog.exec() == QDialog::Accepted;
+    if (okOut)
+        *okOut = ok;
+    return ok ? dialog.textValue().trimmed() : QString();
+}
+
+/** 纸白风格的二选一/列表选择框；返回 -1 表示取消 */
+int promptChoice(QWidget *parent, const QString &title, const QString &label, const QStringList &items)
+{
+    if (items.isEmpty())
+        return -1;
+    QInputDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setStyleSheet(paperDialogStyle());
+    dialog.setLabelText(label);
+    dialog.setComboBoxItems(items);
+    dialog.setComboBoxEditable(false);
+    dialog.setOkButtonText(QStringLiteral("确定"));
+    dialog.setCancelButtonText(QStringLiteral("取消"));
+    if (dialog.exec() != QDialog::Accepted)
+        return -1;
+    return items.indexOf(dialog.textValue());
 }
 
 /** 单行标题：自动在右侧加省略号（标题很长时不会硬截断），完整文字放到 tooltip */
@@ -324,6 +459,84 @@ void ShelfPage::setSortMode(ShelfQuery::Sort sort)
     reload();
 }
 
+void ShelfPage::setTagFilter(const QList<qint64> &tagIds, bool matchAll)
+{
+    m_tagFilter = tagIds;
+    m_tagMatchAll = matchAll;
+    reloadKeepingScroll();
+}
+
+void ShelfPage::toggleTagFilter(qint64 tagId)
+{
+    if (tagId <= 0)
+        return;
+    if (m_tagFilter.contains(tagId))
+        m_tagFilter.removeAll(tagId);
+    else
+        m_tagFilter.append(tagId);
+    reloadKeepingScroll();
+}
+
+void ShelfPage::clearTagFilter()
+{
+    if (m_tagFilter.isEmpty() && m_tagMatchAll)
+        return;
+    m_tagFilter.clear();
+    m_tagMatchAll = true;
+    reloadKeepingScroll();
+}
+
+void ShelfPage::setReadStateFilter(ShelfQuery::ReadState state)
+{
+    if (m_readState == state)
+        return;
+    m_readState = state;
+    reloadKeepingScroll();
+}
+
+void ShelfPage::setCategoryFilter(qint64 categoryId)
+{
+    if (m_categoryFilter == categoryId)
+        return;
+    m_categoryFilter = categoryId;
+    reloadKeepingScroll();
+}
+
+void ShelfPage::setFavoriteFolderFilter(qint64 folderId)
+{
+    if (m_favoriteFolderFilter == folderId)
+        return;
+    m_favoriteFolderFilter = folderId;
+    reloadKeepingScroll();
+}
+
+void ShelfPage::setFavoriteOnlyFilter(bool only)
+{
+    if (m_favoriteOnly == only)
+        return;
+    m_favoriteOnly = only;
+    reloadKeepingScroll();
+}
+
+bool ShelfPage::hasExtraFilters() const
+{
+    return !m_tagFilter.isEmpty() || m_readState != ShelfQuery::ReadState::Any
+        || m_categoryFilter > 0 || m_favoriteFolderFilter > 0 || m_favoriteOnly;
+}
+
+void ShelfPage::clearExtraFilters()
+{
+    if (!hasExtraFilters())
+        return;
+    m_tagFilter.clear();
+    m_tagMatchAll = true;
+    m_readState = ShelfQuery::ReadState::Any;
+    m_categoryFilter = 0;
+    m_favoriteFolderFilter = 0;
+    m_favoriteOnly = false;
+    reloadKeepingScroll();
+}
+
 void ShelfPage::setSearchText(const QString &text)
 {
     if (m_searchText == text)
@@ -345,6 +558,12 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
     query.type = m_typeFilter;
     query.search = m_searchText;
     query.sort = m_sortMode;
+    query.tagIds = m_tagFilter;
+    query.tagMatchAll = m_tagMatchAll;
+    query.readState = m_readState;
+    query.categoryId = m_categoryFilter;
+    query.favoriteFolderId = m_favoriteFolderFilter;
+    query.favoriteOnly = m_favoriteOnly;
     const QList<BookSummary> list = BookDao(*m_database).list(query, error);
     if (error && !error->isEmpty())
         return entries;
@@ -417,8 +636,13 @@ void ShelfPage::reload()
         emit contentChanged();
         return;
     }
-    m_subLabel->setText(QStringLiteral("本地漫画与小说 · 共 %1 本（漫画 %2 · 小说 %3）")
-                                .arg(total).arg(comics).arg(novels));
+    if (hasExtraFilters()) {
+        m_subLabel->setText(QStringLiteral("本地漫画与小说 · 共 %1 本（漫画 %2 · 小说 %3） · 已筛选")
+                                    .arg(total).arg(comics).arg(novels));
+    } else {
+        m_subLabel->setText(QStringLiteral("本地漫画与小说 · 共 %1 本（漫画 %2 · 小说 %3）")
+                                    .arg(total).arg(comics).arg(novels));
+    }
 
     QString queryError;
     m_entries = queryEntries(&queryError);
@@ -463,16 +687,7 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
         cl->setContentsMargins(6, 6, 6, 8);
         cl->setSpacing(8);
 
-        auto *cover = new CoverPlaceholder(book.title, card);
-        cover->setFixedHeight(232);
-        cover->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        if (!book.coverPath.isEmpty()) {
-            const QPixmap pixmap(book.coverPath);
-            if (!pixmap.isNull())
-                cover->setCoverPixmap(pixmap);
-        }
-        makeMouseTransparent(cover);
-        cl->addWidget(cover);
+        cl->addWidget(makeCoverTile(entry, card));
 
         auto *titleRow = new QHBoxLayout;
         titleRow->setSpacing(6);
@@ -630,11 +845,12 @@ void ShelfPage::openInfo(qint64 bookId)
 void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
 {
     const ShelfEntry *entry = findEntry(bookId);
-    if (!entry)
+    if (!entry || !m_database || !m_database->isOpen())
         return;
+    const QString bookTitle = entry->summary.book.title;
+    OrganizationDao org(*m_database);
 
-    const bool inReadingList = (m_database && m_database->isOpen())
-            && ReadingDao(*m_database).isInReadingList(bookId);
+    const bool inReadingList = ReadingDao(*m_database).isInReadingList(bookId);
     QMenu menu(this);
     menu.setStyleSheet(paperMenuStyle());
     QAction *infoAct = menu.addAction(QStringLiteral("查看简介"));
@@ -642,16 +858,68 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     QAction *wantAct = menu.addAction(inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"));
     QAction *revealAct = menu.addAction(QStringLiteral("在文件夹中显示"));
     menu.addSeparator();
+
+    // 收藏夹：勾选状态 = 是否已在该收藏夹；支持顶层新建 / 子收藏夹嵌套
+    const QList<FavoriteFolder> favorites = org.listFavoriteFolders();
+    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹"));
+    favMenu->setStyleSheet(paperMenuStyle());
+    QHash<QAction *, qint64> folderActions;
+    {
+        std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
+            for (const FavoriteFolder &f : favorites) {
+                if (f.parentId != parentId)
+                    continue;
+                const bool inside = org.booksInFavoriteFolder(f.id).contains(bookId);
+                QAction *act = favMenu->addAction(QString(depth * 2, QChar(0x3000))
+                                                  + (inside ? QStringLiteral("✓ ") : QString()) + f.name);
+                act->setData(f.id);
+                folderActions.insert(act, f.id);
+                addTree(f.id, depth + 1);
+            }
+        };
+        addTree(0, 0);
+    }
+    if (!favorites.isEmpty())
+        favMenu->addSeparator();
+    QAction *newFavoriteAct = favMenu->addAction(QStringLiteral("新建收藏夹…"));
+    QAction *newSubFavoriteAct = favMenu->addAction(QStringLiteral("新建子收藏夹…"));
+
+    // 手动分类：同上，支持树形嵌套
+    const QList<Category> categories = org.listCategories();
+    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类"));
+    catMenu->setStyleSheet(paperMenuStyle());
+    QHash<QAction *, qint64> categoryActions;
+    {
+        std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
+            for (const Category &c : categories) {
+                if (c.parentId != parentId)
+                    continue;
+                const bool inside = org.booksInCategory(c.id).contains(bookId);
+                QAction *act = catMenu->addAction(QString(depth * 2, QChar(0x3000))
+                                                  + (inside ? QStringLiteral("✓ ") : QString()) + c.name);
+                act->setData(c.id);
+                categoryActions.insert(act, c.id);
+                addTree(c.id, depth + 1);
+            }
+        };
+        addTree(0, 0);
+    }
+    if (!categories.isEmpty())
+        catMenu->addSeparator();
+    QAction *newCategoryAct = catMenu->addAction(QStringLiteral("新建分类…"));
+    QAction *newSubCategoryAct = catMenu->addAction(QStringLiteral("新建子分类…"));
+
+    menu.addSeparator();
     QAction *removeAct = menu.addAction(QStringLiteral("从书库移除…"));
 
     QAction *chosen = menu.exec(globalPos);
+    if (!chosen)
+        return;
     if (chosen == infoAct) {
         openInfo(bookId);
     } else if (chosen == readAct) {
         emit readRequested(bookId);
     } else if (chosen == wantAct) {
-        if (!m_database || !m_database->isOpen())
-            return;
         ReadingDao reading(*m_database);
         QString error;
         const bool ok = inReadingList ? reading.removeFromReadingList(bookId, &error)
@@ -662,12 +930,100 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
             return;
         }
         emit messageRequested(inReadingList
-                              ? QStringLiteral("已移出待读清单：《%1》").arg(entry->summary.book.title)
-                              : QStringLiteral("已加入待读清单：《%1》").arg(entry->summary.book.title));
+                              ? QStringLiteral("已移出待读清单：《%1》").arg(bookTitle)
+                              : QStringLiteral("已加入待读清单：《%1》").arg(bookTitle));
     } else if (chosen == revealAct) {
         revealInFolder(bookId);
     } else if (chosen == removeAct) {
         removeBookWithConfirm(bookId);
+    } else if (folderActions.contains(chosen)) {
+        const qint64 folderId = folderActions.value(chosen);
+        const bool inside = org.booksInFavoriteFolder(folderId).contains(bookId);
+        QString error;
+        const bool ok = inside ? org.removeBookFromFavoriteFolder(folderId, bookId, &error)
+                               : org.addBookToFavoriteFolder(folderId, bookId, &error);
+        if (!ok) {
+            emit messageRequested(QStringLiteral("更新收藏夹失败：%1").arg(error));
+            return;
+        }
+        emit messageRequested(inside ? QStringLiteral("已从收藏夹移出《%1》").arg(bookTitle)
+                                     : QStringLiteral("已收藏《%1》").arg(bookTitle));
+        reloadKeepingScroll();
+    } else if (chosen == newFavoriteAct || chosen == newSubFavoriteAct) {
+        qint64 parentId = 0;
+        if (chosen == newSubFavoriteAct) {
+            if (favorites.isEmpty()) {
+                emit messageRequested(QStringLiteral("还没有收藏夹，先新建一个顶层收藏夹"));
+                return;
+            }
+            QStringList names;
+            for (const FavoriteFolder &f : favorites)
+                names << f.name;
+            const int idx = promptChoice(this, QStringLiteral("新建子收藏夹"), QStringLiteral("放到哪个收藏夹下面："), names);
+            if (idx < 0)
+                return;
+            parentId = favorites.at(idx).id;
+        }
+        bool ok = false;
+        const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+        if (!ok || name.isEmpty())
+            return;
+        QString error;
+        const qint64 newId = org.createFavoriteFolder(name, parentId, 0, &error);
+        if (newId <= 0) {
+            emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+            return;
+        }
+        if (!org.addBookToFavoriteFolder(newId, bookId, &error)) {
+            emit messageRequested(QStringLiteral("加入收藏夹失败：%1").arg(error));
+            return;
+        }
+        emit messageRequested(QStringLiteral("已新建收藏夹「%1」并收藏《%2》").arg(name, bookTitle));
+        reloadKeepingScroll();
+    } else if (categoryActions.contains(chosen)) {
+        const qint64 catId = categoryActions.value(chosen);
+        const bool inside = org.booksInCategory(catId).contains(bookId);
+        QString error;
+        const bool ok = inside ? org.removeBookFromCategory(catId, bookId, &error)
+                               : org.addBookToCategory(catId, bookId, &error);
+        if (!ok) {
+            emit messageRequested(QStringLiteral("更新分类失败：%1").arg(error));
+            return;
+        }
+        emit messageRequested(inside ? QStringLiteral("已从分类移出《%1》").arg(bookTitle)
+                                     : QStringLiteral("已把《%1》加入分类").arg(bookTitle));
+        reloadKeepingScroll();
+    } else if (chosen == newCategoryAct || chosen == newSubCategoryAct) {
+        qint64 parentId = 0;
+        if (chosen == newSubCategoryAct) {
+            if (categories.isEmpty()) {
+                emit messageRequested(QStringLiteral("还没有分类，先新建一个顶层分类"));
+                return;
+            }
+            QStringList names;
+            for (const Category &c : categories)
+                names << c.name;
+            const int idx = promptChoice(this, QStringLiteral("新建子分类"), QStringLiteral("放到哪个分类下面："), names);
+            if (idx < 0)
+                return;
+            parentId = categories.at(idx).id;
+        }
+        bool ok = false;
+        const QString name = promptText(this, QStringLiteral("新建分类"), QStringLiteral("分类名称："), &ok);
+        if (!ok || name.isEmpty())
+            return;
+        QString error;
+        const qint64 newId = org.createCategory(name, parentId, 0, &error);
+        if (newId <= 0) {
+            emit messageRequested(QStringLiteral("新建分类失败：%1").arg(error));
+            return;
+        }
+        if (!org.addBookToCategory(newId, bookId, &error)) {
+            emit messageRequested(QStringLiteral("加入分类失败：%1").arg(error));
+            return;
+        }
+        emit messageRequested(QStringLiteral("已新建分类「%1」并加入《%2》").arg(name, bookTitle));
+        reloadKeepingScroll();
     }
 }
 

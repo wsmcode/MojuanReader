@@ -209,7 +209,7 @@ struct Category
     int sortOrder = 0;
 };
 
-/** 书架查询返回的一行：条目 + 阅读进度 + 文件数 */
+/** 书架查询返回的一行：条目 + 阅读进度 + 文件数 + 阅读次数 / 总大小 */
 struct BookSummary
 {
     Book book;
@@ -217,6 +217,8 @@ struct BookSummary
     bool finished = false;
     qint64 lastReadAt = 0;
     int fileCount = 0;
+    int readCount = 0;          // reading_history 里的阅读事件数
+    qint64 totalSize = 0;       // book_files.file_size 之和（字节）
 };
 
 /** 书架 / 搜索查询条件（BookDao::list） */
@@ -229,13 +231,20 @@ struct ShelfQuery
         PublishedDesc,   // 出版时间新->旧
         FavoriteDesc,    // 收藏级别高->低
         LastReadDesc,    // 最近阅读
+        ReadCountDesc,   // 阅读次数多->少
+        FileSizeDesc,    // 文件大小大->小
     };
+    enum class ReadState { Any, Unread, Reading, Finished };
 
     std::optional<BookType> type;  // 空 = 漫画 + 小说都要
     QString search;                // 标题 / 原标题 / 作者 / 简介 模糊匹配
-    qint64 tagId = 0;              // 限定某个标签
+    qint64 tagId = 0;              // 限定某个标签（单选旧接口，保留兼容）
+    QList<qint64> tagIds;          // 多标签筛选（与 tagId 叠加；空表示不按标签筛）
+    bool tagMatchAll = true;       // true = 同时拥有全部选中标签（AND）；false = 拥有任一即可（OR）
+    ReadState readState = ReadState::Any; // 阅读状态筛选
     qint64 collectionId = 0;       // 限定某个合集
     qint64 categoryId = 0;         // 限定某个手动分类
+    qint64 favoriteFolderId = 0;   // 限定某个收藏夹
     bool favoriteOnly = false;     // 只看收藏（favorite_level > 0 或在收藏夹里）
     Sort sort = Sort::UpdatedDesc;
     int limit = -1;                // -1 = 不限制

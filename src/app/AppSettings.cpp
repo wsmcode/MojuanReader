@@ -12,6 +12,8 @@ const QString kUiFontSize = QStringLiteral("appearance/fontSize");
 const QString kStartupPage = QStringLiteral("startup/page");
 const QString kLastPage = QStringLiteral("ui/lastPage");
 const QString kBookDetailMode = QStringLiteral("ui/bookDetailMode");
+const QString kShelfDefaultSort = QStringLiteral("shelf/defaultSort");
+const QString kShelfDefaultView = QStringLiteral("shelf/defaultView");
 const QString kComicTagPool = QStringLiteral("ui/tagPoolComic");
 const QString kNovelTagPool = QStringLiteral("ui/tagPoolNovel");
 const QString kComicCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomComic");
@@ -217,6 +219,44 @@ void AppSettings::setBookDetailMode(const QString &mode)
         setRawIfChanged(kBookDetailMode, clean);
     else
         setRawIfChanged(kBookDetailMode, QStringLiteral("page"));
+}
+
+// ---- 界面：书架默认视图 / 默认排序 ----
+
+namespace {
+
+bool isValidShelfSort(const QString &v)
+{
+    return v == QLatin1String("updated") || v == QLatin1String("created")
+        || v == QLatin1String("title") || v == QLatin1String("published")
+        || v == QLatin1String("favorite") || v == QLatin1String("lastread")
+        || v == QLatin1String("readcount") || v == QLatin1String("filesize");
+}
+
+} // namespace
+
+QString AppSettings::shelfDefaultSort() const
+{
+    const QString v = m_settings->value(kShelfDefaultSort, QStringLiteral("updated")).toString().trimmed();
+    return isValidShelfSort(v) ? v : QStringLiteral("updated");
+}
+
+void AppSettings::setShelfDefaultSort(const QString &sort)
+{
+    const QString clean = sort.trimmed();
+    setRawIfChanged(kShelfDefaultSort, isValidShelfSort(clean) ? clean : QStringLiteral("updated"));
+}
+
+QString AppSettings::shelfDefaultView() const
+{
+    const QString v = m_settings->value(kShelfDefaultView, QStringLiteral("grid")).toString().trimmed();
+    return (v == QLatin1String("list")) ? v : QStringLiteral("grid");
+}
+
+void AppSettings::setShelfDefaultView(const QString &view)
+{
+    const QString clean = view.trimmed();
+    setRawIfChanged(kShelfDefaultView, clean == QLatin1String("list") ? clean : QStringLiteral("grid"));
 }
 
 // ---- 界面：标签大池自定义分组 / 标签 ----

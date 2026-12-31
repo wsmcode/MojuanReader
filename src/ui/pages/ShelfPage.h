@@ -48,6 +48,28 @@ public:
     ShelfQuery::Sort sortMode() const { return m_sortMode; }
     void setSortMode(ShelfQuery::Sort sort);
 
+    // ---- 第 14 步：扩展筛选（标签多选 AND/OR、阅读状态、分类、收藏夹、只看收藏） ----
+    QList<qint64> tagFilter() const { return m_tagFilter; }
+    bool tagMatchAll() const { return m_tagMatchAll; }
+    void setTagFilter(const QList<qint64> &tagIds, bool matchAll);
+    void toggleTagFilter(qint64 tagId);
+    void clearTagFilter();
+
+    ShelfQuery::ReadState readStateFilter() const { return m_readState; }
+    void setReadStateFilter(ShelfQuery::ReadState state);
+
+    qint64 categoryFilter() const { return m_categoryFilter; }
+    void setCategoryFilter(qint64 categoryId);
+
+    qint64 favoriteFolderFilter() const { return m_favoriteFolderFilter; }
+    void setFavoriteFolderFilter(qint64 folderId);
+
+    bool favoriteOnlyFilter() const { return m_favoriteOnly; }
+    void setFavoriteOnlyFilter(bool only);
+
+    bool hasExtraFilters() const;
+    void clearExtraFilters();
+
 public slots:
     void reload();
     void reloadKeepingScroll();   // 重建卡片但保留当前滚动位置（从简介页返回时用）
@@ -80,6 +102,14 @@ private:
     std::optional<BookType> m_typeFilter;
     ShelfQuery::Sort m_sortMode = ShelfQuery::Sort::CreatedDesc;
     QString m_searchText;
+
+    // 第 14 步新增的筛选状态（都进 ShelfQuery，不落盘；默认排序/视图由 AppSettings 持久化）
+    QList<qint64> m_tagFilter;
+    bool m_tagMatchAll = true;
+    ShelfQuery::ReadState m_readState = ShelfQuery::ReadState::Any;
+    qint64 m_categoryFilter = 0;
+    qint64 m_favoriteFolderFilter = 0;
+    bool m_favoriteOnly = false;
 
     QLabel *m_subLabel = nullptr;
     QWidget *m_cardsHost = nullptr;

@@ -46,6 +46,34 @@ void buildWhere(const ShelfQuery &query, QStringList &where, QVariantList &binds
         where << QStringLiteral("EXISTS (SELECT 1 FROM book_tags bt WHERE bt.book_id = b.id AND bt.tag_id = ?)");
         binds << query.tagId;
     }
+    if (!query.tagIds.isEmpty()) {
+        QStringList parts;
+        for (qint64 tid : query.tagIds) {
+            if (tid <= 0)
+                continue;
+            parts << QStringLiteral("EXISTS (SELECT 1 FROM book_tags bt WHERE bt.book_id = b.id AND bt.tag_id = ?)");
+            binds << tid;
+        }
+        if (!parts.isEmpty()) {
+            // AND：每个标签一个 EXISTS，用 AND 连起来；OR：同样的子句用 OR 包在一对括号里
+            where << (query.tagMatchAll ? parts.join(QStringLiteral(" AND "))
+                                        : QStringLiteral("(%1)").arg(parts.join(QStringLiteral(" OR "))));
+        }
+    }
+    switch (query.readState) {
+    case ShelfQuery::ReadState::Unread:
+        where << QStringLiteral("(rp.book_id IS NULL OR COALESCE(rp.percent, 0.0) <= 0.0)");
+        break;
+    case ShelfQuery::ReadState::Reading:
+        where << QStringLiteral("(rp.book_id IS NOT NULL AND COALESCE(rp.percent, 0.0) > 0.0 AND COALESCE(rp.finished, 0) = 0)");
+        break;
+    case ShelfQuery::ReadState::Finished:
+        where << QStringLiteral("COALESCE(rp.finished, 0) != 0");
+        break;
+    case ShelfQuery::ReadState::Any:
+    default:
+        break;
+    }
     if (query.collectionId > 0) {
         where << QStringLiteral("EXISTS (SELECT 1 FROM collection_books cb WHERE cb.book_id = b.id AND cb.collection_id = ?)");
         binds << query.collectionId;
@@ -53,6 +81,10 @@ void buildWhere(const ShelfQuery &query, QStringList &where, QVariantList &binds
     if (query.categoryId > 0) {
         where << QStringLiteral("EXISTS (SELECT 1 FROM book_categories bc WHERE bc.book_id = b.id AND bc.category_id = ?)");
         binds << query.categoryId;
+    }
+    if (query.favoriteFolderId > 0) {
+        where << QStringLiteral("EXISTS (SELECT 1 FROM favorite_books fb WHERE fb.book_id = b.id AND fb.folder_id = ?)");
+        binds << query.favoriteFolderId;
     }
     if (query.favoriteOnly) {
         where << QStringLiteral("(b.favorite_level > 0 OR EXISTS (SELECT 1 FROM favorite_books fb WHERE fb.book_id = b.id))");
@@ -68,6 +100,10 @@ const char *orderByFor(ShelfQuery::Sort sort)
         return "CASE WHEN b.published_on = '' THEN 1 ELSE 0 END, b.published_on DESC, b.id DESC";
     case ShelfQuery::Sort::FavoriteDesc: return "b.favorite_level DESC, b.updated_at DESC, b.id DESC";
     case ShelfQuery::Sort::LastReadDesc: return "COALESCE(rp.updated_at, 0) DESC, b.id DESC";
+    case ShelfQuery::Sort::ReadCountDesc:
+        return "(SELECT COUNT(*) FROM reading_history h WHERE h.book_id = b.id) DESC, b.id DESC";
+    case ShelfQuery::Sort::FileSizeDesc:
+        return "(SELECT COALESCE(SUM(f.file_size), 0) FROM book_files f WHERE f.book_id = b.id) DESC, b.id DESC";
     case ShelfQuery::Sort::UpdatedDesc:
     default:                             return "b.updated_at DESC, b.id DESC";
     }
@@ -185,7 +221,9 @@ QList<BookSummary> BookDao::list(const ShelfQuery &query, QString *error) const
         "       COALESCE(rp.percent, 0.0) AS rp_percent, "
         "       COALESCE(rp.finished, 0)  AS rp_finished, "
         "       COALESCE(rp.updated_at, 0) AS rp_updated_at, "
-        "       (SELECT COUNT(*) FROM book_files f WHERE f.book_id = b.id) AS file_count "
+        "       (SELECT COUNT(*) FROM book_files f WHERE f.book_id = b.id) AS file_count, "
+        "       (SELECT COUNT(*) FROM reading_history h WHERE h.book_id = b.id) AS read_count, "
+        "       (SELECT COALESCE(SUM(f.file_size), 0) FROM book_files f WHERE f.book_id = b.id) AS total_size "
         "FROM books b "
         "LEFT JOIN reading_progress rp ON rp.book_id = b.id ");
     if (!where.isEmpty())
@@ -215,6 +253,8 @@ QList<BookSummary> BookDao::list(const ShelfQuery &query, QString *error) const
         s.finished = rec.value(QStringLiteral("rp_finished")).toInt() != 0;
         s.lastReadAt = rec.value(QStringLiteral("rp_updated_at")).toLongLong();
         s.fileCount = rec.value(QStringLiteral("file_count")).toInt();
+        s.readCount = rec.value(QStringLiteral("read_count")).toInt();
+        s.totalSize = rec.value(QStringLiteral("total_size")).toLongLong();
         result.append(s);
     }
     return result;
@@ -226,7 +266,8 @@ int BookDao::count(const ShelfQuery &query, QString *error) const
     QVariantList binds;
     buildWhere(query, where, binds);
 
-    QString sql = QStringLiteral("SELECT COUNT(*) FROM books b ");
+    QString sql = QStringLiteral("SELECT COUNT(*) FROM books b "
+                                 "LEFT JOIN reading_progress rp ON rp.book_id = b.id ");
     if (!where.isEmpty())
         sql += QStringLiteral("WHERE ") + where.join(QStringLiteral(" AND "));
 

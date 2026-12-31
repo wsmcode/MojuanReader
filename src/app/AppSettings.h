@@ -76,6 +76,14 @@ public:
     QString bookDetailMode() const;
     void setBookDetailMode(const QString &mode);
 
+    // ---- 界面：书架默认视图 / 默认排序 ----
+    // defaultSort：updated / created / title / published / favorite / lastread / readcount / filesize
+    // defaultView：grid / list
+    QString shelfDefaultSort() const;
+    void setShelfDefaultSort(const QString &sort);
+    QString shelfDefaultView() const;
+    void setShelfDefaultView(const QString &view);
+
     // ---- 界面：标签大池的自定义分组 / 标签 ----
     // 漫画 / 小说各一套，只存用户追加的自定义分组（可带自定义标签）；内置大池保持只读。
     // 键不存在 = 没有自定义内容；写入前 normalizeCustomGroups()；清空自定义内容时直接移除键。

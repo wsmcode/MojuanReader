@@ -10,6 +10,7 @@
 #include "../../data/TagCatalog.h"
 #include "../../import/ArchiveExtract.h"
 
+#include <QAction>
 #include <QButtonGroup>
 #include <QDir>
 #include <QEvent>
@@ -22,6 +23,7 @@
 #include <QLineEdit>
 #include <QList>
 #include <QMessageBox>
+#include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QStringList>
@@ -81,6 +83,49 @@ QWidget *makeChips(QWidget *parent, const QList<QPair<QString, QString>> &option
         QObject::connect(chip, &QPushButton::clicked, box, [onPick, value] { onPick(value); });
     }
     return box;
+}
+
+/** 纸白风格的下拉选择按钮（QToolButton + QMenu），用于选项较多的设置行 */
+QWidget *makeMenuSelect(QWidget *parent, const QList<QPair<QString, QString>> &options, const QString &current,
+                        const std::function<void(const QString &)> &onPick)
+{
+    auto *btn = new QToolButton(parent);
+    btn->setObjectName(QStringLiteral("GhostBtn"));
+    btn->setPopupMode(QToolButton::InstantPopup);
+    btn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    btn->setCursor(Qt::PointingHandCursor);
+    btn->setFocusPolicy(Qt::NoFocus);
+    btn->setFixedHeight(28);
+    btn->setMinimumWidth(120);
+    QString initial = QStringLiteral("请选择");
+    for (const auto &op : options) {
+        if (op.first == current)
+            initial = op.second;
+    }
+    btn->setText(initial + QStringLiteral("  ▾"));
+
+    auto *menu = new QMenu(btn);
+    menu->setStyleSheet(QStringLiteral(R"QSS(
+        QMenu {
+            background: #fbfaf6; border: 1px solid #e1dcd0; padding: 6px;
+            color: #1c1a15; font-family: "Microsoft YaHei UI"; font-size: 12px;
+        }
+        QMenu::item { padding: 7px 26px 7px 12px; border-radius: 4px; }
+        QMenu::item:selected { background: #efe6d9; }
+    )QSS"));
+    for (const auto &op : options) {
+        QAction *act = menu->addAction(op.second);
+        act->setCheckable(true);
+        act->setChecked(op.first == current);
+        const QString label = op.second;
+        const QString value = op.first;
+        QObject::connect(act, &QAction::triggered, btn, [btn, label, value, onPick] {
+            btn->setText(label + QStringLiteral("  ▾"));
+            onPick(value);
+        });
+    }
+    btn->setMenu(menu);
+    return btn;
 }
 
 /** 「− 数值 +」步进器（#GhostBtn 小方块 + #RowTitle 数值） */
@@ -613,14 +658,38 @@ void SettingsPage::showCategory(int index)
     }
     case 4: { // ---------- 书架与分类 ----------
         addRow(QStringLiteral("封面提取规则"),
-               QStringLiteral("漫画自动取压缩包第一页；小说用纸白淡出封面（居中大字书名 / 作者）"),
+               QStringLiteral("漫画自动取压缩包第一页；自定义封面与规则开关后续接入"),
                nullptr, QStringLiteral("自动"));
-        addRow(QStringLiteral("默认排序方式"),
-               QStringLiteral("当前在书架页工具栏「排序」里随时切换，不单独存默认"),
-               nullptr, QStringLiteral("书架内切换"));
-        addRow(QStringLiteral("网格 / 列表默认视图"),
-               QStringLiteral("当前在书架页工具栏切换，默认网格"),
-               nullptr, QStringLiteral("网格"));
+        {
+            const QString cur = m_settings ? m_settings->shelfDefaultSort() : QStringLiteral("updated");
+            auto *select = makeMenuSelect(this,
+                { { QStringLiteral("updated"), QStringLiteral("最近更新") },
+                  { QStringLiteral("created"), QStringLiteral("最近添加") },
+                  { QStringLiteral("title"), QStringLiteral("标题 A - Z") },
+                  { QStringLiteral("published"), QStringLiteral("出版时间") },
+                  { QStringLiteral("favorite"), QStringLiteral("收藏级别") },
+                  { QStringLiteral("lastread"), QStringLiteral("最近阅读") },
+                  { QStringLiteral("readcount"), QStringLiteral("阅读次数") },
+                  { QStringLiteral("filesize"), QStringLiteral("文件大小") } },
+                cur, [this](const QString &v) {
+                    if (m_settings)
+                        m_settings->setShelfDefaultSort(v);
+                });
+            addRow(QStringLiteral("默认排序方式"),
+                   QStringLiteral("书架页工具栏「排序」也会写回这里，下次启动沿用；当前会话立即生效"), select);
+        }
+        {
+            const QString cur = m_settings ? m_settings->shelfDefaultView() : QStringLiteral("grid");
+            auto *chips = makeChips(this,
+                { { QStringLiteral("grid"), QStringLiteral("网格") },
+                  { QStringLiteral("list"), QStringLiteral("列表") } },
+                cur, [this](const QString &v) {
+                    if (m_settings)
+                        m_settings->setShelfDefaultView(v);
+                });
+            addRow(QStringLiteral("网格 / 列表默认视图"),
+                   QStringLiteral("书架页工具栏切换后自动记住，下次启动沿用"), chips);
+        }
         break;
     }
     case 5: { // ---------- 导入 ----------
