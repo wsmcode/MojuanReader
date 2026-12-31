@@ -155,6 +155,11 @@ QLabel#GroupLabel {
     font-weight: 600;
     background: transparent;
 }
+QLabel#TagMessage {
+    color: #865127;
+    font-size: 11px;
+    background: transparent;
+}
 
 QFrame#CoverFrame {
     background: #f5f2ea;
@@ -226,12 +231,26 @@ QPushButton#PoolChip:checked {
 }
 QPushButton#PoolChip:checked:hover { background: #ecdfcd; border-color: #d8bda0; }
 
-/* 简介页「添加」展开的常用小池面板 / 自定义标签入口 */
-QFrame#TagAddPanel {
+/* 简介页标签区（位于标题 / 评分下方、操作按钮上方） */
+QFrame#TagSection {
     background: #f7f4ee;
     border: 1px solid #ebe5d8;
     border-radius: 8px;
 }
+/* 简介页「添加」展开的常用小池面板 / 自定义标签入口 */
+QFrame#TagAddPanel {
+    background: #fdfcf9;
+    border: 1px solid #e6e1d6;
+    border-radius: 8px;
+}
+QToolButton#ChipRemoveBtn {
+    border: none;
+    background: transparent;
+    color: #a39b8c;
+    font-size: 13px;
+    padding: 0;
+}
+QToolButton#ChipRemoveBtn:hover { color: #865127; }
 QPushButton#CustomTagBtn {
     border: 1px dashed #c9c0af;
     background: transparent;

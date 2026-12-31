@@ -73,6 +73,7 @@ private slots:
 
     // AppSettings
     void tagCatalogIntegrity();
+    void customTagCatalogAndSettings();
     void appSettingsDefaults();
     void appSettingsClampingAndSignals();
     void appSettingsPersistenceAndInvalidRawValues();
@@ -1035,6 +1036,8 @@ void DataTests::appSettingsDefaults()
     QCOMPARE(s.bookDetailMode(), QStringLiteral("page"));
     QCOMPARE(s.comicTagPool(), TagCatalog::defaultSmallPool(BookType::Comic));
     QCOMPARE(s.novelTagPool(), TagCatalog::defaultSmallPool(BookType::Novel));
+    QVERIFY(s.comicCustomTagGroups().isEmpty());
+    QVERIFY(s.novelCustomTagGroups().isEmpty());
     QCOMPARE(s.readingMode(), QStringLiteral("single"));
     QCOMPARE(s.novelFontSize(), 18);
     QVERIFY(qFuzzyCompare(s.novelLineHeight(), 1.8));
@@ -1049,7 +1052,7 @@ void DataTests::appSettingsDefaults()
     QCOMPARE(s.windowMaximized(), false);
 
     // 读默认值不应该把默认值写进配置文件
-    for (const char *key : {"appearance/theme", "appearance/fontSize", "reading/historyLimit", "ui/bookDetailMode", "ui/tagPoolComic", "ui/tagPoolNovel", "window/maximized"})
+    for (const char *key : {"appearance/theme", "appearance/fontSize", "reading/historyLimit", "ui/bookDetailMode", "ui/tagPoolComic", "ui/tagPoolNovel", "ui/tagBigPoolCustomComic", "ui/tagBigPoolCustomNovel", "window/maximized"})
         QVERIFY2(!s.contains(QString::fromLatin1(key)), key);
 }
 
@@ -1268,6 +1271,168 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
     QCOMPARE(s.historyLimit(), AppSettings::kMinHistoryLimit);
     QCOMPARE(s.maxWindows(), AppSettings::kMaxMaxWindows);
     QCOMPARE(s.fileTransferRule(), QStringLiteral("copy"));
+}
+
+void DataTests::customTagCatalogAndSettings()
+{
+    const BookType comic = BookType::Comic;
+
+    // ---------- TagCatalog：自定义分组 / 标签归一、合并、排序、序列化 ----------
+    TagCatalog::Groups raw;
+    {
+        TagCatalog::Group g;
+        g.title = QStringLiteral("我的收藏");
+        g.tags = { QStringLiteral("想重看"), QStringLiteral("热血"), QStringLiteral("朋友推荐"),
+                   QStringLiteral("想重看"), QStringLiteral("  "), QStringLiteral("  冷门佳作  ") };
+        raw.append(g);
+    }
+    {
+        TagCatalog::Group g;
+        g.title = QStringLiteral(" 我的收藏 ");
+        g.tags = { QStringLiteral("朋友推荐"), QStringLiteral("另一个") };
+        raw.append(g);
+    }
+    {
+        TagCatalog::Group g;
+        g.title = QStringLiteral("题材");   // 与内置分组重名：整组忽略，不能往内置组里塞内容
+        g.tags = { QStringLiteral("不该合并进内置") };
+        raw.append(g);
+    }
+    {
+        TagCatalog::Group g;
+        g.title = QStringLiteral("   ");
+        g.tags = { QStringLiteral("坏标签") };
+        raw.append(g);
+    }
+    {
+        TagCatalog::Group g;
+        g.title = QStringLiteral("待补完");   // 允许空分组
+        raw.append(g);
+    }
+
+    const TagCatalog::Groups clean = TagCatalog::normalizeCustomGroups(raw, comic);
+    QCOMPARE(clean.size(), 2);
+    QCOMPARE(clean.at(0).title, QStringLiteral("我的收藏"));
+    QVERIFY(clean.at(0).custom);
+    QCOMPARE(clean.at(0).tags, QStringList({ QStringLiteral("想重看"), QStringLiteral("朋友推荐"),
+                                             QStringLiteral("冷门佳作"), QStringLiteral("另一个") }));
+    QCOMPARE(clean.at(1).title, QStringLiteral("待补完"));
+    QVERIFY(clean.at(1).custom);
+    QVERIFY(clean.at(1).tags.isEmpty());
+
+    // 归一幂等
+    const TagCatalog::Groups again = TagCatalog::normalizeCustomGroups(clean, comic);
+    QCOMPARE(again.size(), 2);
+    QCOMPARE(again.at(0).tags, clean.at(0).tags);
+    QCOMPARE(again.at(1).title, clean.at(1).title);
+
+    // 内置在前、自定义在后
+    const int builtinGroupCount = TagCatalog::groupsFor(comic).size();
+    const TagCatalog::Groups merged = TagCatalog::mergedGroupsFor(comic, clean);
+    QCOMPARE(merged.size(), builtinGroupCount + 2);
+    QVERIFY(!merged.first().custom);
+    QVERIFY(merged.at(builtinGroupCount).custom);
+    QCOMPARE(merged.at(builtinGroupCount).title, QStringLiteral("我的收藏"));
+    QCOMPARE(merged.last().title, QStringLiteral("待补完"));
+
+    // 内置标签集合不受影响；合并后大池 = 内置 + 自定义（4 个标签）
+    QVERIFY(!TagCatalog::allTagsFor(comic).contains(QStringLiteral("想重看")));
+    const QStringList all = TagCatalog::allTagsFor(comic, clean);
+    QCOMPARE(all.size(), TagCatalog::allTagsFor(comic).size() + 4);
+    QVERIFY(all.contains(QStringLiteral("想重看")));
+    QVERIFY(TagCatalog::isBuiltinTag(comic, QStringLiteral("热血")));
+    QVERIFY(!TagCatalog::isBuiltinTag(comic, QStringLiteral("想重看")));
+    QVERIFY(TagCatalog::isBuiltinGroup(comic, QStringLiteral("题材")));
+    QVERIFY(!TagCatalog::isBuiltinGroup(comic, QStringLiteral("我的收藏")));
+
+    // 小池归一：内置按大池顺序在前、自定义按自定义分组顺序在后；未知 / 空分组名被丢掉
+    const QStringList selected = TagCatalog::normalizeSelected(
+            { QStringLiteral("冷门佳作"), QStringLiteral("热血"), QStringLiteral("想重看"),
+              QStringLiteral("不存在"), QStringLiteral("待补完") }, comic, clean);
+    QCOMPARE(selected, QStringList({ QStringLiteral("热血"), QStringLiteral("想重看"), QStringLiteral("冷门佳作") }));
+
+    // 序列化往返
+    const QString json = TagCatalog::serializeCustomGroups(clean);
+    const TagCatalog::Groups parsed = TagCatalog::deserializeCustomGroups(json, comic);
+    QCOMPARE(parsed.size(), 2);
+    QCOMPARE(parsed.at(0).title, QStringLiteral("我的收藏"));
+    QCOMPARE(parsed.at(0).tags, clean.at(0).tags);
+    QVERIFY(parsed.at(0).custom);
+    QCOMPARE(parsed.at(1).title, QStringLiteral("待补完"));
+    QVERIFY(parsed.at(1).tags.isEmpty());
+
+    // 非法 JSON / 脏数组
+    QVERIFY(TagCatalog::deserializeCustomGroups(QStringLiteral("not json"), comic).isEmpty());
+    QVERIFY(TagCatalog::deserializeCustomGroups(QStringLiteral("{}"), comic).isEmpty());
+    const TagCatalog::Groups dirtyParsed = TagCatalog::deserializeCustomGroups(
+            QStringLiteral(R"([{"title":"","tags":["x"]},{"title":"组A","tags":["热血","ok","ok"]},{"title":"组A","tags":["另一个"]}])"),
+            comic);
+    QCOMPARE(dirtyParsed.size(), 1);
+    QCOMPARE(dirtyParsed.at(0).title, QStringLiteral("组A"));
+    QCOMPARE(dirtyParsed.at(0).tags, QStringList({ QStringLiteral("ok"), QStringLiteral("另一个") }));
+
+    // ---------- AppSettings：持久化、与固定小池联动、重置 ----------
+    const QString ini = m_dir.filePath(QStringLiteral("custom_tags.ini"));
+    {
+        AppSettings s(ini);
+        QVERIFY(s.comicCustomTagGroups().isEmpty());
+        QVERIFY(s.novelCustomTagGroups().isEmpty());
+        QVERIFY(!s.contains(QStringLiteral("ui/tagBigPoolCustomComic")));
+        QVERIFY(!s.contains(QStringLiteral("ui/tagBigPoolCustomNovel")));
+
+        // 自定义标签还没进大池时，小池归一应把它过滤掉
+        s.setComicTagPool({ QStringLiteral("想重看"), QStringLiteral("热血") });
+        QCOMPARE(s.comicTagPool(), QStringList({ QStringLiteral("热血") }));
+
+        s.setComicCustomTagGroups(clean);
+        QVERIFY(s.comicCustomTagGroups().size() == 2);
+        QCOMPARE(s.comicCustomTagGroups().at(0).title, QStringLiteral("我的收藏"));
+        QCOMPARE(s.comicTagPool(), QStringList({ QStringLiteral("热血") }));   // 加进大池不等于自动加入小池
+
+        s.setComicTagPool({ QStringLiteral("想重看"), QStringLiteral("热血"), QStringLiteral("不存在") });
+        QCOMPARE(s.comicTagPool(), QStringList({ QStringLiteral("热血"), QStringLiteral("想重看") }));
+
+        // 小说与漫画两套互不影响
+        TagCatalog::Group novelGroup;
+        novelGroup.title = QStringLiteral("我的书单");
+        novelGroup.tags = { QStringLiteral("慢慢看") };
+        s.setNovelCustomTagGroups({ novelGroup });
+        QCOMPARE(s.novelCustomTagGroups().size(), 1);
+        QVERIFY(s.comicCustomTagGroups().size() == 2);
+        QVERIFY(s.comicTagPool().contains(QStringLiteral("想重看")));
+        s.sync();
+    }
+    {
+        AppSettings s(ini);
+        QCOMPARE(s.comicCustomTagGroups().size(), 2);
+        QCOMPARE(s.comicCustomTagGroups().at(0).tags, clean.at(0).tags);
+        QCOMPARE(s.comicTagPool(), QStringList({ QStringLiteral("热血"), QStringLiteral("想重看") }));
+        QCOMPARE(s.novelCustomTagGroups().size(), 1);
+        QCOMPARE(s.novelCustomTagGroups().at(0).title, QStringLiteral("我的书单"));
+        QCOMPARE(s.novelCustomTagGroups().at(0).tags, QStringList({ QStringLiteral("慢慢看") }));
+
+        // 清空自定义大池（相当于大池「恢复默认」）：小池里的自定义标签同步剔除，内置标签保留；小说不受影响
+        s.setComicCustomTagGroups({});
+        QVERIFY(s.comicCustomTagGroups().isEmpty());
+        QVERIFY(!s.contains(QStringLiteral("ui/tagBigPoolCustomComic")));
+        QCOMPARE(s.comicTagPool(), QStringList({ QStringLiteral("热血") }));
+        QCOMPARE(s.novelCustomTagGroups().size(), 1);
+
+        // 重复清空不报错、不再写键
+        s.setComicCustomTagGroups({});
+        QVERIFY(!s.contains(QStringLiteral("ui/tagBigPoolCustomComic")));
+    }
+
+    // ---------- 手工写入脏 JSON：读取时自动回退 / 归一 ----------
+    const QString dirty = m_dir.filePath(QStringLiteral("dirty_custom_tags.ini"));
+    AppSettingsRawHelper(dirty, QStringLiteral("ui/tagBigPoolCustomComic"),
+                         QStringLiteral(R"([{"title":"我的收藏","tags":["想重看","热血","想重看"]},{"title":"题材","tags":["不应出现"]},{"title":"","tags":["坏"]}])"));
+    AppSettingsRawHelper(dirty, QStringLiteral("ui/tagBigPoolCustomNovel"), QStringLiteral("not json"));
+    AppSettings s(dirty);
+    QCOMPARE(s.comicCustomTagGroups().size(), 1);
+    QCOMPARE(s.comicCustomTagGroups().at(0).title, QStringLiteral("我的收藏"));
+    QCOMPARE(s.comicCustomTagGroups().at(0).tags, QStringList({ QStringLiteral("想重看") }));
+    QVERIFY(s.novelCustomTagGroups().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(DataTests)

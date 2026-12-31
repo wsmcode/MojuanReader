@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../data/TagCatalog.h"
+
 #include <QColor>
 #include <QObject>
 #include <QRect>
@@ -69,8 +71,17 @@ public:
     QString bookDetailMode() const;
     void setBookDetailMode(const QString &mode);
 
+    // ---- 界面：标签大池的自定义分组 / 标签 ----
+    // 漫画 / 小说各一套，只存用户追加的自定义分组（可带自定义标签）；内置大池保持只读。
+    // 键不存在 = 没有自定义内容；写入前 normalizeCustomGroups()；清空自定义内容时直接移除键。
+    // 修改后会同步清理固定小池里已不存在于大池的标签。
+    TagCatalog::Groups comicCustomTagGroups() const;
+    void setComicCustomTagGroups(const TagCatalog::Groups &groups);
+    TagCatalog::Groups novelCustomTagGroups() const;
+    void setNovelCustomTagGroups(const TagCatalog::Groups &groups);
+
     // ---- 界面：简介页「添加」时显示的固定标签小池 ----
-    // 漫画 / 小说各一套，内容只能来自 TagCatalog 的标签大池；键不存在时使用 TagCatalog::defaultSmallPool()。
+    // 漫画 / 小说各一套，内容只能来自“内置大池 + 自定义大池”；键不存在时使用 TagCatalog::defaultSmallPool()。
     // 允许用户把小池清空（空列表会按已配置保存，与“还没配置过”区分）。
     QStringList comicTagPool() const;
     void setComicTagPool(const QStringList &tags);

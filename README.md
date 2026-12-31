@@ -2,7 +2,7 @@
 
 > **开发说明：本项目为全 AI 开发**——从早期 HTML 原型、界面配色，到 Qt 6 无边框圆角窗口、毛玻璃吸顶、文档与测试，全部由 AI 生成与迭代，仅作个人学习参考。
 
-当前进度：**第 9 步（修订版）· 简介页 + 标签 / 收藏基础 + 标签大池与固定小池**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
+当前进度：**第 9 步（修订版二）· 简介页 + 标签 / 收藏基础 + 标签大池自定义分组 / 标签**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
 
 > 原先的 Qt 5.14 + qmake 工程已整体推翻，改用本机自带的 Qt 6.7.3（`E:\Programs\Qt\Qt6.7.3`）+ CMake + MinGW 11.2。
 
@@ -13,9 +13,9 @@ MojuanReader/
 ├─ CMakeLists.txt              # CMake 工程：主程序 + 数据层测试 + 导入测试（依赖 Qt Widgets/Sql/Test + zlib）
 ├─ README.md
 ├─ .gitignore                  # 忽略 build/、Qt Creator 临时文件、测试样本与压缩包等
-├─ docs/                       # 运行截图（step2 直角版 / step3 圆角版 / step5 主界面骨架）
+├─ docs/                       # 设计稿（ai-api-design.md：AI 接入与 API 接口设计，仅设计未实现）与运行截图
 ├─ tests/
-│  ├─ data_tests.cpp           # 数据层 + AppSettings 自动化测试（Qt Test，20 个用例）
+│  ├─ data_tests.cpp           # 数据层 + AppSettings 自动化测试（Qt Test，21 个用例）
 │  └─ import_tests.cpp         # 导入链路 + 后台队列自动化测试（7 个用例，含 17 本真实样本回归）
 ├─ tools/
 │  └─ import_cli.cpp           # MojuanImportTool：命令行导入入口（界面按钮接好之前的验收工具）
@@ -30,7 +30,7 @@ MojuanReader/
    │  └─ ImportQueue.h/.cpp    # 后台导入队列：QThread worker + 独立数据库连接，进度/批次汇总/空闲信号
    ├─ data/
    │  ├─ Models.h              # 纯数据结构：Book / BookFile / Chapter / Progress / History / ShelfQuery 等
-   │  ├─ TagCatalog.h          # 标签大池（第 9 步修订）：漫画 117 / 小说 130 个标签分组 + 默认小池 + 归一函数
+   │  ├─ TagCatalog.h          # 标签大池：漫画 117 / 小说 130 个内置标签分组 + 自定义分组 / 标签（归一 / 合并 / JSON） + 默认小池
    │  ├─ DaoUtil.h             # DAO 内部小工具：错误记录 / 当前时间 / 可空 id / LIKE 转义 / 空串处理
    │  ├─ Database.h/.cpp       # 数据库连接：PRAGMA、按 user_version 迁移、建表 DDL
    │  ├─ BookDao.h/.cpp        # 条目 CRUD + 书架查询（筛选 / 搜索 / 排序 / 分页）
@@ -53,8 +53,8 @@ MojuanReader/
       └─ pages/
          ├─ ReadingPage.h/.cpp   # 阅读页（启动页）占位骨架
          ├─ ShelfPage.h/.cpp     # 书架页：真实书架数据（网格/列表、排序/筛选/搜索、右键菜单）
-         ├─ BookDetailPage.h/.cpp# 简介页（当前页模式）：默认只读，点「编辑」修改标题/作者/简介；1~5 星收藏评分；默认只显示已选标签，点「添加」展开设置页配置的小池 + 自定义标签入口 + 文件信息
-         └─ SettingsPage.h/.cpp  # 设置页：7 个分类；已接入“简介页打开方式”和「标签」大池 / 固定小池配置
+         ├─ BookDetailPage.h/.cpp# 简介页（当前页模式）：默认只读，点「编辑」修改标题/作者/简介；1~5 星收藏评分；标题 / 评分下方、操作按钮上方为标签区，默认只显示已选标签，点「添加」展开设置页小池 + 自定义标签入口 + 文件信息
+         └─ SettingsPage.h/.cpp  # 设置页：7 个分类；已接入“简介页打开方式”和「标签」大池（自定义分组 / 标签 / 恢复默认）/ 固定小池配置
 ```
 
 ## 已经实现并验证的行为（本机 1920×1080 主屏、110 DPI、双屏）
@@ -84,7 +84,7 @@ MojuanReader/
 - [x] **数据层（第 6 步）**：`src/data/` 15 张 SQLite 表 + 迁移（`PRAGMA user_version`）+ 5 组 DAO（Book / File / Chapter / Reading / Organization）+ `src/app/AppSettings`（QSettings 封装）
 - [x] 第 9 步给 `AppSettings` 增加了 `ui/bookDetailMode`（默认 `page`，允许 `page / popup / sidebar`，非法值回退 `page`），测试覆盖默认值不落盘 / 非法值回退 / 持久化
 - [x] 启动时创建并打开书库数据库：开发期默认 `F:\my\MojuanReader-data\mojuan.db`（仓库外，个人数据与软件分离）；书库只有一种，测试时走同一套目录和代码，只是导入的样本不同；首次启动位置选择弹窗之后再做，不再默认写 C 盘 AppData
-- [x] 自动化测试 `MojuanDataTests`：20 个用例覆盖迁移、各 DAO 的增删改查 / 过滤排序 / 事务回滚 / 级联删除、`TagCatalog` 标签大池与默认小池完整性、`AppSettings` 默认值 / 夹取 / 持久化 / 信号，全部通过（本机约 0.7 秒）
+- [x] 自动化测试 `MojuanDataTests`：21 个用例覆盖迁移、各 DAO 的增删改查 / 过滤排序 / 事务回滚 / 级联删除、`TagCatalog` 标签大池与自定义分组 / 标签、`AppSettings` 默认值 / 夹取 / 持久化 / 信号，全部通过（本机约 0.8 秒）
 - [x] 窗口位置 / 最大化状态改走 `AppSettings`（键名仍是 `window/geometry`、`window/maximized`，兼容旧配置）；无边框窗口拖拽回归脚本复测通过
 - [x] **导入链路（第 7 步）**：文件夹散图 / ZIP / CBZ → 图片自然排序 → 文件夹指纹或压缩包 MD5 去重 → 提取第一页生成 640px JPEG 封面 → `copy / move / link` 三种传输规则 → 一个事务写入 `books + book_files + chapters`（漫画先写一条“全一话”，`word_count` 暂存页数）
 - [x] ZIP 读取用的自写 `ZipArchive`：不依赖 Qt 私有头文件，支持 stored / deflate、CRC 校验、UTF-8 标志位与 `zipEncoding`（auto / utf-8 / gbk）
@@ -102,13 +102,14 @@ MojuanReader/
   - 修复两个 Qt 分层透明窗口细节：书架画布/卡片悬停改为铺满纸白底并让父容器联动重绘，消除 110% DPI 下悬停卡片右缘 1px 漏桌面缝隙
 - [x] **简介页 + 标签 / 收藏基础（第 9 步）**：
   - 新增 `BookDetailPage`（当前页模式）：从 `BookDao / FileDao / ChapterDao / OrganizationDao` 读真实数据，展示封面、标题、作者、类型、格式、页数 / 章节、大小、导入时间、文件路径
-  - 简介页整体 UI 重做：顶部是封面 + 标题 / 作者 / 收藏评分 / 操作按钮的 Hero 卡，下面左右两栏是「简介」与「文件信息」，最下方通栏是「标签」卡片
+  - 简介页整体 UI 重做：顶部是封面 + 标题 / 作者 / 收藏评分 / 标签 / 操作按钮的 Hero 卡（标签区按需求放在标题 / 收藏评分下方、操作按钮上方），下面左右两栏是「简介」与「文件信息」；不再把标签卡放到页面最底部
   - 简介默认只读：标题 / 作者 / 简介全部是干净的文字排版，不常驻输入框；只有点击「编辑」按钮才切到编辑视图，出现标题 / 作者 / 简介输入框和「取消 / 保存修改」；取消直接丢弃本次改动，保存时标题为空会拦截并提示；保存调用 `BookDao::update()`，返回书架后卡片标题同步刷新
   - 收藏与评分：1~5 颗星写回 `books.favorite_level`（0 = 未收藏，1~5 = 星标等级），再次点击当前星级可清除；状态同步显示「已收藏 · N 星 / 未收藏」
-  - 标签大池（`src/data/TagCatalog.h`，本步修订）：漫画 117 个 / 小说 130 个，按题材 / 设定 / 风格 / 形式 / 篇幅与状态等分组；`defaultSmallPool()` 给出每类默认 12 个固定小池标签，`normalizeSelected()` 负责去重、去空、过滤未知标签并按大池顺序排序；大池只是候选目录，不写进数据库
-  - 设置页「标签」分类：顶部在「漫画标签 / 小说标签」间切换；中间显示「固定标签小池」数量、已选胶囊预览（点胶囊即可移出）、「恢复默认」按钮；下方按组展示整座标签大池，点任一胶囊即可加入 / 移出固定小池，选中态与预览、数量实时同步
-  - 标签小池持久化到 `AppSettings` 的 `ui/tagPoolComic` / `ui/tagPoolNovel`（换行分隔字符串）：键不存在 → 用内置默认小池；键存在但为空 → 用户主动清空的小池；写入前统一 `normalizeSelected()` 归一
-  - 简介页标签卡默认只显示这本书已有的标签（`# 名称 ×` 胶囊，点击移除），不显示不属于它的标签、没有常驻输入框；点右上角「添加」才展开 `QFrame#TagAddPanel` 面板，里面只显示设置页配置好的固定小池（小池为空时给提示），每个动画胶囊点击即加入 / 移出（`ensureTag(name, "genre")` / `removeTagFromBook()`），按钮同时变为「收起」
+  - 标签大池（`src/data/TagCatalog.h`，本步修订）：漫画 117 个 / 小说 130 个内置标签，按题材 / 设定 / 风格 / 形式 / 篇幅与状态等分组；`defaultSmallPool()` 给出每类默认 12 个固定小池标签，`normalizeSelected()` 负责去重、去空、过滤未知标签并按大池顺序排序；大池只是候选目录，不写进数据库
+  - **标签大池扩展（修订二）**：内置分组保持只读；设置页「标签」大池下方新增「自定义分组与标签」——可新建分组名、往自定义分组里添加 / 连续添加自定义标签、单个删除自定义标签或整组删除；自定义分组 / 标签同样可以勾入固定小池，简介页「添加」面板立即能看到；大池标题右侧也有独立的「恢复默认」，只清空当前类型（漫画 / 小说）的自定义分组与标签，并同步把固定小池里残留的自定义标签剔除（内置标签与小池的其他选择不动）
+  - 设置页「标签」分类：顶部在「漫画标签 / 小说标签」间切换；中间显示「固定标签小池」数量、已选胶囊预览（点胶囊即可移出）、「恢复默认」按钮；下方按组展示整座标签大池（内置分组 + 自定义分组），点任一胶囊即可加入 / 移出固定小池，选中态与预览、数量实时同步；空分组 / 重名 / 与内置分组或标签冲突 / 非法输入会在页内给出提示
+  - 标签小池持久化到 `AppSettings` 的 `ui/tagPoolComic` / `ui/tagPoolNovel`（换行分隔字符串）：键不存在 → 用内置默认小池；键存在但为空 → 用户主动清空的小池；写入前统一 `normalizeSelected()` 归一（会带当前类型的自定义大池一起校验）
+  - 简介页标签区（放在 Hero 卡内、标题 / 收藏评分下方、操作按钮上方）：默认只显示这本书已有的标签（`# 名称 ×` 胶囊，点击移除），不显示不属于它的标签、没有常驻输入框；点右上角「添加」才展开 `QFrame#TagAddPanel` 面板，里面只显示设置页配置好的固定小池（可含自定义大池标签；小池为空时给提示），胶囊点击即加入 / 移出（内置大池标签走 `ensureTag(name, "genre")`，自定义大池标签走 `ensureTag(name, "custom")` / `removeTagFromBook()`），按钮同时变为「收起」
   - 自定义标签入口：面板底部先显示「＋ 自定义标签…」按钮，点击后才展开输入行（`QLineEdit#Field` + 添加 / 取消）；回车或点「添加」走 `ensureTag(name, "custom")`，与已选标签重名（忽略大小写）会提示并全选输入框
   - 添加 / 移除标签后面板保持展开，已选区、胶囊选中态、按钮文案同步刷新；小池内容来自设置页，不在简介页重复展示全量大池
   - 「开始阅读」暂为 Toast（第 10 / 11 步接入阅读窗口）；「在文件夹中显示」沿用书架 Explorer `/select` 逻辑
@@ -206,8 +207,10 @@ MojuanReader/
 | `appearance/fontSize` | `14` | 界面字号，夹取 10~28 |
 | `startup/page` | `reading` | 启动页：`reading / shelf / last`，非法值回退 `reading` |
 | `ui/bookDetailMode` | `page` | 简介页展示方式：`page`（当前页，已实现）/ `popup`（弹窗，待实现）/ `sidebar`（侧栏，待实现），非法值回退 `page` |
-| `ui/tagPoolComic` | 漫画默认 12 个 | 漫画固定标签小池，换行分隔；键不存在用 `TagCatalog::defaultSmallPool(Comic)`，键存在但为空 = 主动清空 |
+| `ui/tagPoolComic` | 漫画默认 12 个 | 漫画固定标签小池，换行分隔；键不存在用 `TagCatalog::defaultSmallPool(Comic)`，键存在但为空 = 主动清空；允许含自定义大池标签 |
 | `ui/tagPoolNovel` | 小说默认 12 个 | 小说固定标签小池，语义同上（`defaultSmallPool(Novel)`） |
+| `ui/tagBigPoolCustomComic` | 空 | 漫画标签大池的自定义分组 / 标签，紧凑 JSON 数组 `[{"title":"我的收藏","tags":["想重看"]}]`；键不存在 = 只有内置大池；清空自定义内容时删除该键 |
+| `ui/tagBigPoolCustomNovel` | 空 | 小说标签大池的自定义分组 / 标签，语义同上 |
 | `reading/mode` | `single` | 默认阅读模式 |
 | `reading/novelFontSize` | `18` | 小说字号，夹取 12~36 |
 | `reading/novelLineHeight` | `1.8` | 小说行距，夹取 1.2~3.0（保留两位小数） |
@@ -316,13 +319,14 @@ ShelfPage::openInfo(bookId) --bookOpenRequested--> AppShell::showBookDetail(book
 
 - `AppSettings` 新增键 `ui/bookDetailMode`，默认 `"page"`，允许 `"page" / "popup" / "sidebar"`，读到非法值回退 `"page"`；读取默认值不会写入配置。
 - `SettingsPage` 构造时注入 `AppSettings*`（`SettingsPage(AppSettings *settings, QWidget *parent)`）；「通用」分类第一行是真实控件：`当前页`（选中且可点）/ `弹窗`（禁用 + tooltip「后续步骤实现」）/ `侧栏`（禁用 + tooltip）。使用 `QButtonGroup` 互斥，点击可用的胶囊调用 `setBookDetailMode()`。
-- 设置页新增「标签」分类（插入在第 4 项，后面的分类顺延）：`buildTagPoolSettings()` 先显示「漫画标签 / 小说标签」切换胶囊（`m_tagPoolKind`），再显示「固定标签小池」摘要（已选数量 `m_smallPoolCount` + 预览 `FlowLayout` + 「恢复默认」按钮），下方按 `TagCatalog::groupsFor(type)` 的组渲染标签大池；每枚大池胶囊是 `QPushButton#PoolChip`（checkable），点选 / 取消调用 `toggleSmallPoolTag(name, checked)`，预览胶囊点击调用 `removeSmallPoolTag(name)`，所有改动立刻写回 `AppSettings` 的 `ui/tagPoolComic` / `ui/tagPoolNovel` 并 `refreshSmallPoolUi()` 同步数量、预览和大池选中态
+- 设置页新增「标签」分类（插入在第 4 项，后面的分类顺延）：`buildTagPoolSettings()` 先显示「漫画标签 / 小说标签」切换胶囊（`m_tagPoolKind`），再显示「固定标签小池」摘要（已选数量 `m_smallPoolCount` + 预览 `FlowLayout` + 「恢复默认」按钮），下方按 `TagCatalog::groupsFor(type)` 的组渲染内置大池；每枚大池胶囊是 `QPushButton#PoolChip`（checkable），点选 / 取消调用 `toggleSmallPoolTag(name, checked)`，预览胶囊点击调用 `removeSmallPoolTag(name)`，所有改动立刻写回 `AppSettings` 的 `ui/tagPoolComic` / `ui/tagPoolNovel` 并 `refreshSmallPoolUi()` 同步数量、预览和大池选中态
+- 修订二起，大池标题右侧还有独立的「恢复默认」按钮（`resetBigPoolToDefault` → `setCurrentCustomGroups({})`），只清当前类型的内置之外内容；下方「自定义分组与标签」直接读 `TagCatalog::CustomGroups`：`createCustomGroup` 新建分组名（拒绝与内置 / 已自定义分组重名），`beginAddCustomTag` / `commitAddCustomTag` 在组内展开输入行并写入 `ui/tagBigPoolCustomComic` / `ui/tagBigPoolCustomNovel`（紧凑 JSON），`removeCustomTag` / `deleteCustomGroup` 可单项或整组删除。`AppSettings::set*CustomTagGroups()` 保存归一后的自定义大池后，会自动把固定小池里已不存在于大池的标签清掉（内置标签保留），并由 `TagCatalog::normalizeSelected(wanted, type, customGroups)` 统一校验。`currentSmallPool()` 始终经 `AppSettings` 读取，所以自定义大池标签可直接进小池、再出现在简介页的添加面板里
 - `AppSettings` 读写语义：`comicTagPool()/novelTagPool()` 遇到「键不存在」返回 `TagCatalog::defaultSmallPool(type)`；遇到「键存在但为空」返回空列表（表示用户主动清空小池）；写入前统一 `TagCatalog::normalizeSelected()` 归一并过滤未知标签；设置默认值且键未落盘时不写寄存器
 - 目前 `BookDetailPage` 只实现了当前页模式；弹窗 / 侧栏留到后续补界面时复用 `bookDetailMode()` 分流。
 
 ### 3. 这一步的 UI 实测（本机 1467×909 窗口区域）
 
-- 数据层与导入自动化测试全部通过（`MojuanDataTests` 20 用例含新增 `tagCatalogIntegrity` 与标签小池断言、`MojuanImportTests` 7 用例）。
+- 数据层与导入自动化测试全部通过（`MojuanDataTests` 21 用例，含 `tagCatalogIntegrity`、`customTagCatalogAndSettings`、标签小池断言；`MojuanImportTests` 7 用例）。
 - 默认只读视图：封面 / 类型与格式角标 / 标题 / 未收藏 0 星 / 13 页 / 379.2 KB / 导入时间 / 两行完整路径显示正常；简介卡里没有任何常驻输入框，空简介显示弱提示。
 - 点「编辑」→ 出现标题 / 作者 / 简介输入框与「取消 / 保存修改」；改标题后点「取消」→ 直接回到只读视图，数据库字段不变。
 - 再次点「编辑」→ 填入中文标题、作者与三段长简介 →「保存修改」→ 回到只读视图，正文按卡片宽度自动折行、段落间距正常、简介卡随内容撑高；数据库 `books` 对应字段更新，顶部作者行同步刷新。
@@ -333,6 +337,7 @@ ShelfPage::openInfo(bookId) --bookOpenRequested--> AppShell::showBookDetail(book
 - 返回保留：书架滚动到中下部后点卡片进简介再点「返回书架」，截图对比滚动位置一致；搜索 `Ubunchu` 筛出 5 本 → 进简介 → 返回，搜索框仍显示 `Ubunchu` 且结果仍是 5 本。
 - 设置页「通用 → 简介页打开方式」显示 `当前页` 选中胶囊，`弹窗 / 侧栏` 灰色禁用。
 - 测试用开发库 `F:\my\MojuanReader-data\mojuan.db` 在测试前用 SQLite backup 备份、测试后还原，书库仍是 17 本干净的测试样本（`tags / book_tags` 为空）；测试写入的 `ui/tagPoolComic / ui/tagPoolNovel` 注册表键也已清掉，恢复默认小池状态。
+- 修订二实测：设置 → 标签新建自定义分组「我的收藏」→ 自动展开组内输入行 → 添加自定义标签「想重看」并保持输入行继续添加 → 点该胶囊勾入固定小池（`ui/tagPoolComic` 13 个）→ 简介页顶部标签区点「添加」，小池面板末尾出现「想重看」→ 点选后书 17 关联 `想重看 (custom)`、Toast「已添加标签『想重看』」，标签区位于标题 / 评分下方、操作按钮上方；点大池右上角「恢复默认」→ 自定义键 `ui/tagBigPoolCustomComic` 被移除、小池自动回到 12 个内置默认、自定义分组消失。测试后已用备份还原 DB（17 本、简介保留、`tags/book_tags` 为 0）并移除注册表 `ui` 键。
 
 ### 4. 踩过的 Qt 细节
 
@@ -386,7 +391,7 @@ $env:Path = "$qt;$mingw;$ninja;$env:Path"
 
 Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit 套件。ZIP/CBZ 解压需要 zlib：CMake 优先用 `find_package(ZLIB)`，找不到时自动从 MinGW 编译器目录反推 sysroot 里的 `zlib.h / libz.a`，无需手动配置。
 
-运行自动化测试（数据层 20 个 + 导入 7 个用例）：
+运行自动化测试（数据层 21 个 + 导入 7 个用例）：
 
 ```powershell
 # 直接在带 Qt DLL 的 PATH 下运行；也可以先 cd build 再 ctest --output-on-failure
@@ -409,7 +414,7 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `8c54bc5` 第 6 步数据层（SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 19 个自动化测试）
 - `67cd1cd` 书库路径改到 F 盘；`b39f73b` 修正书库模型为“只有一套书库”，隔离只指个人数据与软件/仓库分离
 - `f691981` 第 8 步书架页 + 导入入口（真实书架数据、网格/列表、排序/筛选/搜索、右键菜单、导入菜单与 ImportQueue 进度 Toast，UI 导入/移除实测通过）
-- 最新提交：第 9 步修订：标签大池（漫画 117 / 小说 130）移到设置页「标签」分类配置固定小池（`ui/tagPoolComic / ui/tagPoolNovel`，默认 12 个/类型，可清空 / 恢复默认）；简介页默认只显示已选标签、无常驻输入框，点「添加」才展开小池面板，「＋ 自定义标签…」才展开输入行；`FlowLayout` 抽出共用；`MojuanDataTests` 增至 20 个用例（标签大池完整性 + 标签小池归一 / 默认 / 空值 / 脏数据 / 持久化）
+- 最新提交：第 9 步修订二：标签大池支持自定义分组 / 标签与独立「恢复默认」（`ui/tagBigPoolCustomComic / ui/tagBigPoolCustomNovel`，JSON 归一、清空即删键、同步清理小池残留）；简介页标签区移到标题 / 评分下方、操作按钮上方；`MojuanDataTests` 增至 21 个用例；开发书库 17 本测试漫画写入中文简介；新增 `docs/ai-api-design.md` 仅设计 AI API
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
@@ -421,7 +426,8 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 
 ## 已知问题（待处理）
 
-- 第 9 步修订已完成：标签大池（漫画 117 / 小说 130）挪到设置页「标签」分类配置固定小池（默认 12 个/类型、可清空、可恢复默认，存 `ui/tagPoolComic / ui/tagPoolNovel`）；简介页默认只显示已选标签、无 plaintext，点「添加」才展开设置页小池面板，「＋ 自定义标签…」保留独立入口；已实测并还原测试库。
+- 第 9 步修订二已完成：标签大池支持自定义分组与标签、大池独立「恢复默认」；简介页标签区移到 Hero 卡内（标题 / 评分下方、操作按钮上方）；开发书库 17 本测试漫画已写中文简介；已实测并还原测试库。
+- AI 接入与 API 接口目前只有设计稿 `docs/ai-api-design.md`（本机 HTTP `/api/v1`、scope 权限、提案式写操作、MCP 适配、出站 `LlmProvider`、安全清单与分阶段实施建议），代码尚未实现，排在靠后阶段。
 - 第 9 步原始功能：简介页当前页模式、只读 / 编辑双视图（点「编辑」才可修改）、1~5 星收藏评分、设置里的简介页展示方式选项均已接入并实测。
 - 简介页的「弹窗 / 侧栏」两种展示方式目前只在设置里保留选项（禁用占位），界面等后续步骤补；导入弹窗统一 UI 提到靠后。
 - 阅读窗口（第 10 / 11 步）尚未接入；简介页「开始阅读」与书架的「开始阅读」暂时都是 Toast 占位。
@@ -439,3 +445,4 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 7. 第 11 步 · 独立阅读窗口：漫画（单页 / 双页 / 卷轴、翻页、缩放、进度）与小说（章节、字号 / 行距 / 主题、翻页、进度、快捷键）共用窗口与进度体系
 8. 第 12 步 · 设置页（先常用项，隐私 / 高级项后补）
 9. 第 13 步 · 内容源设置：漫画源 / 小说源管理、启用与排序；之后再做多平台接入（放在最后）
+10. 靠后阶段 · AI 接入：按 `docs/ai-api-design.md` 分阶段实现（先 `AiFacade` / 读接口 → 本机 HTTP → 提案式写 → 出站模型与内置助手 → MCP 适配）

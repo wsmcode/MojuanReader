@@ -13,6 +13,8 @@ const QString kStartupPage = QStringLiteral("startup/page");
 const QString kBookDetailMode = QStringLiteral("ui/bookDetailMode");
 const QString kComicTagPool = QStringLiteral("ui/tagPoolComic");
 const QString kNovelTagPool = QStringLiteral("ui/tagPoolNovel");
+const QString kComicCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomComic");
+const QString kNovelCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomNovel");
 const QString kReadingMode = QStringLiteral("reading/mode");
 const QString kNovelFontSize = QStringLiteral("reading/novelFontSize");
 const QString kNovelLineHeight = QStringLiteral("reading/novelLineHeight");
@@ -37,12 +39,21 @@ double clampDouble(double value, double lo, double hi)
 }
 
 // 标签小池按换行分隔保存：键不存在 -> 默认小池；键存在但为空 -> 用户主动清空的小池
-QStringList readTagPool(const QSettings *settings, const QString &key, BookType type)
+QStringList readTagPool(const QSettings *settings, const QString &key, BookType type,
+                        const TagCatalog::Groups &customGroups)
 {
     if (!settings->contains(key))
         return TagCatalog::defaultSmallPool(type);
     const QStringList raw = settings->value(key).toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-    return TagCatalog::normalizeSelected(raw, type);
+    return TagCatalog::normalizeSelected(raw, type, customGroups);
+}
+
+// 自定义大池按紧凑 JSON 保存；键不存在 / 非法内容都返回空列表（即只有内置大池）
+TagCatalog::Groups readCustomTagGroups(const QSettings *settings, const QString &key, BookType type)
+{
+    if (!settings->contains(key))
+        return {};
+    return TagCatalog::deserializeCustomGroups(settings->value(key).toString(), type);
 }
 
 } // namespace
@@ -181,16 +192,65 @@ void AppSettings::setBookDetailMode(const QString &mode)
         setRawIfChanged(kBookDetailMode, QStringLiteral("page"));
 }
 
+// ---- 界面：标签大池自定义分组 / 标签 ----
+
+TagCatalog::Groups AppSettings::comicCustomTagGroups() const
+{
+    return readCustomTagGroups(m_settings, kComicCustomTagGroups, BookType::Comic);
+}
+
+void AppSettings::setComicCustomTagGroups(const TagCatalog::Groups &groups)
+{
+    const TagCatalog::Groups normalized = TagCatalog::normalizeCustomGroups(groups, BookType::Comic);
+    if (normalized.isEmpty()) {
+        if (m_settings->contains(kComicCustomTagGroups))
+            remove(kComicCustomTagGroups);   // 回到“没有自定义内容”的默认状态
+    } else {
+        setRawIfChanged(kComicCustomTagGroups, TagCatalog::serializeCustomGroups(normalized));
+    }
+    // 自定义大池变了：小池里可能还有刚被删掉的自定义标签，顺手归一清理
+    if (m_settings->contains(kComicTagPool)) {
+        const QStringList stored = m_settings->value(kComicTagPool).toString()
+                .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        const QStringList cleaned = TagCatalog::normalizeSelected(stored, BookType::Comic, normalized);
+        if (cleaned != stored)
+            setComicTagPool(cleaned);
+    }
+}
+
+TagCatalog::Groups AppSettings::novelCustomTagGroups() const
+{
+    return readCustomTagGroups(m_settings, kNovelCustomTagGroups, BookType::Novel);
+}
+
+void AppSettings::setNovelCustomTagGroups(const TagCatalog::Groups &groups)
+{
+    const TagCatalog::Groups normalized = TagCatalog::normalizeCustomGroups(groups, BookType::Novel);
+    if (normalized.isEmpty()) {
+        if (m_settings->contains(kNovelCustomTagGroups))
+            remove(kNovelCustomTagGroups);
+    } else {
+        setRawIfChanged(kNovelCustomTagGroups, TagCatalog::serializeCustomGroups(normalized));
+    }
+    if (m_settings->contains(kNovelTagPool)) {
+        const QStringList stored = m_settings->value(kNovelTagPool).toString()
+                .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        const QStringList cleaned = TagCatalog::normalizeSelected(stored, BookType::Novel, normalized);
+        if (cleaned != stored)
+            setNovelTagPool(cleaned);
+    }
+}
+
 // ---- 界面：简介页固定标签小池 ----
 
 QStringList AppSettings::comicTagPool() const
 {
-    return readTagPool(m_settings, kComicTagPool, BookType::Comic);
+    return readTagPool(m_settings, kComicTagPool, BookType::Comic, comicCustomTagGroups());
 }
 
 void AppSettings::setComicTagPool(const QStringList &tags)
 {
-    const QStringList normalized = TagCatalog::normalizeSelected(tags, BookType::Comic);
+    const QStringList normalized = TagCatalog::normalizeSelected(tags, BookType::Comic, comicCustomTagGroups());
     if (!m_settings->contains(kComicTagPool)
             && normalized == TagCatalog::defaultSmallPool(BookType::Comic)) {
         return;   // 还没配置过、设置的又正好是默认值：不落盘
@@ -200,12 +260,12 @@ void AppSettings::setComicTagPool(const QStringList &tags)
 
 QStringList AppSettings::novelTagPool() const
 {
-    return readTagPool(m_settings, kNovelTagPool, BookType::Novel);
+    return readTagPool(m_settings, kNovelTagPool, BookType::Novel, novelCustomTagGroups());
 }
 
 void AppSettings::setNovelTagPool(const QStringList &tags)
 {
-    const QStringList normalized = TagCatalog::normalizeSelected(tags, BookType::Novel);
+    const QStringList normalized = TagCatalog::normalizeSelected(tags, BookType::Novel, novelCustomTagGroups());
     if (!m_settings->contains(kNovelTagPool)
             && normalized == TagCatalog::defaultSmallPool(BookType::Novel)) {
         return;

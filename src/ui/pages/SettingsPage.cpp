@@ -13,9 +13,13 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
+#include <QLineEdit>
 #include <QList>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QStringList>
+#include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace {
@@ -58,7 +62,7 @@ const QList<SettingsCategory> &categories()
         { "阅读", "漫画与小说共用的阅读偏好，小说排版也在这里。",
           { QStringLiteral("默认阅读模式（单页 / 双页 / 卷轴）"), QStringLiteral("小说字号与行距"),
             QStringLiteral("预加载页数与缓存上限") } },
-        { "标签", "从漫画 / 小说各自的标签大池里挑出固定小池；简介页点「添加」时只显示小池，后续按标签筛选也复用这套目录。", {} },
+        { "标签", "从漫画 / 小说各自的标签大池里挑出固定小池；大池支持自定义分组与标签、可一键恢复默认；简介页「添加」与后续按标签筛选都复用这套目录。", {} },
         { "书架与分类", "书架展示、分类与封面规则。",
           { QStringLiteral("封面提取规则"), QStringLiteral("默认排序方式"), QStringLiteral("网格 / 列表默认视图") } },
         { "导入", "本地文件导入与格式相关的设置。",
@@ -97,7 +101,7 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
     titleCol->addWidget(makeLabel(QStringLiteral("设置"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("标签大池与固定小池已接入；其余选项在第 12 步逐项接入"),
+    titleCol->addWidget(makeLabel(QStringLiteral("标签大池（含自定义分组 / 标签）与固定小池已接入；其余选项在第 12 步逐项接入"),
                                   QStringLiteral("PageSub"), canvas));
     lay->addLayout(titleCol);
 
@@ -177,6 +181,11 @@ void SettingsPage::showCategory(int index)
     m_smallPoolPreviewHost = nullptr;
     m_smallPoolPreviewLayout = nullptr;
     m_smallPoolCount = nullptr;
+    m_tagMessage = nullptr;
+    m_newGroupEdit = nullptr;
+    m_customTagEdit = nullptr;
+    if (index != kTagCategoryIndex)
+        m_addingTagGroup.clear();
 
     if (index == kTagCategoryIndex) {
         buildTagPoolSettings();
@@ -313,7 +322,8 @@ void SettingsPage::buildTagPoolSettings()
             if (m_tagPoolKind == value)
                 return;
             m_tagPoolKind = value;
-            showCategory(kTagCategoryIndex);   // 切换类型后整块重建（旧控件 deleteLater，安全）
+            m_addingTagGroup.clear();
+            reloadTagCategory();   // 切换类型后整块重建（旧控件 deleteLater，安全），保留滚动位置
         });
     }
     trl->addWidget(typeChips, 0, Qt::AlignVCenter);
@@ -358,28 +368,43 @@ void SettingsPage::buildTagPoolSettings()
     m_rowsLayout->addWidget(summary);
     addLine();
 
-    // ---- 3. 标签大池（按组展示，点选即可加入 / 移出固定小池） ----
+    // ---- 3. 标签大池（内置分组在前，自定义分组在后；点选胶囊即可加入 / 移出固定小池） ----
     auto *bigHead = new QWidget;
     auto *bhl = new QVBoxLayout(bigHead);
     bhl->setContentsMargins(0, 14, 0, 6);
-    bhl->setSpacing(3);
-    bhl->addWidget(makeLabel(QStringLiteral("标签大池"), QStringLiteral("SectionTitle"), bigHead));
-    auto *bigHint = makeLabel(QStringLiteral("点选即可加入或移出固定小池；大池只用于配置与后续筛选，不会在简介页全部显示"),
+    bhl->setSpacing(5);
+
+    auto *bigTitleRow = new QHBoxLayout;
+    bigTitleRow->setContentsMargins(0, 0, 0, 0);
+    bigTitleRow->setSpacing(8);
+    bigTitleRow->addWidget(makeLabel(QStringLiteral("标签大池"), QStringLiteral("SectionTitle"), bigHead));
+    bigTitleRow->addStretch(1);
+    auto *bigResetBtn = new QPushButton(QStringLiteral("恢复默认"), bigHead);
+    bigResetBtn->setObjectName(QStringLiteral("GhostBtn"));
+    bigResetBtn->setCursor(Qt::PointingHandCursor);
+    bigResetBtn->setFocusPolicy(Qt::NoFocus);
+    bigResetBtn->setFixedHeight(28);
+    bigResetBtn->setToolTip(QStringLiteral("清空当前类型大池里的自定义分组与自定义标签，只保留内置标签"));
+    connect(bigResetBtn, &QPushButton::clicked, this, &SettingsPage::resetBigPoolToDefault);
+    bigTitleRow->addWidget(bigResetBtn);
+    bhl->addLayout(bigTitleRow);
+
+    auto *bigHint = makeLabel(QStringLiteral("点选即可加入或移出固定小池；大池只用于配置与后续筛选，不会在简介页全部显示。自定义内容可用右上角「恢复默认」一键清空。"),
                               QStringLiteral("RowMeta"), bigHead);
     bigHint->setWordWrap(true);
     bhl->addWidget(bigHint);
     m_rowsLayout->addWidget(bigHead);
 
     const QStringList selected = currentSmallPool();
-    const QList<TagCatalog::Group> groups = TagCatalog::groupsFor(type);
-    for (const TagCatalog::Group &group : groups) {
+    const TagCatalog::Groups builtin = TagCatalog::groupsFor(type);
+    for (const TagCatalog::Group &group : builtin) {
         auto *row = new QWidget;
         auto *rowLay = new QHBoxLayout(row);
         rowLay->setContentsMargins(0, 5, 0, 5);
         rowLay->setSpacing(10);
 
         auto *groupLabel = makeLabel(group.title, QStringLiteral("GroupLabel"), row);
-        groupLabel->setFixedSize(76, 26);
+        groupLabel->setFixedSize(96, 26);
         groupLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         rowLay->addWidget(groupLabel, 0, Qt::AlignTop);
 
@@ -406,6 +431,185 @@ void SettingsPage::buildTagPoolSettings()
         rowLay->addWidget(chipsHost, 1);
         m_rowsLayout->addWidget(row);
     }
+
+    // ---- 4. 自定义分组与标签（属于标签大池的一部分，可勾入固定小池） ----
+    addLine();
+
+    auto *customHead = new QWidget;
+    auto *chl = new QVBoxLayout(customHead);
+    chl->setContentsMargins(0, 14, 0, 4);
+    chl->setSpacing(3);
+    chl->addWidget(makeLabel(QStringLiteral("自定义分组与标签"), QStringLiteral("SectionTitle"), customHead));
+    auto *customHint = makeLabel(
+            QStringLiteral("新建自己的分组，再往组里添加标签；自定义标签同样可以加入固定小池，简介页点「添加」时就能看到。"),
+            QStringLiteral("RowMeta"), customHead);
+    customHint->setWordWrap(true);
+    chl->addWidget(customHint);
+    m_rowsLayout->addWidget(customHead);
+
+    const TagCatalog::Groups customGroups = currentCustomGroups();
+    if (customGroups.isEmpty()) {
+        auto *emptyWrap = new QWidget;
+        auto *ewl = new QVBoxLayout(emptyWrap);
+        ewl->setContentsMargins(0, 4, 0, 4);
+        ewl->addWidget(makeLabel(
+                QStringLiteral("还没有自定义分组。在下面输入分组名新建一个，再给分组添加标签。"),
+                QStringLiteral("SectionHint"), emptyWrap));
+        m_rowsLayout->addWidget(emptyWrap);
+    }
+
+    for (const TagCatalog::Group &group : customGroups) {
+        auto *row = new QWidget;
+        auto *rowLay = new QHBoxLayout(row);
+        rowLay->setContentsMargins(0, 5, 0, 5);
+        rowLay->setSpacing(10);
+
+        auto *groupLabel = makeLabel(group.title, QStringLiteral("GroupLabel"), row);
+        groupLabel->setFixedHeight(26);
+        groupLabel->setMinimumWidth(96);
+        groupLabel->setMaximumWidth(160);
+        groupLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        groupLabel->setToolTip(group.title);
+        rowLay->addWidget(groupLabel, 0, Qt::AlignTop);
+
+        auto *content = new QVBoxLayout;
+        content->setContentsMargins(0, 0, 0, 0);
+        content->setSpacing(6);
+
+        auto *chipsHost = new QWidget(row);
+        auto *flow = new FlowLayout(chipsHost, 6, 6);
+        flow->setContentsMargins(0, 0, 0, 0);
+        for (const QString &tagName : group.tags) {
+            auto *chipWrap = new QWidget(chipsHost);
+            auto *cwl = new QHBoxLayout(chipWrap);
+            cwl->setContentsMargins(0, 0, 0, 0);
+            cwl->setSpacing(2);
+
+            auto *chip = new QPushButton(tagName, chipWrap);
+            chip->setObjectName(QStringLiteral("PoolChip"));
+            chip->setCheckable(true);
+            chip->setChecked(selected.contains(tagName));
+            chip->setCursor(Qt::PointingHandCursor);
+            chip->setFocusPolicy(Qt::NoFocus);
+            chip->setFixedHeight(26);
+            chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            const bool inPool = selected.contains(tagName);
+            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
+            connect(chip, &QPushButton::clicked, this, [this, tagName](bool checked) {
+                toggleSmallPoolTag(tagName, checked);
+            });
+            cwl->addWidget(chip);
+
+            auto *removeBtn = new QToolButton(chipWrap);
+            removeBtn->setObjectName(QStringLiteral("ChipRemoveBtn"));
+            removeBtn->setText(QStringLiteral("×"));
+            removeBtn->setCursor(Qt::PointingHandCursor);
+            removeBtn->setFocusPolicy(Qt::NoFocus);
+            removeBtn->setFixedSize(18, 18);
+            removeBtn->setToolTip(QStringLiteral("从大池删除自定义标签「%1」").arg(tagName));
+            connect(removeBtn, &QToolButton::clicked, this, [this, groupTitle = group.title, tagName] {
+                removeCustomTag(groupTitle, tagName);
+            });
+            cwl->addWidget(removeBtn, 0, Qt::AlignVCenter);
+
+            flow->addWidget(chipWrap);
+            m_tagPoolButtons.insert(tagName, chip);
+        }
+
+        auto *addTagBtn = new QPushButton(QStringLiteral("＋ 添加标签"), chipsHost);
+        addTagBtn->setObjectName(QStringLiteral("CustomTagBtn"));
+        addTagBtn->setCursor(Qt::PointingHandCursor);
+        addTagBtn->setFocusPolicy(Qt::NoFocus);
+        addTagBtn->setFixedHeight(26);
+        addTagBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        addTagBtn->setToolTip(QStringLiteral("往分组「%1」里添加一个自定义标签").arg(group.title));
+        connect(addTagBtn, &QPushButton::clicked, this, [this, groupTitle = group.title] {
+            beginAddCustomTag(groupTitle);
+        });
+        flow->addWidget(addTagBtn);
+        content->addWidget(chipsHost);
+
+        if (m_addingTagGroup.compare(group.title, Qt::CaseInsensitive) == 0) {
+            auto *addRow = new QWidget(row);
+            auto *arl = new QHBoxLayout(addRow);
+            arl->setContentsMargins(0, 0, 0, 0);
+            arl->setSpacing(6);
+            auto *edit = new QLineEdit(addRow);
+            edit->setObjectName(QStringLiteral("Field"));
+            edit->setPlaceholderText(QStringLiteral("输入标签名，例如：想重看、朋友推荐"));
+            edit->setMaxLength(20);
+            edit->setFixedHeight(30);
+            auto *okBtn = new QPushButton(QStringLiteral("添加"), addRow);
+            okBtn->setObjectName(QStringLiteral("GhostBtn"));
+            okBtn->setCursor(Qt::PointingHandCursor);
+            okBtn->setFocusPolicy(Qt::NoFocus);
+            okBtn->setFixedHeight(30);
+            auto *cancelBtn = new QPushButton(QStringLiteral("取消"), addRow);
+            cancelBtn->setObjectName(QStringLiteral("GhostBtn"));
+            cancelBtn->setCursor(Qt::PointingHandCursor);
+            cancelBtn->setFocusPolicy(Qt::NoFocus);
+            cancelBtn->setFixedHeight(30);
+            arl->addWidget(edit, 1);
+            arl->addWidget(okBtn);
+            arl->addWidget(cancelBtn);
+            m_customTagEdit = edit;
+            connect(edit, &QLineEdit::returnPressed, this, [this, groupTitle = group.title] {
+                commitAddCustomTag(groupTitle);
+            });
+            connect(okBtn, &QPushButton::clicked, this, [this, groupTitle = group.title] {
+                commitAddCustomTag(groupTitle);
+            });
+            connect(cancelBtn, &QPushButton::clicked, this, &SettingsPage::cancelAddCustomTag);
+            content->addWidget(addRow);
+            QTimer::singleShot(0, edit, [edit] { edit->setFocus(Qt::OtherFocusReason); });
+        }
+
+        rowLay->addLayout(content, 1);
+
+        auto *deleteBtn = new QPushButton(QStringLiteral("删除分组"), row);
+        deleteBtn->setObjectName(QStringLiteral("GhostBtn"));
+        deleteBtn->setCursor(Qt::PointingHandCursor);
+        deleteBtn->setFocusPolicy(Qt::NoFocus);
+        deleteBtn->setFixedHeight(26);
+        deleteBtn->setToolTip(QStringLiteral("删除自定义分组「%1」及组内全部自定义标签（不影响内置大池）").arg(group.title));
+        connect(deleteBtn, &QPushButton::clicked, this, [this, title = group.title] {
+            deleteCustomGroup(title);
+        });
+        rowLay->addWidget(deleteBtn, 0, Qt::AlignTop);
+
+        m_rowsLayout->addWidget(row);
+    }
+
+    // ---- 5. 新建自定义分组 + 行内提示 ----
+    auto *newGroupRow = new QWidget;
+    auto *ngl = new QVBoxLayout(newGroupRow);
+    ngl->setContentsMargins(0, 12, 0, 4);
+    ngl->setSpacing(6);
+    ngl->addWidget(makeLabel(QStringLiteral("新建自定义分组"), QStringLiteral("FieldLabel"), newGroupRow));
+    auto *ngInputRow = new QHBoxLayout;
+    ngInputRow->setContentsMargins(0, 0, 0, 0);
+    ngInputRow->setSpacing(8);
+    m_newGroupEdit = new QLineEdit(newGroupRow);
+    m_newGroupEdit->setObjectName(QStringLiteral("Field"));
+    m_newGroupEdit->setPlaceholderText(QStringLiteral("输入分组名，例如：我的收藏、想重看"));
+    m_newGroupEdit->setMaxLength(12);
+    m_newGroupEdit->setFixedHeight(32);
+    auto *createGroupBtn = new QPushButton(QStringLiteral("新建分组"), newGroupRow);
+    createGroupBtn->setObjectName(QStringLiteral("GhostBtn"));
+    createGroupBtn->setCursor(Qt::PointingHandCursor);
+    createGroupBtn->setFocusPolicy(Qt::NoFocus);
+    createGroupBtn->setFixedHeight(32);
+    connect(m_newGroupEdit, &QLineEdit::returnPressed, this, &SettingsPage::createCustomGroup);
+    connect(createGroupBtn, &QPushButton::clicked, this, &SettingsPage::createCustomGroup);
+    ngInputRow->addWidget(m_newGroupEdit, 1);
+    ngInputRow->addWidget(createGroupBtn);
+    ngl->addLayout(ngInputRow);
+    m_rowsLayout->addWidget(newGroupRow);
+
+    m_tagMessage = makeLabel(QString(), QStringLiteral("TagMessage"), nullptr);
+    m_tagMessage->setWordWrap(true);
+    m_tagMessage->hide();
+    m_rowsLayout->addWidget(m_tagMessage);
 
     refreshSmallPoolUi();
 }
@@ -494,4 +698,177 @@ void SettingsPage::refreshSmallPoolUi()
             chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
         }
     }
+}
+
+// ======================= 标签大池：自定义分组 / 标签 =======================
+
+BookType SettingsPage::currentBookType() const
+{
+    return m_tagPoolKind == QLatin1String("novel") ? BookType::Novel : BookType::Comic;
+}
+
+TagCatalog::Groups SettingsPage::currentCustomGroups() const
+{
+    if (!m_settings)
+        return {};
+    return currentBookType() == BookType::Novel ? m_settings->novelCustomTagGroups()
+                                                 : m_settings->comicCustomTagGroups();
+}
+
+void SettingsPage::setCurrentCustomGroups(const TagCatalog::Groups &groups)
+{
+    if (!m_settings)
+        return;
+    if (currentBookType() == BookType::Novel)
+        m_settings->setNovelCustomTagGroups(groups);
+    else
+        m_settings->setComicCustomTagGroups(groups);
+}
+
+void SettingsPage::reloadTagCategory()
+{
+    const int pos = verticalScrollBar() ? verticalScrollBar()->value() : 0;
+    showCategory(kTagCategoryIndex);
+    QTimer::singleShot(0, this, [this, pos] {
+        if (verticalScrollBar())
+            verticalScrollBar()->setValue(pos);
+    });
+}
+
+void SettingsPage::showTagMessage(const QString &text)
+{
+    if (!m_tagMessage)
+        return;
+    m_tagMessage->setText(text);
+    m_tagMessage->setVisible(!text.isEmpty());
+}
+
+void SettingsPage::createCustomGroup()
+{
+    if (!m_settings || !m_newGroupEdit)
+        return;
+    const QString title = m_newGroupEdit->text().trimmed();
+    if (title.isEmpty()) {
+        showTagMessage(QStringLiteral("请输入分组名"));
+        m_newGroupEdit->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    const BookType type = currentBookType();
+    const QString typeName = type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+    if (TagCatalog::isBuiltinGroup(type, title)) {
+        showTagMessage(QStringLiteral("%1内置大池里已经有「%2」分组了，换个名字吧").arg(typeName, title));
+        m_newGroupEdit->selectAll();
+        m_newGroupEdit->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    TagCatalog::Groups groups = currentCustomGroups();
+    for (const TagCatalog::Group &group : groups) {
+        if (group.title.compare(title, Qt::CaseInsensitive) == 0) {
+            showTagMessage(QStringLiteral("自定义分组「%1」已经存在").arg(title));
+            m_newGroupEdit->selectAll();
+            m_newGroupEdit->setFocus(Qt::OtherFocusReason);
+            return;
+        }
+    }
+
+    TagCatalog::Group group;
+    group.title = title;
+    group.custom = true;
+    groups.append(group);
+    setCurrentCustomGroups(groups);
+    m_addingTagGroup = title;   // 新建后直接展开该组的「添加标签」输入行
+    reloadTagCategory();
+}
+
+void SettingsPage::deleteCustomGroup(const QString &groupTitle)
+{
+    TagCatalog::Groups groups = currentCustomGroups();
+    bool removed = false;
+    for (int i = groups.size() - 1; i >= 0; --i) {
+        if (groups.at(i).title.compare(groupTitle, Qt::CaseInsensitive) == 0) {
+            groups.removeAt(i);
+            removed = true;
+        }
+    }
+    if (!removed)
+        return;
+    if (m_addingTagGroup.compare(groupTitle, Qt::CaseInsensitive) == 0)
+        m_addingTagGroup.clear();
+    setCurrentCustomGroups(groups);   // 小池里属于该组的自定义标签会同步被清理
+    reloadTagCategory();
+}
+
+void SettingsPage::beginAddCustomTag(const QString &groupTitle)
+{
+    m_addingTagGroup = groupTitle;
+    reloadTagCategory();
+}
+
+void SettingsPage::cancelAddCustomTag()
+{
+    m_addingTagGroup.clear();
+    reloadTagCategory();
+}
+
+void SettingsPage::commitAddCustomTag(const QString &groupTitle)
+{
+    if (!m_settings || !m_customTagEdit)
+        return;
+    const QString tag = m_customTagEdit->text().trimmed();
+    if (tag.isEmpty()) {
+        showTagMessage(QStringLiteral("请输入标签名"));
+        m_customTagEdit->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+
+    TagCatalog::Groups groups = currentCustomGroups();
+    const QStringList all = TagCatalog::allTagsFor(currentBookType(), groups);
+    if (all.contains(tag, Qt::CaseInsensitive)) {
+        showTagMessage(QStringLiteral("大池里已经有标签「%1」了，换个名字吧").arg(tag));
+        m_customTagEdit->selectAll();
+        m_customTagEdit->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+
+    int target = -1;
+    for (int i = 0; i < groups.size(); ++i) {
+        if (groups.at(i).title.compare(groupTitle, Qt::CaseInsensitive) == 0) {
+            target = i;
+            break;
+        }
+    }
+    if (target < 0) {
+        showTagMessage(QStringLiteral("分组「%1」不存在，可能已经被删除").arg(groupTitle));
+        return;
+    }
+
+    groups[target].tags.append(tag);
+    setCurrentCustomGroups(groups);
+    m_addingTagGroup = groups.at(target).title;   // 保持输入行展开，方便连续添加
+    reloadTagCategory();
+}
+
+void SettingsPage::removeCustomTag(const QString &groupTitle, const QString &tagName)
+{
+    TagCatalog::Groups groups = currentCustomGroups();
+    bool removed = false;
+    for (TagCatalog::Group &group : groups) {
+        if (group.title.compare(groupTitle, Qt::CaseInsensitive) == 0) {
+            removed = group.tags.removeAll(tagName) > 0;
+            break;
+        }
+    }
+    if (!removed)
+        return;
+    setCurrentCustomGroups(groups);
+    reloadTagCategory();
+}
+
+void SettingsPage::resetBigPoolToDefault()
+{
+    if (!m_settings)
+        return;
+    m_addingTagGroup.clear();
+    setCurrentCustomGroups({});   // 只清空当前类型大池的自定义内容；小池里的自定义标签同步剔除，内置标签不动
+    reloadTagCategory();
 }
