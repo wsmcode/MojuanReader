@@ -9,7 +9,9 @@
 
 #include <optional>
 
+class AppSettings;
 class Database;
+class QBoxLayout;
 class QFrame;
 class QLabel;
 class QPushButton;
@@ -29,6 +31,7 @@ class ShelfPage : public QScrollArea
     Q_OBJECT
 public:
     enum class ViewMode { Grid, List };
+    enum class SidebarDock { Left, Right, Bottom };
 
     struct ShelfEntry
     {
@@ -38,7 +41,14 @@ public:
         QString filePath;
     };
 
-    explicit ShelfPage(Database *database, const QString &libraryRoot, QWidget *parent = nullptr);
+    explicit ShelfPage(Database *database, const QString &libraryRoot, AppSettings *settings,
+                       QWidget *parent = nullptr);
+
+    // 左侧书架导航：停靠位置（左 / 右 / 下）与收起成竖条，状态持久化到 AppSettings
+    SidebarDock sidebarDock() const { return m_sidebarDock; }
+    void setSidebarDock(SidebarDock dock);
+    bool sidebarCollapsed() const { return m_sidebarCollapsedFlag; }
+    void setSidebarCollapsed(bool collapsed);
 
     ViewMode viewMode() const { return m_viewMode; }
     void setViewMode(ViewMode mode);
@@ -71,8 +81,6 @@ public:
     bool hasExtraFilters() const;
     void clearExtraFilters();
 
-    void refreshSidebar();   // 重建书架左侧「我的收藏夹 / 手动分类 / 阅读状态」导航
-
 public slots:
     void reload();
     void reloadKeepingScroll();   // 重建卡片但保留当前滚动位置（从简介页返回时用）
@@ -84,6 +92,9 @@ signals:
     void bookOpenRequested(qint64 bookId);   // 点击卡片 / 右键“查看简介”时请求打开简介页
     void readRequested(qint64 bookId);       // 右键“开始阅读”时请求打开独立阅读窗口（第 11 步）
     void contentChanged();   // 卡片重建后通知外壳刷新毛玻璃
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     QList<ShelfEntry> queryEntries(QString *error) const;
@@ -98,8 +109,18 @@ private:
     void removeBookWithConfirm(qint64 bookId);
     const ShelfEntry *findEntry(qint64 bookId) const;
 
+    void refreshSidebar();               // 重建侧栏内容（按停靠方向 / 收起状态选布局）
+    void buildSidebarShell();            // 侧栏外壳：拖动柄 + 收起按钮 + 展开内容 / 收起竖条
+    void applySidebarDockLayout();       // 按 Left / Right / Bottom 重排 侧栏 与 卡片区
+    void applySidebarGeometry();         // 按停靠 / 收起设置侧栏尺寸
+    void updateBottomSidebarGeometry();  // 底部停靠时把侧栏钉在视口底边并预留滚动空间
+    void refreshCollapsedBar();          // 收起时的一段竖条 / 横条快捷按钮
+    void beginSidebarDockDrag();         // 拖动柄触发：显示停靠区 + 启动 QDrag
+    void showDockZones(bool visible);    // 左 / 右 / 下 三个半透明停靠提示区
+
     Database *m_database = nullptr;
     QString m_libraryRoot;
+    AppSettings *m_settings = nullptr;
 
     ViewMode m_viewMode = ViewMode::Grid;
     std::optional<BookType> m_typeFilter;
@@ -115,10 +136,22 @@ private:
     bool m_favoriteOnly = false;
 
     QLabel *m_subLabel = nullptr;
+    QWidget *m_canvas = nullptr;
     QWidget *m_cardsHost = nullptr;
     QVBoxLayout *m_cardsLayout = nullptr;
+    QBoxLayout *m_bodyLayout = nullptr;
+
+    // 书架导航（展开 / 收起竖条）
+    SidebarDock m_sidebarDock = SidebarDock::Left;
+    bool m_sidebarCollapsedFlag = false;
     QFrame *m_sidebar = nullptr;
-    QVBoxLayout *m_sidebarLayout = nullptr;
+    QWidget *m_sidebarExpanded = nullptr;
+    QWidget *m_sidebarCollapsed = nullptr;
+    QBoxLayout *m_sidebarContentLayout = nullptr;
+    QBoxLayout *m_collapsedLayout = nullptr;
+    QWidget *m_dockLeftZone = nullptr;
+    QWidget *m_dockRightZone = nullptr;
+    QWidget *m_dockBottomZone = nullptr;
     QList<QPushButton *> m_filterChips;
     QList<ShelfEntry> m_entries;
 };

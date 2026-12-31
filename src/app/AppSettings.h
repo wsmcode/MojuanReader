@@ -83,6 +83,10 @@ public:
     void setShelfDefaultSort(const QString &sort);
     QString shelfDefaultView() const;
     void setShelfDefaultView(const QString &view);
+    QString shelfSidebarDock() const;            // left / right / bottom（默认 left）
+    void setShelfSidebarDock(const QString &dock);
+    bool shelfSidebarCollapsed() const;          // 侧栏收起成竖条（默认 false）
+    void setShelfSidebarCollapsed(bool collapsed);
 
     // ---- 界面：标签大池的自定义分组 / 标签 ----
     // 漫画 / 小说各一套，只存用户追加的自定义分组（可带自定义标签）；内置大池保持只读。

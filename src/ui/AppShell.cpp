@@ -116,7 +116,7 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     m_stack = new QStackedWidget(this);
     m_stack->setObjectName(QStringLiteral("PageStack"));
     m_reading = new ReadingPage(m_database, m_stack);
-    m_shelf = new ShelfPage(m_database, m_libraryRoot, m_stack);
+    m_shelf = new ShelfPage(m_database, m_libraryRoot, m_settings, m_stack);
     // 第 14 步：应用设置里保存的书架默认视图 / 默认排序
     if (m_settings) {
         m_shelf->setViewMode(m_settings->shelfDefaultView() == QLatin1String("list")

@@ -14,6 +14,8 @@ const QString kLastPage = QStringLiteral("ui/lastPage");
 const QString kBookDetailMode = QStringLiteral("ui/bookDetailMode");
 const QString kShelfDefaultSort = QStringLiteral("shelf/defaultSort");
 const QString kShelfDefaultView = QStringLiteral("shelf/defaultView");
+const QString kShelfSidebarDock = QStringLiteral("shelf/sidebarDock");
+const QString kShelfSidebarCollapsed = QStringLiteral("shelf/sidebarCollapsed");
 const QString kComicTagPool = QStringLiteral("ui/tagPoolComic");
 const QString kNovelTagPool = QStringLiteral("ui/tagPoolNovel");
 const QString kComicCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomComic");
@@ -257,6 +259,32 @@ void AppSettings::setShelfDefaultView(const QString &view)
 {
     const QString clean = view.trimmed();
     setRawIfChanged(kShelfDefaultView, clean == QLatin1String("list") ? clean : QStringLiteral("grid"));
+}
+
+QString AppSettings::shelfSidebarDock() const
+{
+    const QString v = m_settings->value(kShelfSidebarDock, QStringLiteral("left")).toString().trimmed();
+    if (v == QLatin1String("right") || v == QLatin1String("bottom"))
+        return v;
+    return QStringLiteral("left");
+}
+
+void AppSettings::setShelfSidebarDock(const QString &dock)
+{
+    const QString clean = dock.trimmed();
+    const QString norm = (clean == QLatin1String("right") || clean == QLatin1String("bottom"))
+            ? clean : QStringLiteral("left");
+    setRawIfChanged(kShelfSidebarDock, norm);
+}
+
+bool AppSettings::shelfSidebarCollapsed() const
+{
+    return m_settings->value(kShelfSidebarCollapsed, false).toBool();
+}
+
+void AppSettings::setShelfSidebarCollapsed(bool collapsed)
+{
+    setRawIfChanged(kShelfSidebarCollapsed, collapsed);
 }
 
 // ---- 界面：标签大池自定义分组 / 标签 ----
