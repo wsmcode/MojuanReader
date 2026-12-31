@@ -63,6 +63,8 @@ set(MOJUAN_DATA_SOURCES
 set(MOJUAN_IMPORT_SOURCES
     src/import/ZipArchive.h
     src/import/ZipArchive.cpp
+    src/import/ArchiveExtract.h
+    src/import/ArchiveExtract.cpp
     src/import/ImportService.h
     src/import/ImportService.cpp
     src/import/ImportQueue.h

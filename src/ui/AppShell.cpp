@@ -22,10 +22,13 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QLabel>
 #include <QMenu>
+#include <QMimeData>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QScrollArea>
@@ -35,6 +38,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QTimer>
+#include <QUrl>
 
 #include <utility>
 #include <QWheelEvent>
@@ -74,6 +78,7 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     , m_libraryRoot(libraryRoot)
 {
     setObjectName(QStringLiteral("AppShell"));
+    setAcceptDrops(true);
     applyStyle();
 
     // 子控件顺序：导航栏 -> 页面栈 -> 工具栏（越后越靠上） -> Toast（最上层）
@@ -721,7 +726,7 @@ void AppShell::showImportMenu(const QPoint &globalPos)
 
     QMenu menu(this);
     menu.setStyleSheet(paperMenuStyle());
-    QAction *filesAct = menu.addAction(QStringLiteral("导入文件（漫画 ZIP / CBZ、小说 TXT）…"));
+    QAction *filesAct = menu.addAction(QStringLiteral("导入文件（漫画 CBZ / CBR / ZIP / RAR / 7Z、小说 TXT）…"));
     QAction *folderAct = menu.addAction(QStringLiteral("导入文件夹…"));
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
@@ -732,7 +737,7 @@ void AppShell::showImportMenu(const QPoint &globalPos)
         // 默认筛选项要同时包含漫画包和 TXT 小说，否则用户在文件对话框里看不到 .txt 小说文件
         const QStringList files = QFileDialog::getOpenFileNames(
                     this, QStringLiteral("导入文件"), startDir,
-                    QStringLiteral("支持的文件 (*.cbz *.zip *.txt);;漫画压缩包 (*.cbz *.zip);;小说文本 (*.txt);;所有文件 (*)"));
+                    QStringLiteral("支持的文件 (*.cbz *.cbr *.zip *.rar *.7z *.txt);;漫画压缩包 (*.cbz *.cbr *.zip *.rar *.7z);;小说文本 (*.txt);;所有文件 (*)"));
         if (files.isEmpty())
             return;
         m_lastImportDir = QFileInfo(files.first()).absolutePath();
@@ -788,6 +793,8 @@ void AppShell::startImport(const QStringList &paths)
                 break;
             }
         }
+        if (summary.failed() > 0)
+            msg += QStringLiteral("\n失败记录已写入 quarantine/import_failures.log");
         showToast(msg, 7000);
     });
     connect(m_importQueue, &ImportQueue::queueIdle, this, [this] {
@@ -983,6 +990,41 @@ void AppShell::showOverflowMenu(const QPoint &globalPos)
     QAction *about = menu.addAction(QStringLiteral("关于墨卷（占位）"));
     about->setEnabled(false);
     menu.exec(globalPos);
+}
+
+void AppShell::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (event->mimeData() && event->mimeData()->hasUrls()) {
+        for (const QUrl &u : event->mimeData()->urls()) {
+            if (u.isLocalFile() && !u.toLocalFile().isEmpty()) {
+                event->acceptProposedAction();
+                return;
+            }
+        }
+    }
+    QWidget::dragEnterEvent(event);
+}
+
+void AppShell::dropEvent(QDropEvent *event)
+{
+    if (!event->mimeData() || !event->mimeData()->hasUrls()) {
+        QWidget::dropEvent(event);
+        return;
+    }
+    QStringList paths;
+    for (const QUrl &u : event->mimeData()->urls()) {
+        if (!u.isLocalFile())
+            continue;
+        const QString p = QDir::cleanPath(u.toLocalFile());
+        if (!p.isEmpty() && !paths.contains(p))
+            paths.append(p);
+    }
+    if (paths.isEmpty()) {
+        QWidget::dropEvent(event);
+        return;
+    }
+    event->acceptProposedAction();
+    startImport(paths);
 }
 
 void AppShell::resizeEvent(QResizeEvent *event)

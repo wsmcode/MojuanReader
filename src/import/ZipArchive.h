@@ -37,6 +37,13 @@ public:
     // 读取一个条目的完整内容（解压 + CRC 校验）
     QByteArray read(const Entry &entry, qint64 maxBytes = 256LL * 1024 * 1024, QString *error = nullptr) const;
 
+    // 把整个压缩包安全解到 destDir（用于嵌套压缩包 / RAR/7Z 统一走文件夹导入链路）：
+    // 跳过垃圾路径，拒绝含 ".." 或绝对路径的条目，已存在的同名文件会被覆盖
+    bool extractAll(const QString &destDir, QString *error = nullptr) const;
+
+    // 压缩包里是否还嵌着别的压缩包（zip / cbz / rar / cbr / 7z）——嵌套导入用
+    bool hasNestedArchive() const;
+
     // 判断相对路径是不是支持的图片，以及是不是应该忽略的垃圾路径 / 隐藏文件
     static bool isImageName(const QString &name);
     static bool isIgnoredPath(const QString &name);

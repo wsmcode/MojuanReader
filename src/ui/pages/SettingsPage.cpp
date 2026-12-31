@@ -8,6 +8,7 @@
 #include "../../app/LibraryPaths.h"
 #include "../../data/Models.h"
 #include "../../data/TagCatalog.h"
+#include "../../import/ArchiveExtract.h"
 
 #include <QButtonGroup>
 #include <QDir>
@@ -159,7 +160,7 @@ const QList<SettingsCategory> &categories()
           { QStringLiteral("封面提取规则"), QStringLiteral("默认排序方式"), QStringLiteral("网格 / 列表默认视图") } },
         { "导入", "本地文件导入与格式相关的设置。",
           { QStringLiteral("文件传输规则（移动 / 复制 / 链接）"), QStringLiteral("ZIP 默认编码"),
-            QStringLiteral("小说格式支持（TXT / EPUB，预留）") } },
+            QStringLiteral("压缩包格式支持"), QStringLiteral("小说格式支持（TXT / EPUB，预留）") } },
         { "隐私与高级", "隐私模式（占位）、阅读窗口上限与重置。",
           { QStringLiteral("同时打开的阅读窗口上限"), QStringLiteral("隐私模式"), QStringLiteral("重置应用设置") } },
     };
@@ -634,7 +635,7 @@ void SettingsPage::showCategory(int index)
                         m_settings->setFileTransferRule(v);
                 });
             addRow(QStringLiteral("文件传输规则"),
-                   QStringLiteral("导入漫画压缩包 / TXT 时怎么处理源文件：复制最安全；移动会删源文件；仅记录不搬文件"), chips);
+                   QStringLiteral("导入漫画压缩包 / 文件夹 / TXT 时怎么处理源文件：复制最安全；移动会删源文件；仅记录不搬文件（解压型压缩包书库里存解压后的页面副本）"), chips);
         }
         {
             const QString cur = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
@@ -647,8 +648,13 @@ void SettingsPage::showCategory(int index)
                         m_settings->setZipEncoding(v);
                 });
             addRow(QStringLiteral("ZIP 默认编码"),
-                   QStringLiteral("漫画压缩包文件名乱码时手动指定；对之后的新导入生效"), chips);
+                   QStringLiteral("压缩包内文件名乱码时手动指定（ZIP / CBZ 及嵌套 ZIP 解压用）；对之后的新导入生效"), chips);
         }
+        addRow(QStringLiteral("压缩包格式支持"),
+               QStringLiteral("文件夹、ZIP / CBZ、RAR / CBR、7Z，支持展开嵌套压缩包（深度 3 层、最多 32 个）；RAR / CBR / 7Z 依赖本机 7-Zip 或 WinRAR（UnRAR）"),
+               nullptr,
+               ArchiveExtract::findExternalTool().isEmpty() ? QStringLiteral("未找到 7-Zip / UnRAR")
+                                                            : QStringLiteral("外部解压工具已就绪"));
         addRow(QStringLiteral("小说格式支持"),
                QStringLiteral("TXT 已支持（按章节标题自动分章）；EPUB 预留"),
                nullptr, QStringLiteral("TXT · EPUB 预留"));

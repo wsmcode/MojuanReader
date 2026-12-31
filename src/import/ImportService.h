@@ -92,8 +92,12 @@ public:
     ImportResult importOne(const QString &path) const;
 
 private:
+    ImportResult importOneCore(const QString &path) const;
+    void recordQuarantine(const QString &sourcePath, const QString &reason) const;
     ImportResult importFolder(const QString &dirPath) const;
     ImportResult importArchive(const QString &archivePath, const QString &extension) const;
+    // RAR / CBR / 7Z 以及含嵌套压缩包的 ZIP：先解压到临时目录、展开嵌套压缩包，再走文件夹导入链路
+    ImportResult importStagedArchive(const QString &archivePath, const QString &extension) const;
     ImportResult importTxt(const QString &txtPath) const;   // 第 11 步顺手接入的最小 TXT 小说导入
     std::optional<ImportResult> duplicateResult(const QString &sourcePath, const QString &md5) const;
 

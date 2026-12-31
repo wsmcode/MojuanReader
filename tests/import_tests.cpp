@@ -18,9 +18,12 @@
 #include "data/ChapterDao.h"
 #include "data/Database.h"
 #include "data/FileDao.h"
+#include "import/ArchiveExtract.h"
 #include "import/ImportQueue.h"
 #include "import/ImportService.h"
 #include "import/ZipArchive.h"
+
+#include <QProcess>
 
 namespace {
 
@@ -186,6 +189,9 @@ private slots:
     void importZipGbkFilename();
     void importMoveAndLinkRules();
     void badFilesAreIsolated();
+    void importNestedZip();
+    void import7zArchive();
+    void quarantineLogRecordsFailures();
     void backgroundQueueReportsProgress();
     void realSamplesCorpus();
 };
@@ -450,6 +456,115 @@ void ImportTests::badFilesAreIsolated()
             QVERIFY(!r.message.isEmpty());
         }
     }
+}
+
+void ImportTests::importNestedZip()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+    ImportService service(db, root);
+
+    // 内层 CBZ：2 页
+    const QByteArray inner = buildZip({
+        { QByteArray("inner/1.png"), makePng(Qt::red), true },
+        { QByteArray("inner/2.png"), makePng(Qt::green), true },
+    });
+    // 情况 A：外层 ZIP 同时有 1 张图 + 内层 CBZ
+    const QString outerA = tmp.filePath(QStringLiteral("src/NestedA.zip"));
+    QVERIFY(writeBytes(outerA, buildZip({
+        { QByteArray("cover.png"), makePng(Qt::blue), true },
+        { QByteArray("volume/inner.cbz"), inner, true },
+    })));
+    const ImportResult ra = service.importOne(outerA);
+    QVERIFY2(ra.status == ImportStatus::Imported, qPrintable(ra.message));
+    QCOMPARE(ra.title, QStringLiteral("NestedA"));
+    QCOMPARE(ra.pageCount, 3);                     // 外层 1 页 + 内层 2 页
+    QVERIFY(ra.message.contains(QStringLiteral("嵌套压缩包 1 个")));
+    QVERIFY(QFileInfo::exists(outerA));            // copy 规则保留原压缩包
+    const QList<BookFile> filesA = FileDao(db).listByBook(ra.bookId);
+    QCOMPARE(filesA.size(), 1);
+    QCOMPARE(filesA.first().kind, FileKind::Folder); // 解压后的页面按文件夹存
+    QVERIFY(QDir(filesA.first().path).exists());
+
+    // 情况 B：外层 ZIP 只有嵌套压缩包，没有自己的图片
+    const QString outerB = tmp.filePath(QStringLiteral("src/NestedB.cbz"));
+    QVERIFY(writeBytes(outerB, buildZip({
+        { QByteArray("only_inner.zip"), inner, true },
+    })));
+    const ImportResult rb = service.importOne(outerB);
+    QVERIFY2(rb.status == ImportStatus::Imported, qPrintable(rb.message));
+    QCOMPARE(rb.title, QStringLiteral("NestedB"));
+    QCOMPARE(rb.pageCount, 2);
+    QCOMPARE(bookCount(db), 2);
+}
+
+void ImportTests::import7zArchive()
+{
+    const QString tool = ArchiveExtract::findExternalTool();
+    if (tool.isEmpty() || !QFileInfo(tool).fileName().startsWith(QStringLiteral("7z"), Qt::CaseInsensitive))
+        QSKIP("本机没有 7z，跳过 7Z 导入测试");
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+
+    // 用 7z 造一个真实的 .7z 样本（2 页）
+    const QString srcDir = tmp.filePath(QStringLiteral("src/SevenPages"));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/1.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/2.png"), makePng(Qt::blue)));
+    const QString archive = tmp.filePath(QStringLiteral("src/SevenPages.7z"));
+    QProcess proc;
+    proc.start(tool, { QStringLiteral("a"), QStringLiteral("-t7z"), archive, srcDir + QStringLiteral("/*") });
+    QVERIFY(proc.waitForStarted(10000));
+    QVERIFY(proc.waitForFinished(30000));
+    QCOMPARE(proc.exitCode(), 0);
+    QVERIFY(QFileInfo::exists(archive));
+
+    ImportService service(db, root);
+    const ImportResult r = service.importOne(archive);
+    QVERIFY2(r.status == ImportStatus::Imported, qPrintable(r.message));
+    QCOMPARE(r.title, QStringLiteral("SevenPages"));
+    QCOMPARE(r.pageCount, 2);
+    QVERIFY(QFileInfo::exists(r.coverPath));
+    const QList<BookFile> files = FileDao(db).listByBook(r.bookId);
+    QCOMPARE(files.size(), 1);
+    QCOMPARE(files.first().kind, FileKind::Folder);
+    QVERIFY(QFileInfo::exists(archive));   // copy 规则保留原 7z
+    QCOMPARE(bookCount(db), 1);
+}
+
+void ImportTests::quarantineLogRecordsFailures()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+
+    const QString badZip = tmp.filePath(QStringLiteral("src/BrokenPack.cbz"));
+    QVERIFY(writeBytes(badZip, QByteArray("not a zip at all")));
+    const QString missing = tmp.filePath(QStringLiteral("src/NotHere.zip"));
+
+    ImportService service(db, root);
+    const ImportResult bad = service.importOne(badZip);
+    QCOMPARE(bad.status, ImportStatus::Failed);
+    QCOMPARE(service.importOne(missing).status, ImportStatus::Failed);
+
+    const QString logPath = root + QStringLiteral("/quarantine/import_failures.log");
+    QVERIFY(QFileInfo::exists(logPath));
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString text = QString::fromUtf8(log.readAll());
+    QVERIFY2(text.contains(QStringLiteral("BrokenPack.cbz")), qPrintable(text));
+    QVERIFY2(text.contains(QStringLiteral("NotHere.zip")), qPrintable(text));
+    QCOMPARE(text.count(QLatin1Char('\n')), 2);
+    // 损坏文件不被删除 / 改名
+    QVERIFY(QFileInfo::exists(badZip));
 }
 
 void ImportTests::backgroundQueueReportsProgress()

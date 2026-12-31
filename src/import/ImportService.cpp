@@ -1,5 +1,6 @@
 #include "ImportService.h"
 
+#include "ArchiveExtract.h"
 #include "ZipArchive.h"
 
 #include "../app/LibraryPaths.h"
@@ -12,6 +13,7 @@
 #include <QBuffer>
 #include <QByteArrayView>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -21,6 +23,8 @@
 #include <QPainter>
 #include <QSqlDatabase>
 #include <QSqlError>
+#include <QTemporaryDir>
+#include <QTextStream>
 
 #include <algorithm>
 
@@ -243,6 +247,68 @@ bool moveArchiveFile(const QString &src, const QString &dst, QString *error)
     return true;
 }
 
+/**
+ * 展开临时目录里的嵌套压缩包：把内层 zip / cbz / rar / cbr / 7z 解到旁边单独的目录并删掉内层压缩包文件，
+ * 这样后面 importFolder 递归扫图时会把外层和内层的图片一起按自然顺序收进来。
+ * 限制深度 3 层、最多 32 个，避免压缩炸弹式的递归。
+ */
+void expandNestedArchives(const QString &dirPath, const QString &zipEncoding, int depth,
+                          int *extractedCount, int *failedCount, QStringList *notes)
+{
+    constexpr int kMaxDepth = 3;
+    constexpr int kMaxNested = 32;
+    if (depth >= kMaxDepth)
+        return;
+
+    QList<QString> archives;
+    QDirIterator it(dirPath, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString abs = it.next();
+        if (ArchiveExtract::isArchivePath(abs))
+            archives.append(abs);
+    }
+
+    for (const QString &abs : archives) {
+        if (*extractedCount >= kMaxNested)
+            break;
+        const QFileInfo ai(abs);
+        QString target = ai.absolutePath() + QLatin1Char('/') + ai.fileName() + QStringLiteral("_extracted");
+        int suffix = 1;
+        while (QFileInfo::exists(target)) {
+            target = ai.absolutePath() + QLatin1Char('/') + ai.fileName()
+                    + QStringLiteral("_extracted_%1").arg(suffix++);
+        }
+        QString err;
+        if (!ArchiveExtract::extractTo(abs, target, zipEncoding, &err)) {
+            ++(*failedCount);
+            if (notes)
+                notes->append(QStringLiteral("嵌套压缩包 %1 解压失败：%2").arg(ai.fileName(), err));
+            continue;
+        }
+        QFile::remove(abs);
+        ++(*extractedCount);
+        expandNestedArchives(target, zipEncoding, depth + 1, extractedCount, failedCount, notes);
+    }
+}
+
+QStringList collectImageRelPaths(const QString &dirPath)
+{
+    QStringList relPages;
+    QDirIterator it(dirPath, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    const QDir baseDir(dirPath);
+    while (it.hasNext()) {
+        const QString abs = it.next();
+        const QString rel = baseDir.relativeFilePath(abs);
+        if (ZipArchive::isIgnoredPath(rel) || !ZipArchive::isImageName(rel))
+            continue;
+        relPages.append(QDir::fromNativeSeparators(rel));
+    }
+    std::sort(relPages.begin(), relPages.end(), [](const QString &a, const QString &b) {
+        return ZipArchive::naturalLess(a, b);
+    });
+    return relPages;
+}
+
 } // namespace
 
 ImportService::ImportService(Database &database, const QString &libraryRoot, const ImportOptions &options)
@@ -272,6 +338,31 @@ ImportSummary ImportService::importPaths(const QStringList &paths, const Progres
 
 ImportResult ImportService::importOne(const QString &path) const
 {
+    ImportResult r = importOneCore(path);
+    if (r.status == ImportStatus::Failed)
+        recordQuarantine(r.sourcePath.isEmpty() ? path : r.sourcePath, r.message);
+    return r;
+}
+
+void ImportService::recordQuarantine(const QString &sourcePath, const QString &reason) const
+{
+    const QString qdir = m_root + QStringLiteral("/quarantine");
+    if (!QDir().mkpath(qdir))
+        return;
+    QFile log(qdir + QStringLiteral("/import_failures.log"));
+    if (!log.open(QIODevice::Append | QIODevice::Text))
+        return;
+    QTextStream ts(&log);
+    ts.setEncoding(QStringConverter::Utf8);
+    QString cleanReason = reason;
+    cleanReason.replace(QLatin1Char('\t'), QLatin1Char(' ')).replace(QLatin1Char('\n'), QLatin1Char(' '));
+    ts << QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+       << QLatin1Char('\t') << QDir::cleanPath(sourcePath)
+       << QLatin1Char('\t') << cleanReason << '\n';
+}
+
+ImportResult ImportService::importOneCore(const QString &path) const
+{
     const QFileInfo info(path);
     if (!info.exists()) {
         const QString source = QDir::cleanPath(info.absoluteFilePath());
@@ -286,6 +377,9 @@ ImportResult ImportService::importOne(const QString &path) const
     if (ext == QLatin1String("zip") || ext == QLatin1String("cbz"))
         return importArchive(source, ext);
 
+    if (ArchiveExtract::needsExternalTool(ext))
+        return importStagedArchive(source, ext);
+
     if (ext == QLatin1String("txt"))
         return importTxt(source);
     ImportResult r;
@@ -297,7 +391,8 @@ ImportResult ImportService::importOne(const QString &path) const
         r.message = QStringLiteral("暂不支持 EPUB，目前小说只支持 TXT");
     } else {
         r.status = ImportStatus::Unsupported;
-        r.message = QStringLiteral("不支持的文件类型：%1（支持文件夹、ZIP、CBZ）").arg(ext.isEmpty() ? QStringLiteral("无扩展名") : ext);
+        r.message = QStringLiteral("不支持的文件类型：%1（支持文件夹、ZIP / CBZ / RAR / CBR / 7Z、TXT）")
+                .arg(ext.isEmpty() ? QStringLiteral("无扩展名") : ext);
     }
     return r;
 }
@@ -510,8 +605,13 @@ ImportResult ImportService::importArchive(const QString &archivePath, const QStr
     if (!zip.open(archivePath, m_options.zipEncoding, &error))
         return failedResult(archivePath, QStringLiteral("无法解析压缩包：%1").arg(error));
     const QList<ZipArchive::Entry> pages = zip.imageEntries();
-    if (pages.isEmpty())
+    const bool hasNested = zip.hasNestedArchive();
+    if (pages.isEmpty() && !hasNested)
         return failedResult(archivePath, QStringLiteral("压缩包里没有支持的图片（jpg / png / webp / bmp / gif）"));
+    if (hasNested) {
+        // 含嵌套压缩包：不能只读外层 ZIP 的图片，改走“整体解压到临时目录 + 展开内层再按文件夹导入”
+        return importStagedArchive(archivePath, extension);
+    }
 
     // 3) 读第一页并验证能解码（压缩包损坏 / 第一页不是有效图片就判失败）
     const QByteArray coverBytes = zip.read(pages.first(), 256LL * 1024 * 1024, &error);
@@ -572,6 +672,81 @@ ImportResult ImportService::importArchive(const QString &archivePath, const QStr
     r.pageCount = int(pages.size());
     r.coverPath = coverPath;
     r.message = QStringLiteral("导入成功（%1 页）").arg(r.pageCount);
+    return r;
+}
+
+// =====================================================================
+// RAR / CBR / 7Z（以及含嵌套压缩包的 ZIP）：临时解压 -> 展开嵌套 -> 走文件夹导入
+// =====================================================================
+
+ImportResult ImportService::importStagedArchive(const QString &archivePath, const QString &extension) const
+{
+    const QFileInfo info(archivePath);
+    QString title = info.completeBaseName().trimmed();
+    if (title.isEmpty())
+        title = QStringLiteral("未命名");
+
+    if (ArchiveExtract::needsExternalTool(extension) && ArchiveExtract::findExternalTool().isEmpty()) {
+        return failedResult(archivePath,
+            QStringLiteral("未找到 7-Zip（7z.exe / 7za.exe）或 WinRAR（UnRAR.exe），无法解压 %1 压缩包")
+                .arg(extension.toUpper()));
+    }
+
+    if (!QDir().mkpath(LibraryPaths::filesDir(m_root)) || !QDir().mkpath(LibraryPaths::coversDir(m_root)))
+        return failedResult(archivePath, QStringLiteral("无法创建书库目录（files / covers）"));
+
+    QTemporaryDir tmp(QDir::tempPath() + QStringLiteral("/mojuan_stage_XXXXXX"));
+    if (!tmp.isValid())
+        return failedResult(archivePath, QStringLiteral("无法创建临时解压目录"));
+
+    // 临时目录直接用压缩包名做子目录名，文件夹导入链路算出来的标题就正好是压缩包名
+    QString safeTitle = title;
+    for (QChar &ch : safeTitle) {
+        if (QStringLiteral("<>:\"/\\|?*").contains(ch))
+            ch = QLatin1Char('_');
+    }
+    if (safeTitle.isEmpty() || safeTitle == QLatin1String(".") || safeTitle == QLatin1String(".."))
+        safeTitle = QStringLiteral("archive");
+    const QString contentDir = tmp.filePath(safeTitle);
+
+    QString error;
+    if (!ArchiveExtract::extractTo(archivePath, contentDir, m_options.zipEncoding, &error))
+        return failedResult(archivePath, QStringLiteral("无法解压压缩包：%1").arg(error));
+
+    int nestedOk = 0;
+    int nestedFailed = 0;
+    QStringList notes;
+    expandNestedArchives(contentDir, m_options.zipEncoding, 0, &nestedOk, &nestedFailed, &notes);
+
+    if (collectImageRelPaths(contentDir).isEmpty()) {
+        QString msg = QStringLiteral("压缩包里没有支持的图片（jpg / png / webp / bmp / gif）");
+        if (!notes.isEmpty())
+            msg += QStringLiteral("；") + notes.join(QStringLiteral("；"));
+        return failedResult(archivePath, msg);
+    }
+
+    // 临时解压目录不能写进书库：这里强制 copy 规则；原始压缩包再按用户设置的传输规则处理
+    ImportOptions opts = m_options;
+    opts.fileTransferRule = QStringLiteral("copy");
+    ImportService folderImporter(m_db, m_root, opts);
+    ImportResult r = folderImporter.importFolder(contentDir);
+    r.sourcePath = archivePath;
+    if (r.status == ImportStatus::Imported) {
+        r.title = title;
+        if (nestedOk > 0) {
+            r.message = QStringLiteral("导入成功（%1 页，含嵌套压缩包 %2 个）")
+                    .arg(r.pageCount).arg(nestedOk);
+        }
+        if (m_options.fileTransferRule == QLatin1String("move")) {
+            if (!QFile::remove(archivePath)) {
+                QDir(archivePath).removeRecursively();
+                if (QFileInfo::exists(archivePath))
+                    r.message += QStringLiteral("；但原压缩包未能删除");
+            }
+        }
+    } else if (r.status == ImportStatus::Failed && !notes.isEmpty()) {
+        r.message += QStringLiteral("；") + notes.join(QStringLiteral("；"));
+    }
     return r;
 }
 

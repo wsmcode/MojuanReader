@@ -74,6 +74,9 @@ signals:
 protected:
     void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    // 拖拽导入：把文件夹 / 压缩包 / TXT 直接拖进窗口
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
 
 private:
     void applyStyle();

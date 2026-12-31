@@ -239,6 +239,67 @@ bool ZipArchive::open(const QString &filePath, const QString &encodingPreference
     return true;
 }
 
+bool ZipArchive::hasNestedArchive() const
+{
+    for (const Entry &e : m_entries) {
+        if (isIgnoredPath(e.name))
+            continue;
+        const QString lower = e.name.toLower();
+        if (lower.endsWith(QLatin1String(".zip")) || lower.endsWith(QLatin1String(".cbz"))
+                || lower.endsWith(QLatin1String(".rar")) || lower.endsWith(QLatin1String(".cbr"))
+                || lower.endsWith(QLatin1String(".7z")))
+            return true;
+    }
+    return false;
+}
+
+bool ZipArchive::extractAll(const QString &destDir, QString *error) const
+{
+    const QDir base(destDir);
+    if (!QDir().mkpath(destDir)) {
+        setErr(error, QStringLiteral("无法创建解压目录：%1").arg(QDir::toNativeSeparators(destDir)));
+        return false;
+    }
+    for (const Entry &e : m_entries) {
+        if (isIgnoredPath(e.name))
+            continue;
+        // 防路径穿越：逐段检查，不允许 ".." / 空段 / 带盘符冒号的段
+        const QStringList parts = e.name.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        bool safe = !parts.isEmpty();
+        for (const QString &part : parts) {
+            if (part == QLatin1String(".") || part == QLatin1String("..") || part.contains(QLatin1Char(':'))) {
+                safe = false;
+                break;
+            }
+        }
+        if (!safe) {
+            setErr(error, QStringLiteral("压缩包条目路径不安全：%1").arg(e.name));
+            return false;
+        }
+        const QString outPath = base.filePath(parts.join(QLatin1Char('/')));
+        if (!QDir().mkpath(QFileInfo(outPath).absolutePath())) {
+            setErr(error, QStringLiteral("无法创建目录：%1").arg(QDir::toNativeSeparators(outPath)));
+            return false;
+        }
+        QString readErr;
+        const QByteArray bytes = read(e, 512LL * 1024 * 1024, &readErr);
+        if (bytes.isEmpty() && e.uncompressedSize > 0) {
+            setErr(error, readErr.isEmpty() ? QStringLiteral("解压失败：%1").arg(e.name) : readErr);
+            return false;
+        }
+        QFile out(outPath);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            setErr(error, QStringLiteral("无法写入：%1（%2）").arg(QDir::toNativeSeparators(outPath), out.errorString()));
+            return false;
+        }
+        if (out.write(bytes) != bytes.size()) {
+            setErr(error, QStringLiteral("写入失败：%1").arg(QDir::toNativeSeparators(outPath)));
+            return false;
+        }
+    }
+    return true;
+}
+
 QList<ZipArchive::Entry> ZipArchive::imageEntries() const
 {
     QList<Entry> images;
