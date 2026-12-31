@@ -10,7 +10,9 @@
 #include "pages/ShelfPage.h"
 
 #include "app/AppSettings.h"
+#include "data/BookDao.h"
 #include "data/Database.h"
+#include "data/ReadingDao.h"
 #include "import/ImportQueue.h"
 
 #include <QAction>
@@ -26,6 +28,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QWheelEvent>
@@ -51,6 +54,11 @@ QString paperMenuStyle()
     )QSS");
 }
 
+QString bookTypeLabel(BookType type)
+{
+    return type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+}
+
 } // namespace
 
 AppShell::AppShell(Database *database, AppSettings *settings, const QString &libraryRoot, QWidget *parent)
@@ -67,7 +75,7 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
 
     m_stack = new QStackedWidget(this);
     m_stack->setObjectName(QStringLiteral("PageStack"));
-    m_reading = new ReadingPage(m_stack);
+    m_reading = new ReadingPage(m_database, m_stack);
     m_shelf = new ShelfPage(m_database, m_libraryRoot, m_stack);
     m_settingsPage = new SettingsPage(m_settings, m_stack);
     m_detail = new BookDetailPage(m_database, m_settings, m_stack);
@@ -92,6 +100,10 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_sideBar, &SideBar::menuRequested, this, &AppShell::showOverflowMenu);
     connect(m_topBar, &TopBar::toolTriggered, this, &AppShell::onToolTriggered);
     connect(m_topBar, &TopBar::searchTextChanged, m_shelf, &ShelfPage::setSearchText);
+    connect(m_reading, &ReadingPage::bookOpenRequested, this, &AppShell::showBookDetail);
+    connect(m_reading, &ReadingPage::messageRequested, this, [this](const QString &text) { showToast(text); });
+    connect(m_reading, &ReadingPage::shelfRequested, this, [this] { showPage(1); });
+    connect(m_reading, &ReadingPage::contentChanged, this, &AppShell::contentScrolled);
     connect(m_shelf, &ShelfPage::contentChanged, this, &AppShell::contentScrolled);
     connect(m_shelf, &ShelfPage::messageRequested, this, [this](const QString &text) { showToast(text); });
     connect(m_shelf, &ShelfPage::importRequested, this, [this] { showImportMenu(QCursor::pos()); });
@@ -327,6 +339,17 @@ QFrame#PlaceholderLine { background: #ece8dd; border: none; border-radius: 4px; 
 QFrame#TimelineDot { background: #9a5f2f; border: none; border-radius: 3px; }
 QFrame#StatBar { background: #e5dfd2; border: none; border-radius: 3px; }
 QFrame#StatBarAccent { background: #9a5f2f; border: none; border-radius: 3px; }
+QFrame#StatBarMuted { background: #efece4; border: none; border-radius: 3px; }
+
+/* ---------- 阅读页（第 10 步）：统计小卡片 + 柱状图日期 ---------- */
+QFrame#StatTile {
+    background: #f7f4ee;
+    border: 1px solid #ebe5d8;
+    border-radius: 7px;
+}
+QLabel#StatTileValue { color: #1c1a15; font-size: 18px; font-weight: 600; background: transparent; }
+QLabel#StatTileLabel { color: #8c8578; font-size: 11px; background: transparent; }
+QLabel#ChartDay      { color: #a39b8c; font-size: 9px; background: transparent; }
 
 /* ---------- 小巧的进度条 ---------- */
 QProgressBar#Progress {
@@ -461,6 +484,13 @@ void AppShell::showPage(int index)
     m_stack->setCurrentIndex(index);
     m_sideBar->setCurrentIndex(index);
     m_topBar->setPage(index);
+    if (index == 0) {
+        // 阅读页每次切回来都重查真实进度 / 待读 / 历史 / 统计；从简介返回时保留滚动位置
+        if (fromDetail)
+            m_reading->reloadKeepingScroll();
+        else
+            m_reading->reload();
+    }
     if (index == 1) {
         // 每次切到书架都重查一次，保证命令行导入或别的连接写入后也能看到最新数据；
         // 从简介页返回时保留进入简介前的滚动位置
@@ -514,8 +544,14 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
         showFilterMenu(globalPos);
         return;
     }
-    if (id == QLatin1String("continue") || id == QLatin1String("want_read")) {
-        showToast(QStringLiteral("阅读页数据将在第 10 步接入"));
+    if (id == QLatin1String("continue")) {
+        if (!m_reading->openMostRecent())
+            showToast(QStringLiteral("当前筛选下还没有阅读进度，先从书架挑一本开始吧"));
+        return;
+    }
+    if (id == QLatin1String("want_read")) {
+        showWantReadMenu(globalPos);
+        return;
     }
 }
 
@@ -665,6 +701,66 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
         group->addAction(act);
         const std::optional<BookType> type = def.type;
         connect(act, &QAction::triggered, this, [this, type] { m_shelf->setTypeFilter(type); });
+    }
+    menu.exec(globalPos);
+}
+
+void AppShell::showWantReadMenu(const QPoint &globalPos)
+{
+    if (!m_database || !m_database->isOpen()) {
+        showToast(QStringLiteral("书库数据库未打开，无法添加待读"));
+        return;
+    }
+
+    QSet<qint64> inList;
+    for (const ReadingListItem &item : ReadingDao(*m_database).readingList())
+        inList.insert(item.bookId);
+
+    QString error;
+    ShelfQuery query;
+    query.sort = ShelfQuery::Sort::TitleAsc;
+    const QList<BookSummary> books = BookDao(*m_database).list(query, &error);
+    if (!error.isEmpty()) {
+        showToast(QStringLiteral("读取书库失败：%1").arg(error), 6000);
+        return;
+    }
+
+    QMenu menu(this);
+    menu.setStyleSheet(paperMenuStyle());
+    menu.setMinimumWidth(260);
+
+    constexpr int kMaxMenuBooks = 20;
+    int available = 0;
+    int shown = 0;
+    for (const BookSummary &summary : books) {
+        if (inList.contains(summary.book.id))
+            continue;
+        ++available;
+        if (shown >= kMaxMenuBooks)
+            continue;
+        const Book &book = summary.book;
+        QAction *act = menu.addAction(QStringLiteral("《%1》    %2")
+                                      .arg(book.title, bookTypeLabel(book.type)));
+        const qint64 bookId = book.id;
+        const QString title = book.title;
+        connect(act, &QAction::triggered, this, [this, bookId, title] {
+            QString addError;
+            if (!ReadingDao(*m_database).addToReadingList(bookId, &addError)) {
+                showToast(QStringLiteral("加入待读失败：%1").arg(addError), 6000);
+                return;
+            }
+            m_reading->reload();
+            showToast(QStringLiteral("已加入待读：《%1》").arg(title));
+        });
+        ++shown;
+    }
+    if (available == 0) {
+        QAction *none = menu.addAction(QStringLiteral("书库里的书都已经在待读清单里"));
+        none->setEnabled(false);
+    } else if (available > shown) {
+        menu.addSeparator();
+        QAction *more = menu.addAction(QStringLiteral("还有 %1 本未列出，可在简介页点「加入待读」").arg(available - shown));
+        more->setEnabled(false);
     }
     menu.exec(globalPos);
 }

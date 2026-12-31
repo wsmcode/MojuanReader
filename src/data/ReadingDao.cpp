@@ -169,10 +169,24 @@ QList<HistoryEntry> ReadingDao::historyForBook(qint64 bookId, int limit, QString
 
 qint64 ReadingDao::totalDurationSeconds(qint64 since, QString *error) const
 {
+    return totalDurationSecondsFor(since, std::nullopt, error);
+}
+
+qint64 ReadingDao::totalDurationSecondsFor(qint64 since, std::optional<BookType> type,
+                                           QString *error) const
+{
     QSqlQuery q(m_db.db());
-    q.prepare(QStringLiteral(
-        "SELECT COALESCE(SUM(duration_seconds), 0) FROM reading_history WHERE started_at >= ?"));
+    QString sql = QStringLiteral("SELECT COALESCE(SUM(h.duration_seconds), 0) "
+                                 "FROM reading_history h ");
+    if (type.has_value())
+        sql += QStringLiteral("JOIN books b ON b.id = h.book_id ");
+    sql += QStringLiteral("WHERE h.started_at >= ?");
+    if (type.has_value())
+        sql += QStringLiteral(" AND b.type = ?");
+    q.prepare(sql);
     q.addBindValue(since);
+    if (type.has_value())
+        q.addBindValue(toDbString(*type));
     if (!q.exec() || !q.next()) {
         DaoUtil::setError(error, q);
         return -1;
@@ -182,9 +196,23 @@ qint64 ReadingDao::totalDurationSeconds(qint64 since, QString *error) const
 
 int ReadingDao::historyCount(qint64 since, QString *error) const
 {
+    return historyCountFor(since, std::nullopt, error);
+}
+
+int ReadingDao::historyCountFor(qint64 since, std::optional<BookType> type,
+                                QString *error) const
+{
     QSqlQuery q(m_db.db());
-    q.prepare(QStringLiteral("SELECT COUNT(*) FROM reading_history WHERE started_at >= ?"));
+    QString sql = QStringLiteral("SELECT COUNT(*) FROM reading_history h ");
+    if (type.has_value())
+        sql += QStringLiteral("JOIN books b ON b.id = h.book_id ");
+    sql += QStringLiteral("WHERE h.started_at >= ?");
+    if (type.has_value())
+        sql += QStringLiteral(" AND b.type = ?");
+    q.prepare(sql);
     q.addBindValue(since);
+    if (type.has_value())
+        q.addBindValue(toDbString(*type));
     if (!q.exec() || !q.next()) {
         DaoUtil::setError(error, q);
         return -1;
@@ -194,14 +222,28 @@ int ReadingDao::historyCount(qint64 since, QString *error) const
 
 QList<DailyReadingStat> ReadingDao::durationByDay(qint64 since, QString *error) const
 {
+    return durationByDayFor(since, std::nullopt, error);
+}
+
+QList<DailyReadingStat> ReadingDao::durationByDayFor(qint64 since, std::optional<BookType> type,
+                                                     QString *error) const
+{
     // 按本机时区的自然日聚合（SQLite 的 'localtime' 修饰符）
     QSqlQuery q(m_db.db());
-    q.prepare(QStringLiteral(
-        "SELECT strftime('%Y-%m-%d', started_at, 'unixepoch', 'localtime') AS day, "
-        "       SUM(duration_seconds) AS seconds, COUNT(*) AS sessions "
-        "FROM reading_history WHERE started_at >= ? "
-        "GROUP BY day ORDER BY day ASC"));
+    QString sql = QStringLiteral(
+        "SELECT strftime('%Y-%m-%d', h.started_at, 'unixepoch', 'localtime') AS day, "
+        "       SUM(h.duration_seconds) AS seconds, COUNT(*) AS sessions "
+        "FROM reading_history h ");
+    if (type.has_value())
+        sql += QStringLiteral("JOIN books b ON b.id = h.book_id ");
+    sql += QStringLiteral("WHERE h.started_at >= ?");
+    if (type.has_value())
+        sql += QStringLiteral(" AND b.type = ?");
+    sql += QStringLiteral(" GROUP BY day ORDER BY day ASC");
+    q.prepare(sql);
     q.addBindValue(since);
+    if (type.has_value())
+        q.addBindValue(toDbString(*type));
     if (!q.exec()) {
         DaoUtil::setError(error, q);
         return {};
@@ -264,6 +306,20 @@ bool ReadingDao::removeFromReadingList(qint64 bookId, QString *error)
         return false;
     }
     return q.numRowsAffected() > 0;
+}
+
+bool ReadingDao::isInReadingList(qint64 bookId, QString *error) const
+{
+    if (bookId <= 0)
+        return false;
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral("SELECT 1 FROM reading_list WHERE book_id = ? LIMIT 1"));
+    q.addBindValue(bookId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
+    return q.next();
 }
 
 QList<ReadingListItem> ReadingDao::readingList(QString *error) const

@@ -13,6 +13,7 @@
 #include "data/Database.h"
 #include "data/FileDao.h"
 #include "data/OrganizationDao.h"
+#include "data/ReadingDao.h"
 #include "data/TagCatalog.h"
 
 #include <QDateTime>
@@ -323,8 +324,14 @@ void BookDetailPage::buildUi()
     m_readBtn->setFocusPolicy(Qt::NoFocus);
     m_readBtn->setFixedHeight(34);
     connect(m_readBtn, &QPushButton::clicked, this, [this] {
-        emit messageRequested(QStringLiteral("阅读窗口将在第 10 / 11 步接入"));
+        emit messageRequested(QStringLiteral("阅读窗口将在第 11 步接入"));
     });
+    m_wantBtn = new QPushButton(QStringLiteral("加入待读"), hero);
+    m_wantBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_wantBtn->setCursor(Qt::PointingHandCursor);
+    m_wantBtn->setFocusPolicy(Qt::NoFocus);
+    m_wantBtn->setFixedHeight(34);
+    connect(m_wantBtn, &QPushButton::clicked, this, &BookDetailPage::toggleReadingList);
     m_revealBtn = new QPushButton(QStringLiteral("在文件夹中显示"), hero);
     m_revealBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_revealBtn->setCursor(Qt::PointingHandCursor);
@@ -332,6 +339,7 @@ void BookDetailPage::buildUi()
     m_revealBtn->setFixedHeight(34);
     connect(m_revealBtn, &QPushButton::clicked, this, &BookDetailPage::revealInFolder);
     actionRow->addWidget(m_readBtn);
+    actionRow->addWidget(m_wantBtn);
     actionRow->addWidget(m_revealBtn);
     actionRow->addStretch(1);
     col->addLayout(actionRow);
@@ -500,6 +508,7 @@ bool BookDetailPage::loadBook(qint64 bookId)
     }
     m_book = *book;
     m_files = FileDao(*m_database).listByBook(bookId);
+    m_inReadingList = ReadingDao(*m_database).isInReadingList(bookId);
 
     // 先把编辑框填好，但始终回到只读视图
     {
@@ -512,6 +521,7 @@ bool BookDetailPage::loadBook(qint64 bookId)
     }
     leaveEditMode();
     refreshHeader();
+    refreshReadingListButton();
     refreshTags();
     verticalScrollBar()->setValue(0);
     return true;
@@ -880,6 +890,37 @@ void BookDetailPage::setFavoriteLevel(int level)
     emit bookChanged(m_bookId);
     emit messageRequested(target > 0 ? QStringLiteral("已收藏并评分：%1 星").arg(target)
                                       : QStringLiteral("已清除收藏与评分"));
+}
+
+void BookDetailPage::refreshReadingListButton()
+{
+    if (!m_wantBtn)
+        return;
+    m_wantBtn->setText(m_inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"));
+    m_wantBtn->setToolTip(m_inReadingList ? QStringLiteral("从待读清单移除这本书")
+                                          : QStringLiteral("把这本书加入阅读页的待读清单"));
+}
+
+void BookDetailPage::toggleReadingList()
+{
+    if (!m_book || !m_database || !m_database->isOpen())
+        return;
+    ReadingDao reading(*m_database);
+    QString error;
+    const bool want = !m_inReadingList;
+    const bool ok = want ? reading.addToReadingList(m_bookId, &error)
+                         : reading.removeFromReadingList(m_bookId, &error);
+    if (!ok) {
+        emit messageRequested(QStringLiteral("%1失败：%2")
+                              .arg(want ? QStringLiteral("加入待读") : QStringLiteral("移出待读"), error));
+        return;
+    }
+    m_inReadingList = reading.isInReadingList(m_bookId);
+    refreshReadingListButton();
+    emit bookChanged(m_bookId);
+    emit messageRequested(m_inReadingList
+                          ? QStringLiteral("已加入待读清单：《%1》").arg(m_book->title)
+                          : QStringLiteral("已移出待读清单：《%1》").arg(m_book->title));
 }
 
 void BookDetailPage::togglePoolTag(const QString &name)

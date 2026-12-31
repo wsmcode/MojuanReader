@@ -56,11 +56,13 @@ private:
     void refreshReadView();
     void refreshTags();
     void refreshStars();
+    void refreshReadingListButton();
     void refreshFileInfo();
     void enterEditMode();
     void leaveEditMode();
     void saveChanges();
     void setFavoriteLevel(int level);
+    void toggleReadingList();
     void toggleAddPanel();
     void openAddPanel();
     void closeAddPanel();
@@ -92,7 +94,9 @@ private:
     QLabel *m_favoriteState = nullptr;
     QList<QToolButton *> m_starButtons;
     QPushButton *m_readBtn = nullptr;
+    QPushButton *m_wantBtn = nullptr;
     QPushButton *m_revealBtn = nullptr;
+    bool m_inReadingList = false;
 
     // 简介卡片：只读视图 / 编辑视图
     QPushButton *m_editBtn = nullptr;

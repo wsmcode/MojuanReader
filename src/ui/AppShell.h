@@ -76,6 +76,7 @@ private:
     void startImport(const QStringList &paths);
     void showSortMenu(const QPoint &globalPos);
     void showFilterMenu(const QPoint &globalPos);
+    void showWantReadMenu(const QPoint &globalPos);
     void syncShelfToolState();
     void showToast(const QString &text, int durationMs = 4200);
     void positionToast();

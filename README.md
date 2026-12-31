@@ -2,7 +2,7 @@
 
 > **开发说明：本项目为全 AI 开发**——从早期 HTML 原型、界面配色，到 Qt 6 无边框圆角窗口、毛玻璃吸顶、文档与测试，全部由 AI 生成与迭代，仅作个人学习参考。
 
-当前进度：**第 9 步（修订版二）· 简介页 + 标签 / 收藏基础 + 标签大池自定义分组 / 标签**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
+当前进度：**第 10 步 · 阅读页接入真实数据**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
 
 > 原先的 Qt 5.14 + qmake 工程已整体推翻，改用本机自带的 Qt 6.7.3（`E:\Programs\Qt\Qt6.7.3`）+ CMake + MinGW 11.2。
 
@@ -36,7 +36,7 @@ MojuanReader/
    │  ├─ BookDao.h/.cpp        # 条目 CRUD + 书架查询（筛选 / 搜索 / 排序 / 分页）
    │  ├─ FileDao.h/.cpp        # 条目文件：增删改查、MD5 去重、丢失/损坏状态
    │  ├─ ChapterDao.h/.cpp     # 章节 / 分卷：整本事务替换
-   │  ├─ ReadingDao.h/.cpp     # 阅读进度 UPSERT、历史事件/统计/裁剪、待读清单重排
+   │  ├─ ReadingDao.h/.cpp     # 阅读进度 UPSERT、历史事件/统计（支持按漫画/小说过滤）、待读清单重排与成员查询
    │  └─ OrganizationDao.h/.cpp# 标签、合集、收藏夹（树）、手动分类（树）
    └─ ui/
       ├─ Theme.h                 # 全局配色：纸白 / 墨色 / 赭石棕
@@ -51,7 +51,7 @@ MojuanReader/
       ├─ TopBar.h/.cpp           # 顶部工具栏（46px）：常用工具 + 右侧可展开搜索框 + 毛玻璃
       ├─ AppShell.h/.cpp         # 主界面外壳：导航 + 工具栏 + 页面栈 + 导入菜单 / 队列 / Toast + 全局 QSS
       └─ pages/
-         ├─ ReadingPage.h/.cpp   # 阅读页（启动页）占位骨架
+         ├─ ReadingPage.h/.cpp   # 阅读页（启动页）：真实数据驱动的继续阅读、待读清单、阅读历史、阅读统计，支持全部 / 漫画 / 小说筛选
          ├─ ShelfPage.h/.cpp     # 书架页：真实书架数据（网格/列表、排序/筛选/搜索、右键菜单）
          ├─ BookDetailPage.h/.cpp# 简介页（当前页模式）：默认只读，点「编辑」修改标题/作者/简介；1~5 星收藏评分；标题 / 评分下方、操作按钮上方为标签区，默认只显示已选标签，点「添加」展开设置页小池 + 自定义标签入口 + 文件信息
          └─ SettingsPage.h/.cpp  # 设置页：7 个分类；已接入“简介页打开方式”和「标签」大池（自定义分组 / 标签 / 恢复默认）/ 固定小池配置
@@ -76,7 +76,7 @@ MojuanReader/
 - [x] **主界面骨架（第 5 步）**：左边栏（溢出菜单 / 阅读 / 书架 / 底部设置）+ 顶部工具栏（按页面切换常用工具、最右搜索键点击展开 210px 搜索框）+ 三页（阅读 / 书架 / 设置）
 - [x] 左侧导航选中态：淡赭石底 + 左侧赭石竖条，hover / 选中用 `Motion::kFast` 短过渡；只重绘按钮自己这一小块
 - [x] 顶部工具栏也做了毛玻璃（和标题栏同配方）；页面滚动内容会依次从工具栏（46px）和标题栏（38px）下面穿过
-- [x] 阅读页占位：全部 / 漫画 / 小说 筛选胶囊、继续阅读（2 漫画 + 1 小说）、待读清单、阅读历史、阅读统计 —— 给小说留出和漫画同等的阅读空间
+- [x] 阅读页占位（第 5 步骨架，已在第 10 步替换为真实数据）：全部 / 漫画 / 小说 筛选胶囊、继续阅读、待读清单、阅读历史、阅读统计 —— 给小说留出和漫画同等的阅读空间
 - [x] 书架页占位：15 张书卡（9 漫画 + 6 小说），封面统一「浅色纸白淡出 + 居中宋体大字」，内容区限宽 1000px 居中，最窄 960px 窗口和最大化都排得下
 - [x] 设置页占位：左侧 7 个分类（通用 / 外观与主题 / 阅读 / 标签 / 书架与分类 / 导入 / 隐私与高级），右侧详情点分类切换标题与占位行；已接入「简介页打开方式」与「标签」大池 / 固定小池（真正的开关 / 其余选项第 12 步接入）
 - [x] 溢出菜单：纸白主题样式，条目与快捷键先按需求文档列出来（目前是禁用占位）
@@ -112,10 +112,19 @@ MojuanReader/
   - 简介页标签区（放在 Hero 卡内、标题 / 收藏评分下方、操作按钮上方）：默认只显示这本书已有的标签（`# 名称 ×` 胶囊，点击移除），不显示不属于它的标签、没有常驻输入框；点右上角「添加」才展开 `QFrame#TagAddPanel` 面板，里面只显示设置页配置好的固定小池（可含自定义大池标签；小池为空时给提示），胶囊点击即加入 / 移出（内置大池标签走 `ensureTag(name, "genre")`，自定义大池标签走 `ensureTag(name, "custom")` / `removeTagFromBook()`），按钮同时变为「收起」
   - 自定义标签入口：面板底部先显示「＋ 自定义标签…」按钮，点击后才展开输入行（`QLineEdit#Field` + 添加 / 取消）；回车或点「添加」走 `ensureTag(name, "custom")`，与已选标签重名（忽略大小写）会提示并全选输入框
   - 添加 / 移除标签后面板保持展开，已选区、胶囊选中态、按钮文案同步刷新；小池内容来自设置页，不在简介页重复展示全量大池
-  - 「开始阅读」暂为 Toast（第 10 / 11 步接入阅读窗口）；「在文件夹中显示」沿用书架 Explorer `/select` 逻辑
+  - 「开始阅读」暂为 Toast（第 11 步接入阅读窗口）；「在文件夹中显示」沿用书架 Explorer `/select` 逻辑
+  - 第 10 步在「开始阅读」右侧新增「加入待读 / 移出待读」按钮（读写 `reading_list`，状态实时切换）；「开始阅读」Toast 文案改为「阅读窗口将在第 11 步接入」
   - 设置页「通用 → 简介页打开方式」三选一：`当前页 / 弹窗 / 侧栏`，目前只实现并启用「当前页」，另外两项禁用占位；选择值存 `AppSettings` 的 `ui/bookDetailMode`，后续补界面时直接读取
   - 当前页模式返回书架时保留原有搜索 / 筛选 / 排序 / 视图和滚动位置；`TopBar` 在书架 ↔ 简介之间保留搜索框文字和展开状态
   - 修复一个 QSS 级联坑：`QScrollArea::viewport()` 上直接写 `background: transparent` 会级联覆盖页面里所有子控件的背景（主按钮变成透明底白字），改为只匹配 `#PageViewport` 的 ID 选择器；书架 / 设置 / 简介三页一并修正
+- [x] **阅读页接入真实数据（第 10 步）**：
+  - `ReadingPage` 构造传入 `Database*`，四块内容全部来自真实查询：继续阅读（`BookDao::list(Sort::LastReadDesc)` + `ReadingDao::progressFor`，最多 6 张卡片）、待读清单（`reading_list` + 进度，最多 6 行，行尾 `×` 直接移出）、阅读历史（`recentHistory(50)` 客户端按类型过滤，最多 6 条时间轴）、阅读统计（今日 / 近 7 天 / 累计 / 次数四个统计块 + 近 14 天柱状图，今日柱用赭石强调，无记录为浅灰占位柱）
+  - 顶部「全部 / 漫画 / 小说」筛选同时作用于四块；`ReadingDao` 新增按类型过滤的统计查询 `totalDurationSecondsFor / historyCountFor / durationByDayFor`（经 `books.type` 联表过滤）与 `isInReadingList(bookId)`，原方法改为委托 `nullopt` 不过滤
+  - 顶部工具栏接入：「继续阅读」打开最近阅读那本书的简介页；「添加待读」弹出未加入待读的书单（标题 A–Z，最多 20 项），点选即写入 `reading_list` 并 Toast 提示，全部已加入时给出禁用提示
+  - 书架右键菜单新增动态「加入待读 / 移出待读」；简介页新增同名按钮，与顶部菜单、阅读页行尾 `×` 共用同一套 `ReadingDao`，任一处改动后阅读页切回即刷新
+  - 各块都有真实空状态（无进度 / 待读为空 / 无历史 / 零统计）和读取失败卡片；点击继续阅读卡片先进入该书简介页（阅读窗口第 11 步接入），从简介返回阅读页保留滚动位置
+  - 自动化测试 `MojuanDataTests` 在 `historyStatsAndPrune` 补充漫画 / 小说分开统计断言，在 `readingListReorder` 补充 `isInReadingList` 断言（总用例数仍 21），`MojuanImportTests` 7 个用例保持通过
+  - UI 实测：筛选「全部 / 漫画 / 小说」、顶部「继续阅读」打开最近读过的简介、顶部「添加待读」菜单选择后写入数据库、待读行尾 `×` 移出、简介页「加入待读 / 移出待读」双向切换并持久化均通过；修复待读清单多行时因缺少底部 stretch 被纵向均匀拉开的问题；实测后已用备份还原开发书库（17 本干净样本，0 进度 / 0 历史 / 0 待读）并检查空状态
 
 ## 主界面骨架（第 5 步，配合源码看）
 
@@ -184,8 +193,8 @@ MojuanReader/
 - **`ChapterDao`**：`add`、`replaceForBook`（整本替换：先删后插放在一个事务里，中途有任何一条失败就整体回滚、旧章节保留）、`listByBook`、`countByBook`。
 - **`ReadingDao`**：
   - 进度：`saveProgress` 用 SQLite 的 `INSERT ... ON CONFLICT(book_id) DO UPDATE`（UPSERT），每本始终只有一条；`progressFor`、`clearProgress`；
-  - 历史：`addHistory`、`recentHistory`（联表 `books` 带出书名与类型）、`historyForBook`、`totalDurationSeconds(since)`、`historyCount(since)`、`durationByDay(since)`（按本地自然日 `strftime('%Y-%m-%d', ..., 'localtime')` 聚合）、`pruneHistory(keep)`；
-  - 待读：`addToReadingList`（重复加入忽略，新条目排末尾）、`removeFromReadingList`、`readingList`、`reorderReadingList`（事务批量更新 `sort_order`）。
+  - 历史：`addHistory`、`recentHistory`（联表 `books` 带出书名与类型）、`historyForBook`、`totalDurationSeconds(since)`、`historyCount(since)`、`durationByDay(since)`（按本地自然日 `strftime('%Y-%m-%d', ..., 'localtime')` 聚合）、`pruneHistory(keep)`；第 10 步新增按类型过滤的重载 `totalDurationSecondsFor(since, optional<BookType>, error)`、`historyCountFor(...)`、`durationByDayFor(...)`（经 `books.type` 联表过滤，`nullopt` 表示全部类型），原签名委托新方法保持兼容；
+  - 待读：`addToReadingList`（重复加入忽略，新条目排末尾）、`removeFromReadingList`、`readingList`、`reorderReadingList`（事务批量更新 `sort_order`）、`isInReadingList(bookId)`（第 10 步新增，供简介页 / 书架菜单判断显示「加入待读」还是「移出待读」）。
 - **`OrganizationDao`**：标签（`ensureTag` 幂等创建 + 关联）、合集、收藏夹（树）、手动分类（树）的增删查与关联操作。
 
 ### 4. 约定与踩过的坑
@@ -274,7 +283,7 @@ main.cpp
 - **查询**：`queryEntries()` 组装 `ShelfQuery` → `BookDao::list()`；再对每条用 `ChapterDao::listByBook()` 取第一话 `wordCount`（漫画暂存页数）、`FileDao::listByBook()` 取文件类型与路径。
 - **卡片**：`BookCard` 继承 `QFrame`，左键单击发 `activated(bookId)`，右键发 `menuRequested(bookId, globalPos)`；内部 `ElidedLabel` 负责单行标题省略号 + tooltip。封面用 `CoverPlaceholder::setCoverPixmap()` 铺真实图，失败/无封面自动回落原纸白淡出字。
 - **空状态**：`buildEmptyState()` 区分「书库为空（带选择文件导入按钮）」/「筛选或搜索无结果」/「读取失败」。
-- **右键菜单**：查看简介（`openInfo` 发 `bookOpenRequested(bookId)`，由 `AppShell` 切到 `BookDetailPage` 当前页）、开始阅读（Toast：第 11 步接入）、在文件夹中显示（`QProcess::startDetached("explorer.exe", {"/select," + path})`）、从书库移除（`QMessageBox` 二次确认 → `BookDao::remove()` → 只删 `files/`、`covers/` 内的库内副本，`pathIsUnder()` 防止误删 link 的原文件）。
+- **右键菜单**：查看简介（`openInfo` 发 `bookOpenRequested(bookId)`，由 `AppShell` 切到 `BookDetailPage` 当前页）、开始阅读（Toast：第 11 步接入）、加入待读 / 移出待读（第 10 步接入，动态文案，调用 `ReadingDao` 并 Toast 提示）、在文件夹中显示（`QProcess::startDetached("explorer.exe", {"/select," + path})`）、从书库移除（`QMessageBox` 二次确认 → `BookDao::remove()` → 只删 `files/`、`covers/` 内的库内副本，`pathIsUnder()` 防止误删 link 的原文件）。
 - **刷新**：`reload()` 清掉旧卡片 host（`hide()` + `deleteLater()`，防止在卡片自己的信号里析构）后重建网格/列表，并 `emit contentChanged()` 让外壳重抓毛玻璃；`reloadKeepingScroll()` 在重建前记住滚动条位置，重建后用 `QTimer::singleShot(0)` 放回，用于从简介页返回书架。
 
 ### 2. 顶部工具栏与 AppShell 的接线（`TopBar.*` / `AppShell.*`）
@@ -414,7 +423,8 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `8c54bc5` 第 6 步数据层（SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 19 个自动化测试）
 - `67cd1cd` 书库路径改到 F 盘；`b39f73b` 修正书库模型为“只有一套书库”，隔离只指个人数据与软件/仓库分离
 - `f691981` 第 8 步书架页 + 导入入口（真实书架数据、网格/列表、排序/筛选/搜索、右键菜单、导入菜单与 ImportQueue 进度 Toast，UI 导入/移除实测通过）
-- 最新提交：第 9 步修订二：标签大池支持自定义分组 / 标签与独立「恢复默认」（`ui/tagBigPoolCustomComic / ui/tagBigPoolCustomNovel`，JSON 归一、清空即删键、同步清理小池残留）；简介页标签区移到标题 / 评分下方、操作按钮上方；`MojuanDataTests` 增至 21 个用例；开发书库 17 本测试漫画写入中文简介；新增 `docs/ai-api-design.md` 仅设计 AI API
+- `ab51ed6` 第 9 步修订二：标签大池支持自定义分组 / 标签与独立「恢复默认」（`ui/tagBigPoolCustomComic / ui/tagBigPoolCustomNovel`，JSON 归一、清空即删键、同步清理小池残留）；简介页标签区移到标题 / 评分下方、操作按钮上方；`MojuanDataTests` 增至 21 个用例；开发书库 17 本测试漫画写入中文简介；新增 `docs/ai-api-design.md` 仅设计 AI API
+- 最新提交：第 10 步：`ReadingPage` 重写为真实数据驱动（继续阅读 / 待读清单 / 阅读历史 / 阅读统计 + 类型筛选 + 空状态）；`ReadingDao` 新增按类型统计与 `isInReadingList`；简介页与书架右键菜单接入「加入待读 / 移出待读」；顶部工具栏「继续阅读 / 添加待读」接通；`MojuanDataTests` 补充断言（仍 21 个用例）
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
@@ -426,11 +436,13 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 
 ## 已知问题（待处理）
 
-- 第 9 步修订二已完成：标签大池支持自定义分组与标签、大池独立「恢复默认」；简介页标签区移到 Hero 卡内（标题 / 评分下方、操作按钮上方）；开发书库 17 本测试漫画已写中文简介；已实测并还原测试库。
+- 第 10 步已完成：阅读页四块接入真实数据、类型筛选、空状态与错误卡片；简介页 / 书架右键菜单 / 顶部工具栏均可维护待读清单；实测后已还原开发书库（17 本干净样本，0 进度 / 0 历史 / 0 待读）。
+- 第 9 步修订二：标签大池支持自定义分组与标签、大池独立「恢复默认」；简介页标签区移到 Hero 卡内（标题 / 评分下方、操作按钮上方）；开发书库 17 本测试漫画已写中文简介。
 - AI 接入与 API 接口目前只有设计稿 `docs/ai-api-design.md`（本机 HTTP `/api/v1`、scope 权限、提案式写操作、MCP 适配、出站 `LlmProvider`、安全清单与分阶段实施建议），代码尚未实现，排在靠后阶段。
 - 第 9 步原始功能：简介页当前页模式、只读 / 编辑双视图（点「编辑」才可修改）、1~5 星收藏评分、设置里的简介页展示方式选项均已接入并实测。
 - 简介页的「弹窗 / 侧栏」两种展示方式目前只在设置里保留选项（禁用占位），界面等后续步骤补；导入弹窗统一 UI 提到靠后。
-- 阅读窗口（第 10 / 11 步）尚未接入；简介页「开始阅读」与书架的「开始阅读」暂时都是 Toast 占位。
+- 阅读窗口（第 11 步）尚未接入；简介页「开始阅读」与书架的「开始阅读」暂时都是 Toast 占位。
+- 自动化测试未直接覆盖阅读页 UI 交互，仅覆盖数据层统计与待读成员查询；阅读页交互靠实测脚本 + 截图验证。
 
 ## 下一步（一步一审批）
 
@@ -441,7 +453,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 3. ~~第 7 步 · 导入链路~~（已完成：ZipArchive + ImportService + ImportQueue；`MojuanImportTests` 7 个用例 + 17 本真实样本 183 页回归）
 4. ~~第 8 步 · 书架页 + 导入入口~~（已完成：真实数据书架、网格/列表、排序/筛选/搜索、右键菜单、简介占位弹窗、顶部导入菜单 + ImportQueue 进度/汇总 Toast）
 5. ~~第 9 步 · 简介页 + 标签 / 收藏基础~~（已完成：当前页简介页、只读 / 编辑双视图、1~5 星收藏评分、已选标签 + 漫画 / 小说标签池 + 自定义标签、`ui/bookDetailMode` 设置；弹窗/侧栏留待后续）
-6. 第 10 步 · 阅读页（启动页：待读清单 / 阅读历史 / 阅读统计，接真实数据）
+6. ~~第 10 步 · 阅读页（启动页：继续阅读 / 待读清单 / 阅读历史 / 阅读统计，接真实数据）~~（已完成：`ReadingPage` 真实数据驱动 + 类型筛选 + 空状态 / 错误卡片；`ReadingDao` 按类型统计与 `isInReadingList`；简介页 / 书架右键菜单 / 顶部工具栏接入待读清单）
 7. 第 11 步 · 独立阅读窗口：漫画（单页 / 双页 / 卷轴、翻页、缩放、进度）与小说（章节、字号 / 行距 / 主题、翻页、进度、快捷键）共用窗口与进度体系
 8. 第 12 步 · 设置页（先常用项，隐私 / 高级项后补）
 9. 第 13 步 · 内容源设置：漫画源 / 小说源管理、启用与排序；之后再做多平台接入（放在最后）

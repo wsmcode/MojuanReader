@@ -32,11 +32,19 @@ public:
     qint64 totalDurationSeconds(qint64 since = 0, QString *error = nullptr) const;
     int historyCount(qint64 since = 0, QString *error = nullptr) const;
     QList<DailyReadingStat> durationByDay(qint64 since = 0, QString *error = nullptr) const;
+    // 按书籍类型筛选的统计版本（nullopt = 漫画 + 小说都算）
+    qint64 totalDurationSecondsFor(qint64 since, std::optional<BookType> type,
+                                   QString *error = nullptr) const;
+    int historyCountFor(qint64 since, std::optional<BookType> type,
+                        QString *error = nullptr) const;
+    QList<DailyReadingStat> durationByDayFor(qint64 since, std::optional<BookType> type,
+                                             QString *error = nullptr) const;
     int pruneHistory(int keep, QString *error = nullptr);
 
     // ---- 待读清单 ----
     bool addToReadingList(qint64 bookId, QString *error = nullptr);
     bool removeFromReadingList(qint64 bookId, QString *error = nullptr);
+    bool isInReadingList(qint64 bookId, QString *error = nullptr) const;
     QList<ReadingListItem> readingList(QString *error = nullptr) const;
     bool reorderReadingList(const QList<qint64> &bookIdsInOrder, QString *error = nullptr);
 

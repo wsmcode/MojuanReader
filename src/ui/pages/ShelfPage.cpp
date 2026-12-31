@@ -9,6 +9,7 @@
 #include "data/ChapterDao.h"
 #include "data/Database.h"
 #include "data/FileDao.h"
+#include "data/ReadingDao.h"
 
 #include <QContextMenuEvent>
 #include <QCursor>
@@ -632,10 +633,13 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     if (!entry)
         return;
 
+    const bool inReadingList = (m_database && m_database->isOpen())
+            && ReadingDao(*m_database).isInReadingList(bookId);
     QMenu menu(this);
     menu.setStyleSheet(paperMenuStyle());
     QAction *infoAct = menu.addAction(QStringLiteral("查看简介"));
     QAction *readAct = menu.addAction(QStringLiteral("开始阅读"));
+    QAction *wantAct = menu.addAction(inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"));
     QAction *revealAct = menu.addAction(QStringLiteral("在文件夹中显示"));
     menu.addSeparator();
     QAction *removeAct = menu.addAction(QStringLiteral("从书库移除…"));
@@ -645,6 +649,21 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
         openInfo(bookId);
     } else if (chosen == readAct) {
         emit messageRequested(QStringLiteral("阅读窗口将在第 11 步接入"));
+    } else if (chosen == wantAct) {
+        if (!m_database || !m_database->isOpen())
+            return;
+        ReadingDao reading(*m_database);
+        QString error;
+        const bool ok = inReadingList ? reading.removeFromReadingList(bookId, &error)
+                                      : reading.addToReadingList(bookId, &error);
+        if (!ok) {
+            emit messageRequested(QStringLiteral("%1失败：%2")
+                                  .arg(inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"), error));
+            return;
+        }
+        emit messageRequested(inReadingList
+                              ? QStringLiteral("已移出待读清单：《%1》").arg(entry->summary.book.title)
+                              : QStringLiteral("已加入待读清单：《%1》").arg(entry->summary.book.title));
     } else if (chosen == revealAct) {
         revealInFolder(bookId);
     } else if (chosen == removeAct) {

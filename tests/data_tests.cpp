@@ -648,6 +648,24 @@ void DataTests::historyStatsAndPrune()
     const QList<DailyReadingStat> filtered = reading.durationByDay(day2);
     QCOMPARE(filtered.size(), 2);
 
+    // 按漫画 / 小说分开统计（第 10 步阅读页筛选要用）
+    QCOMPARE(reading.totalDurationSecondsFor(0, BookType::Comic), qint64(1800));
+    QCOMPARE(reading.totalDurationSecondsFor(0, BookType::Novel), qint64(1200));
+    QCOMPARE(reading.totalDurationSecondsFor(day2, BookType::Comic), qint64(1200));
+    QCOMPARE(reading.historyCountFor(0, BookType::Comic), 2);
+    QCOMPARE(reading.historyCountFor(0, BookType::Novel), 2);
+    QCOMPARE(reading.historyCountFor(day2, BookType::Novel), 1);
+    const QList<DailyReadingStat> comicDaily = reading.durationByDayFor(0, BookType::Comic);
+    QCOMPARE(comicDaily.size(), 2);
+    QCOMPARE(comicDaily.at(0).day, QStringLiteral("2026-01-15"));
+    QCOMPARE(comicDaily.at(0).seconds, qint64(600));
+    QCOMPARE(comicDaily.at(1).seconds, qint64(1200));
+    const QList<DailyReadingStat> novelDaily = reading.durationByDayFor(day2, BookType::Novel);
+    QCOMPARE(novelDaily.size(), 1);
+    QCOMPARE(novelDaily.at(0).day, QStringLiteral("2026-01-17"));
+    QCOMPARE(novelDaily.at(0).seconds, qint64(900));
+    QCOMPARE(reading.durationByDayFor(0, BookType::Novel).size(), 2);
+
     // 裁剪：只保留最近 keep 条
     QCOMPARE(reading.pruneHistory(2), 2);
     QCOMPARE(reading.historyCount(), 2);
@@ -684,6 +702,9 @@ void DataTests::readingListReorder()
     QVERIFY(reading.addToReadingList(a));
     QVERIFY(reading.addToReadingList(b));
     QVERIFY(reading.addToReadingList(c));
+    QVERIFY(reading.isInReadingList(a));
+    QVERIFY(!reading.isInReadingList(99999));
+    QVERIFY(!reading.isInReadingList(0));
     // 重复加入不改变顺序、不报错
     QVERIFY(reading.addToReadingList(a));
 
@@ -706,6 +727,7 @@ void DataTests::readingListReorder()
     // 移除
     QVERIFY(reading.removeFromReadingList(a));
     QVERIFY(!reading.removeFromReadingList(a));
+    QVERIFY(!reading.isInReadingList(a));
     QCOMPARE(ids(), (QList<qint64>{c, b}));
 
     // 删除条目 -> 待读清单级联清掉
