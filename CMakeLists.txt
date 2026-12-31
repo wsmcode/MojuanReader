@@ -36,6 +36,10 @@ endif()
 
 qt_standard_project_setup()
 
+# 内置的 7zr.exe（只支持 7Z 解压/压缩，LGPL，约 600KB）：复制到构建输出目录，和程序放在一起
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/7zip/7zr.exe ${CMAKE_BINARY_DIR}/7zr.exe COPYONLY)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/third_party/7zip/License.txt ${CMAKE_BINARY_DIR}/7zip-License.txt COPYONLY)
+
 # 数据层 + 应用设置：主程序和测试共用同一份源码
 set(MOJUAN_DATA_SOURCES
     src/data/Models.h

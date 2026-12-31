@@ -172,12 +172,12 @@ MojuanReader/
   - 实测：截图检查六个分类；点「阅读 → 单页」后注册表 `reading/mode` 变为 `single`；把 `startup/page` 设为 `shelf` 重启后直接落在书架页；设置行说明长文本自动换行，右侧控件不再被撑出卡片；三套自动化测试仍全部通过
   - 已知边界：主题模式 / 强调色 / 界面字号、书架默认排序与默认视图、隐私模式、简介页弹窗 / 侧栏尚未接入，界面如实标注；阅读类设置对之后新打开的阅读窗口生效（已经开着的窗口不热更新）
 - [x] **第 13 步 · 导入补全（按原始需求清单重新排序：先补模块，联网 / 多平台 / AI 最后）**：
-  - **格式支持**：在文件夹 / ZIP / CBZ / TXT 基础上新增 **RAR / CBR / 7Z**；新增 `src/import/ArchiveExtract.*` 统一解压入口——ZIP / CBZ 走自己的 `ZipArchive`（保留 zipEncoding 自动/UTF-8/GBK），RAR / CBR / 7Z 调用本机已安装的 **7-Zip（7z.exe / 7za.exe，优先）或 WinRAR（UnRAR.exe，仅 RAR 兜底）**；`MOJUAN_7Z` 环境变量可强制指定 7z 路径；都没装时导入结果为失败并给出明确原因（设置页「导入 → 压缩包格式支持」实时显示「外部解压工具已就绪 / 未找到」）
-  - **统一链路**：RAR / CBR / 7Z 先解到临时目录，再走原有的文件夹导入链路（MD5/文件夹指纹去重、封面提取、写库）；书库里存解压后的页面文件夹，原始压缩包按「文件传输规则」处理（copy 保留原包；move 成功后删原包；link 因页面在包内只能复制进书库、保留原包）；临时目录只用于中转，不会把临时路径写进数据库
+  - **格式支持**：在文件夹 / ZIP / CBZ / TXT 基础上新增 **RAR / CBR / 7Z**；新增 `src/import/ArchiveExtract.*` 统一解压入口——ZIP / CBZ 走自己的 `ZipArchive`（保留 zipEncoding 自动/UTF-8/GBK）；**7Z 用随软件内置的 `third_party/7zip/7zr.exe`**（LGPL，约 600KB，构建时复制到程序目录）；**RAR / CBR 用 Windows 10/11 自带的 `System32\tar.exe`（bsdtar / libarchive，支持 RAR5，中文文件名正常）**，不装任何东西也能导入；本机装了 7-Zip（完整版 7z / 7za，7zr 不支持 RAR）或 WinRAR（UnRAR.exe）时作为后备；`MOJUAN_7Z` 可指定完整版 7z 路径；设置页「导入 → 压缩包格式支持」实时显示 `ArchiveExtract::backendStatus()`（如「内置解压已就绪（7zr + 系统 tar）」）
+  - **统一链路**：RAR / CBR / 7Z 先解到临时目录，再走原有的文件夹导入链路（MD5/文件夹指纹去重、封面提取、写库）；书库里存解压后的页面文件夹，原始压缩包按「文件传输规则」处理：copy 保留原包；move 成功后删原包；**link 对这类压缩包等价于“页面复制进书库 + 原压缩包原地保留”**（因为页面在压缩包内部，没法像文件夹那样只记一个可直接读取的原路径；临时解压目录会被删掉，不能存进数据库）；临时目录只用于中转
   - **嵌套压缩包**：ZIP 里含 `.zip/.cbz/.rar/.cbr/.7z` 时自动改走「整包解压 → 递归展开内层 → 一起按自然顺序排页」；`ZipArchive::extractAll` 带路径穿越防护（拒绝 `..` / 绝对路径 / 带冒号段），嵌套限制深度 3 层、最多 32 个；外层只有嵌套包没有自己的图片也能导入
   - **拖拽导入**：`AppShell` 开启 `setAcceptDrops`，把文件夹 / 压缩包 / TXT 拖进主窗口即进入同一个 `ImportQueue` 后台队列；导入菜单与文件对话框筛选器补上 `*.cbr *.rar *.7z`（还包含文件夹与 TXT），书架空状态提示同步更新
   - **损坏文件隔离**：任何 `Failed` 的导入（坏包 / 缺文件 / 解压失败）都会把「时间 + 源路径 + 原因」追加写入 `书库根目录/quarantine/import_failures.log`（UTF-8，不删不改源文件，坏文件不影响同批其它文件）；导入完成 Toast 提示「失败记录已写入 quarantine/import_failures.log」
-  - 自动化测试：`MojuanImportTests` 新增 `importNestedZip`（外层 1 图 + 内层 CBZ → 3 页；仅内层包 → 2 页，均存为 Folder）、`import7zArchive`（用本机 7z 现造真实 `.7z` → 导入 2 页，无工具时自动 skip）、`quarantineLogRecordsFailures`（坏包 + 缺失路径各写一行日志、源坏包保留）；共 12 个用例全部通过；`MojuanDataTests` / `MojuanReadingTests` 仍为 exit 0；设置页新增「压缩包格式支持」行实测截图正常
+  - 自动化测试：`MojuanImportTests` 新增 `importNestedZip`（外层 1 图 + 内层 CBZ → 3 页；仅内层包 → 2 页，均存为 Folder）、`import7zArchive`（用内置 7zr 现造真实 `.7z` → 导入 2 页）、`importRarArchive`（用本机 Rar.exe 现造真实 `.rar`，含中文文件名 → 导入 2 页，无 Rar.exe 时自动 skip）、`quarantineLogRecordsFailures`（坏包 + 缺失路径各写一行日志、源坏包保留）；共 13 个用例全部通过；`MojuanDataTests` / `MojuanReadingTests` 仍为 exit 0；设置页新增「压缩包格式支持」行实测截图正常；`third_party/7zip/License.txt` 随 7zr.exe 一起保留许可证说明
 
 ## 主界面骨架（第 5 步，配合源码看）
 

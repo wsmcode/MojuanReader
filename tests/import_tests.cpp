@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <zlib.h>
@@ -191,6 +192,7 @@ private slots:
     void badFilesAreIsolated();
     void importNestedZip();
     void import7zArchive();
+    void importRarArchive();
     void quarantineLogRecordsFailures();
     void backgroundQueueReportsProgress();
     void realSamplesCorpus();
@@ -536,6 +538,44 @@ void ImportTests::import7zArchive()
     QCOMPARE(files.first().kind, FileKind::Folder);
     QVERIFY(QFileInfo::exists(archive));   // copy 规则保留原 7z
     QCOMPARE(bookCount(db), 1);
+}
+
+void ImportTests::importRarArchive()
+{
+    // 用本机 Rar.exe 造一个真实 .rar（测系统 tar / 7-Zip / UnRAR 解压链路）；没有 Rar.exe 就跳过造样本
+    const QString rarExe = QStandardPaths::findExecutable(QStringLiteral("Rar"));
+    if (rarExe.isEmpty())
+        QSKIP("本机没有 Rar.exe，跳过 RAR 导入测试");
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+
+    const QString srcDir = tmp.filePath(QStringLiteral("src/RarPages"));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/第一页.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/第2页.png"), makePng(Qt::blue)));
+    const QString archive = tmp.filePath(QStringLiteral("src/RarPages.rar"));
+    QProcess proc;
+    proc.start(rarExe, { QStringLiteral("a"), QStringLiteral("-r"),
+                         QDir::toNativeSeparators(archive),
+                         QDir::toNativeSeparators(srcDir) + QStringLiteral("/*") });
+    QVERIFY(proc.waitForStarted(10000));
+    QVERIFY(proc.waitForFinished(30000));
+    if (proc.exitCode() != 0 || !QFileInfo::exists(archive))
+        QSKIP("本机 Rar.exe 不能命令行创建压缩包，跳过 RAR 导入测试");
+
+    ImportService service(db, root);
+    const ImportResult r = service.importOne(archive);
+    QVERIFY2(r.status == ImportStatus::Imported, qPrintable(r.message));
+    QCOMPARE(r.title, QStringLiteral("RarPages"));
+    QCOMPARE(r.pageCount, 2);
+    QVERIFY(QFileInfo::exists(r.coverPath));
+    const QList<BookFile> files = FileDao(db).listByBook(r.bookId);
+    QCOMPARE(files.size(), 1);
+    QCOMPARE(files.first().kind, FileKind::Folder);
+    QVERIFY(QFileInfo::exists(archive));   // copy 规则保留原 rar
 }
 
 void ImportTests::quarantineLogRecordsFailures()

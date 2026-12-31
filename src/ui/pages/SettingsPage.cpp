@@ -635,7 +635,7 @@ void SettingsPage::showCategory(int index)
                         m_settings->setFileTransferRule(v);
                 });
             addRow(QStringLiteral("文件传输规则"),
-                   QStringLiteral("导入漫画压缩包 / 文件夹 / TXT 时怎么处理源文件：复制最安全；移动会删源文件；仅记录不搬文件（解压型压缩包书库里存解压后的页面副本）"), chips);
+                   QStringLiteral("导入漫画压缩包 / 文件夹 / TXT 时怎么处理源文件：复制最安全；移动会删源文件；仅记录不搬文件（RAR / CBR / 7Z 或含嵌套包的压缩包会把解压后的页面复制进书库，并保留原压缩包）"), chips);
         }
         {
             const QString cur = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
@@ -651,10 +651,8 @@ void SettingsPage::showCategory(int index)
                    QStringLiteral("压缩包内文件名乱码时手动指定（ZIP / CBZ 及嵌套 ZIP 解压用）；对之后的新导入生效"), chips);
         }
         addRow(QStringLiteral("压缩包格式支持"),
-               QStringLiteral("文件夹、ZIP / CBZ、RAR / CBR、7Z，支持展开嵌套压缩包（深度 3 层、最多 32 个）；RAR / CBR / 7Z 依赖本机 7-Zip 或 WinRAR（UnRAR）"),
-               nullptr,
-               ArchiveExtract::findExternalTool().isEmpty() ? QStringLiteral("未找到 7-Zip / UnRAR")
-                                                            : QStringLiteral("外部解压工具已就绪"));
+               QStringLiteral("文件夹、ZIP / CBZ、RAR / CBR、7Z，支持展开嵌套压缩包（深度 3 层、最多 32 个）；7Z 用随软件内置的 7zr，RAR / CBR 用系统自带 tar，本机 7-Zip / WinRAR 作后备"),
+               nullptr, ArchiveExtract::backendStatus());
         addRow(QStringLiteral("小说格式支持"),
                QStringLiteral("TXT 已支持（按章节标题自动分章）；EPUB 预留"),
                nullptr, QStringLiteral("TXT · EPUB 预留"));

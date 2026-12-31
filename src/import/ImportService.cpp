@@ -686,12 +686,6 @@ ImportResult ImportService::importStagedArchive(const QString &archivePath, cons
     if (title.isEmpty())
         title = QStringLiteral("未命名");
 
-    if (ArchiveExtract::needsExternalTool(extension) && ArchiveExtract::findExternalTool().isEmpty()) {
-        return failedResult(archivePath,
-            QStringLiteral("未找到 7-Zip（7z.exe / 7za.exe）或 WinRAR（UnRAR.exe），无法解压 %1 压缩包")
-                .arg(extension.toUpper()));
-    }
-
     if (!QDir().mkpath(LibraryPaths::filesDir(m_root)) || !QDir().mkpath(LibraryPaths::coversDir(m_root)))
         return failedResult(archivePath, QStringLiteral("无法创建书库目录（files / covers）"));
 
