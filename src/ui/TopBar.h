@@ -37,6 +37,9 @@ public:
     // 设置某个工具按钮的选中态（例如书架页的“网格 / 列表”）
     void setToolChecked(const QString &id, bool checked);
 
+    // 某个工具按钮左下角的屏幕坐标（快捷键弹出菜单时复用按钮位置）；找不到返回 QPoint()
+    QPoint toolAnchor(const QString &id) const;
+
 signals:
     // 第二个参数是按钮左下角的屏幕坐标，AppShell 用它弹排序 / 筛选 / 导入菜单
     void toolTriggered(const QString &id, const QPoint &globalPos);

@@ -1176,6 +1176,10 @@ void DataTests::shelfDefaultSettings()
         QCOMPARE(s.shelfDefaultView(), QStringLiteral("grid"));
         QCOMPARE(s.coverExtractRule(), QStringLiteral("first"));
         QCOMPARE(s.coverExtractIndex(), 1);
+        QCOMPARE(s.importAutoMetadata(), true);
+        s.setImportAutoMetadata(false);
+        QCOMPARE(s.importAutoMetadata(), false);
+        s.setImportAutoMetadata(true);
         QCOMPARE(s.shelfSidebarCollapsed(), false);
         s.setCoverExtractRule(QStringLiteral("index"));
         s.setCoverExtractIndex(7);

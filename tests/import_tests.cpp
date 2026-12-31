@@ -19,6 +19,7 @@
 #include "data/ChapterDao.h"
 #include "data/Database.h"
 #include "data/FileDao.h"
+#include "import/MetadataTools.h"
 #include "import/ArchiveExtract.h"
 #include "import/ImportQueue.h"
 #include "import/ImportService.h"
@@ -187,6 +188,7 @@ class ImportTests : public QObject
 private slots:
     void importFolderCopyAndDuplicate();
     void importCoverRules();
+    void metadataToolsAndImportAutofill();
     void importZipDeflateAndDuplicate();
     void importZipGbkFilename();
     void importMoveAndLinkRules();
@@ -316,6 +318,95 @@ void ImportTests::importCoverRules()
     const std::optional<Book> manualBook = BookDao(db).findById(manual.bookId);
     QVERIFY(manualBook.has_value());
     QVERIFY(manualBook->coverPath.isEmpty());
+}
+
+void ImportTests::metadataToolsAndImportAutofill()
+{
+#ifdef Q_OS_WIN
+    // 简繁转换：Windows 系统映射（双向可逆）
+    QCOMPARE(MetadataTools::toTraditional(QStringLiteral("海贼王 进击的巨人")),
+             QStringLiteral("海賊王 進擊的巨人"));
+    QCOMPARE(MetadataTools::toSimplified(QStringLiteral("海賊王 進擊的巨人")),
+             QStringLiteral("海贼王 进击的巨人"));
+#endif
+
+    // 文件名解析
+    {
+        const MetadataTools::FilenameInfo a = MetadataTools::parseFilenameStem(
+            QStringLiteral("[谏山创] 进击的巨人 (2013)"));
+        QCOMPARE(a.title, QStringLiteral("进击的巨人"));
+        QCOMPARE(a.author, QStringLiteral("谏山创"));
+        QCOMPARE(a.publishedOn, QStringLiteral("2013"));
+    }
+    {
+        const MetadataTools::FilenameInfo b = MetadataTools::parseFilenameStem(
+            QStringLiteral("进击的巨人 - 谏山创"));
+        QCOMPARE(b.title, QStringLiteral("进击的巨人"));
+        QCOMPARE(b.author, QStringLiteral("谏山创"));
+        QVERIFY(b.publishedOn.isEmpty());
+    }
+    {
+        const MetadataTools::FilenameInfo c = MetadataTools::parseFilenameStem(
+            QStringLiteral("【作者：尾田荣一郎】海贼王 [完结]"));
+        QCOMPARE(c.title, QStringLiteral("海贼王"));
+        QCOMPARE(c.author, QStringLiteral("尾田荣一郎"));
+    }
+    {
+        const MetadataTools::FilenameInfo d = MetadataTools::parseFilenameStem(
+            QStringLiteral("海贼王 (1997) v01"));
+        QCOMPARE(d.title, QStringLiteral("海贼王"));
+        QCOMPARE(d.publishedOn, QStringLiteral("1997"));
+    }
+    {
+        const MetadataTools::FilenameInfo e = MetadataTools::parseFilenameStem(QStringLiteral("MyCbz"));
+        QCOMPARE(e.title, QStringLiteral("MyCbz"));
+        QVERIFY(e.author.isEmpty());
+        QVERIFY(e.publishedOn.isEmpty());
+    }
+
+    // 导入时自动补全（默认开启）：标题 / 作者 / 年份写入 Book
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString archivePath = tmp.filePath(QStringLiteral("src/[谏山创] 进击的巨人 (2013).cbz"));
+    const QByteArray zip = buildZip({
+        { QByteArray("1.png"), makePng(Qt::red), true },
+        { QByteArray("2.png"), makePng(Qt::blue), true },
+    });
+    QVERIFY(writeBytes(archivePath, zip));
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+    ImportService autoService(db, root);
+    const ImportResult autoRes = autoService.importOne(archivePath);
+    QVERIFY2(autoRes.status == ImportStatus::Imported, qPrintable(autoRes.message));
+    QCOMPARE(autoRes.title, QStringLiteral("进击的巨人"));
+    {
+        const std::optional<Book> book = BookDao(db).findById(autoRes.bookId);
+        QVERIFY(book.has_value());
+        QCOMPARE(book->title, QStringLiteral("进击的巨人"));
+        QCOMPARE(book->author, QStringLiteral("谏山创"));
+        QCOMPARE(book->publishedOn, QStringLiteral("2013"));
+    }
+
+    // 关闭自动补全：标题保持原始文件名，不写作者 / 年份
+    const QString archivePath2 = tmp.filePath(QStringLiteral("src/[谏山创] 进击的巨人 (2013) 副本.cbz"));
+    const QByteArray zip2 = buildZip({
+        { QByteArray("1.png"), makePng(Qt::red), true },
+        { QByteArray("2.png"), makePng(Qt::blue), true },
+        { QByteArray("3.png"), makePng(Qt::green), true },
+    });
+    QVERIFY(writeBytes(archivePath2, zip2));
+    ImportOptions rawOpt;
+    rawOpt.autoMetadata = false;
+    ImportService rawService(db, root, rawOpt);
+    const ImportResult rawRes = rawService.importOne(archivePath2);
+    QVERIFY2(rawRes.status == ImportStatus::Imported, qPrintable(rawRes.message));
+    QCOMPARE(rawRes.title, QStringLiteral("[谏山创] 进击的巨人 (2013) 副本"));
+    const std::optional<Book> rawBook = BookDao(db).findById(rawRes.bookId);
+    QVERIFY(rawBook.has_value());
+    QVERIFY(rawBook->author.isEmpty());
+    QVERIFY(rawBook->publishedOn.isEmpty());
 }
 
 void ImportTests::importZipDeflateAndDuplicate()

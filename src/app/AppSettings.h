@@ -126,6 +126,8 @@ public:
     void setFileTransferRule(const QString &rule);
     QString zipEncoding() const;                 // 默认 "auto"，可选 auto / gbk / utf-8 等
     void setZipEncoding(const QString &encoding);
+    bool importAutoMetadata() const;             // 导入时按文件名自动补全标题 / 作者 / 出版年份，默认 true
+    void setImportAutoMetadata(bool enabled);
 
     // ---- 封面提取规则（导入漫画时使用） ----
     QString coverExtractRule() const;            // 默认 "first"，可选 first / index / manual

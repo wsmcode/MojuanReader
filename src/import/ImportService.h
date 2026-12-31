@@ -69,6 +69,7 @@ struct ImportOptions
     QString zipEncoding = QStringLiteral("auto");        // auto / utf-8 / gbk
     QString coverRule = QStringLiteral("first");         // first / index / manual
     int coverIndex = 1;                                  // coverRule == index 时取第几张（1 起）
+    bool autoMetadata = true;                            // 按文件名自动补全标题 / 作者 / 出版年份
 };
 
 /**
@@ -105,10 +106,12 @@ private:
 
     bool insertComic(const QString &title, const QString &coverPath, const QString &storedPath,
                      FileKind kind, qint64 fileSize, qint64 modifiedAt, const QString &md5,
-                     int pageCount, qint64 *bookIdOut, QString *error) const;
+                     int pageCount, const QString &author, const QString &publishedOn,
+                     qint64 *bookIdOut, QString *error) const;
 
     bool insertNovel(const QString &title, const QString &storedPath, qint64 fileSize, qint64 modifiedAt,
                      const QString &md5, const QStringList &chapterTitles, const QList<int> &chapterCharCounts,
+                     const QString &author, const QString &publishedOn,
                      qint64 *bookIdOut, QString *error) const;
 
     Database &m_db;

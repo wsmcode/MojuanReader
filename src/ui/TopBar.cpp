@@ -36,6 +36,7 @@ QList<ToolDef> toolsForPage(int page)
             { Glyphs::List,   QStringLiteral("列表"), QStringLiteral("view_list"), false },
             { Glyphs::Sort,   QStringLiteral("排序"), QStringLiteral("sort"), false },
             { Glyphs::Filter, QStringLiteral("筛选"), QStringLiteral("filter"), false },
+            { Glyphs::Edit,   QStringLiteral("整理"), QStringLiteral("smart_tools"), false },
         };
     }
     if (page == 3) {   // 简介页（当前页模式）：只留“返回书架”
@@ -192,6 +193,13 @@ void TopBar::setToolChecked(const QString &id, bool checked)
 {
     if (QToolButton *btn = m_toolButtons.value(id))
         btn->setChecked(checked);
+}
+
+QPoint TopBar::toolAnchor(const QString &id) const
+{
+    if (QToolButton *btn = m_toolButtons.value(id))
+        return btn->mapToGlobal(QPoint(0, btn->height()));
+    return QPoint();
 }
 
 void TopBar::toggleSearch()

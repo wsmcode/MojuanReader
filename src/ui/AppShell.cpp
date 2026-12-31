@@ -35,6 +35,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QGuiApplication>
 #include <QScreen>
@@ -145,6 +146,17 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_sideBar, &SideBar::pageRequested, this, &AppShell::showPage);
     connect(m_sideBar, &SideBar::menuRequested, this, &AppShell::showOverflowMenu);
     connect(m_topBar, &TopBar::toolTriggered, this, &AppShell::onToolTriggered);
+    // 第 14 步 · 智能处理快捷键：Ctrl+T 在书架页打开“整理”菜单（简繁转换 / 自动补全元数据）
+    auto *smartShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+T")), this);
+    smartShortcut->setContext(Qt::WindowShortcut);
+    connect(smartShortcut, &QShortcut::activated, this, [this] {
+        if (m_currentPage != 1 || !m_topBar)
+            return;
+        QPoint anchor = m_topBar->toolAnchor(QStringLiteral("smart_tools"));
+        if (anchor.isNull())
+            anchor = m_topBar->mapToGlobal(QPoint(260, TopBar::kHeight));
+        showSmartToolsMenu(anchor);
+    });
     connect(m_topBar, &TopBar::searchTextChanged, m_shelf, &ShelfPage::setSearchText);
     connect(m_reading, &ReadingPage::bookOpenRequested, this, &AppShell::showBookDetail);
     connect(m_reading, &ReadingPage::messageRequested, this, [this](const QString &text) { showToast(text); });
@@ -757,6 +769,10 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
         showFilterMenu(globalPos);
         return;
     }
+    if (id == QLatin1String("smart_tools")) {
+        showSmartToolsMenu(globalPos);
+        return;
+    }
     if (id == QLatin1String("continue")) {
         if (!m_reading->openMostRecent())
             showToast(QStringLiteral("当前筛选下还没有阅读进度，先从书架挑一本开始吧"));
@@ -766,6 +782,34 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
         showWantReadMenu(globalPos);
         return;
     }
+}
+
+void AppShell::showSmartToolsMenu(const QPoint &globalPos)
+{
+    if (!m_shelf)
+        return;
+    const int n = m_shelf->visibleEntryCount();
+    QMenu menu(this);
+    Theme::polishMenu(&menu);
+    QAction *scopeAct = menu.addAction(QStringLiteral("整理当前列表（%1 本）").arg(n));
+    scopeAct->setEnabled(false);
+    menu.addSeparator();
+    QAction *toTradAct = menu.addAction(QStringLiteral("标题与作者转为繁体"));
+    QAction *toSimpAct = menu.addAction(QStringLiteral("标题与作者转为简体"));
+    menu.addSeparator();
+    QAction *autofillAct = menu.addAction(QStringLiteral("按文件名自动补全元数据…"));
+    toTradAct->setEnabled(n > 0);
+    toSimpAct->setEnabled(n > 0);
+    autofillAct->setEnabled(n > 0);
+    QAction *chosen = menu.exec(globalPos);
+    if (!chosen)
+        return;
+    if (chosen == toTradAct)
+        m_shelf->convertVisibleTitles(true);
+    else if (chosen == toSimpAct)
+        m_shelf->convertVisibleTitles(false);
+    else if (chosen == autofillAct)
+        m_shelf->autofillVisibleMetadata();
 }
 
 void AppShell::syncShelfToolState()
@@ -831,6 +875,7 @@ void AppShell::startImport(const QStringList &paths)
         options.zipEncoding = m_settings->zipEncoding();
         options.coverRule = m_settings->coverExtractRule();
         options.coverIndex = m_settings->coverExtractIndex();
+        options.autoMetadata = m_settings->importAutoMetadata();
     }
 
     m_importRunning = true;

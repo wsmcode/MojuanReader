@@ -733,6 +733,19 @@ void SettingsPage::showCategory(int index)
             addRow(QStringLiteral("ZIP 默认编码"),
                    QStringLiteral("压缩包内文件名乱码时手动指定（ZIP / CBZ 及嵌套 ZIP 解压用）；对之后的新导入生效"), chips);
         }
+        {
+            const QString cur = (!m_settings || m_settings->importAutoMetadata())
+                    ? QStringLiteral("on") : QStringLiteral("off");
+            auto *chips = makeChips(this,
+                { { QStringLiteral("on"), QStringLiteral("开启") },
+                  { QStringLiteral("off"), QStringLiteral("关闭") } },
+                cur, [this](const QString &v) {
+                    if (m_settings)
+                        m_settings->setImportAutoMetadata(v == QLatin1String("on"));
+                });
+            addRow(QStringLiteral("导入时按文件名自动补全元数据"),
+                   QStringLiteral("按 [作者] 书名 (年份)、书名 - 作者、作者：X 等常见文件名拆分标题 / 作者 / 出版年份，并去掉 [完结] / 卷号等噪声；只对之后新导入的书生效，已导入的可在书架「整理」里补全"), chips);
+        }
         addRow(QStringLiteral("压缩包格式支持"),
                QStringLiteral("文件夹、ZIP / CBZ、RAR / CBR、7Z，支持展开嵌套压缩包（深度 3 层、最多 32 个）；7Z 用随软件内置的 7zr，RAR / CBR 用系统自带 tar，本机 7-Zip / WinRAR 作后备"),
                nullptr, ArchiveExtract::backendStatus());

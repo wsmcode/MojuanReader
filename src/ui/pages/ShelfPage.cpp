@@ -1,4 +1,4 @@
-﻿#include "ShelfPage.h"
+#include "ShelfPage.h"
 
 #include "../CoverPlaceholder.h"
 #include "../Theme.h"
@@ -11,6 +11,7 @@
 #include "data/FileDao.h"
 #include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
+#include "import/MetadataTools.h"
 #include "app/AppSettings.h"
 
 #include <QApplication>
@@ -1737,6 +1738,170 @@ void ShelfPage::revealInFolder(qint64 bookId)
 #else
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath()));
 #endif
+}
+
+void ShelfPage::convertVisibleTitles(bool toTraditional)
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    BookDao dao(*m_database);
+    QList<Book> pending;
+    for (const ShelfEntry &entry : m_entries) {
+        const std::optional<Book> found = dao.findById(entry.summary.book.id);
+        if (!found)
+            continue;
+        Book book = *found;
+        const QString newTitle = toTraditional ? MetadataTools::toTraditional(book.title)
+                                               : MetadataTools::toSimplified(book.title);
+        const QString newAuthor = toTraditional ? MetadataTools::toTraditional(book.author)
+                                                : MetadataTools::toSimplified(book.author);
+        if (newTitle != book.title || newAuthor != book.author) {
+            book.title = newTitle;
+            book.author = newAuthor;
+            pending.append(book);
+        }
+    }
+    if (pending.isEmpty()) {
+        emit messageRequested(QStringLiteral("当前列表没有需要转换的书名或作者"));
+        return;
+    }
+
+    const QString target = toTraditional ? QStringLiteral("繁体") : QStringLiteral("简体");
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("简繁转换"));
+    box.setIcon(QMessageBox::Question);
+    box.setText(QStringLiteral("把当前列表的 %1 本书转为%2？").arg(pending.size()).arg(target));
+    box.setInformativeText(QStringLiteral("会转换这些书的标题和作者，原有内容可随时再转回来；简介、标签不受影响。"));
+    QPushButton *okBtn = box.addButton(QStringLiteral("转为%1").arg(target), QMessageBox::AcceptRole);
+    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancelBtn);
+    box.setStyleSheet(QStringLiteral(R"QSS(
+        QMessageBox { background: #fbfaf6; }
+        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
+        QMessageBox QPushButton {
+            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
+            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
+        }
+        QMessageBox QPushButton:hover { background: #f1eee6; }
+    )QSS"));
+    box.exec();
+    if (box.clickedButton() != okBtn)
+        return;
+
+    int done = 0;
+    QString firstError;
+    for (Book &book : pending) {
+        QString error;
+        if (dao.update(book, &error))
+            ++done;
+        else if (firstError.isEmpty())
+            firstError = error;
+    }
+    reloadKeepingScroll();
+    if (done == pending.size())
+        emit messageRequested(QStringLiteral("已把 %1 本书转为%2").arg(done).arg(target));
+    else
+        emit messageRequested(QStringLiteral("只转换了 %1 / %2 本：%3").arg(done).arg(pending.size()).arg(firstError));
+}
+
+void ShelfPage::autofillVisibleMetadata()
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    BookDao dao(*m_database);
+
+    struct PendingMeta
+    {
+        Book book;
+        bool author = false;
+        bool publishedOn = false;
+        bool title = false;
+    };
+    QList<PendingMeta> pending;
+    for (const ShelfEntry &entry : m_entries) {
+        if (entry.filePath.trimmed().isEmpty())
+            continue;
+        const QFileInfo fileInfo(entry.filePath);
+        const QString stem = fileInfo.isDir() ? fileInfo.fileName() : fileInfo.completeBaseName();
+        if (stem.trimmed().isEmpty())
+            continue;
+        const MetadataTools::FilenameInfo parsed = MetadataTools::parseFilenameStem(stem);
+        if (parsed.title.trimmed().isEmpty() && parsed.author.isEmpty() && parsed.publishedOn.isEmpty())
+            continue;
+        const std::optional<Book> found = dao.findById(entry.summary.book.id);
+        if (!found)
+            continue;
+        Book book = *found;
+        PendingMeta item;
+        item.book = book;
+        // 只补空字段，不覆盖用户已经填过的作者 / 出版时间
+        if (!parsed.author.isEmpty() && book.author.trimmed().isEmpty()) {
+            item.book.author = parsed.author;
+            item.author = true;
+        }
+        if (!parsed.publishedOn.isEmpty() && book.publishedOn.trimmed().isEmpty()) {
+            item.book.publishedOn = parsed.publishedOn;
+            item.publishedOn = true;
+        }
+        // 标题只在“还是原始文件名”时才清理，避免把用户改过的书名误伤
+        const bool rawTitle = (book.title == stem || book.title == fileInfo.fileName()
+                               || book.title == fileInfo.completeBaseName());
+        if (!parsed.title.isEmpty() && parsed.title != stem && book.title != parsed.title && rawTitle) {
+            item.book.title = parsed.title;
+            item.title = true;
+        }
+        if (item.author || item.publishedOn || item.title)
+            pending.append(item);
+    }
+    if (pending.isEmpty()) {
+        emit messageRequested(QStringLiteral("当前列表没有可按文件名补全的内容（已有元数据不会覆盖）"));
+        return;
+    }
+
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("自动补全元数据"));
+    box.setIcon(QMessageBox::Question);
+    box.setText(QStringLiteral("按文件名整理当前列表的 %1 本书？").arg(pending.size()));
+    box.setInformativeText(QStringLiteral("会从文件名识别作者、出版年份，并清理标题里的作者 / 年份 / [完结] / 卷号等；只补空字段，不覆盖已填内容，也不会改动文件。"));
+    QPushButton *okBtn = box.addButton(QStringLiteral("开始整理"), QMessageBox::AcceptRole);
+    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancelBtn);
+    box.setStyleSheet(QStringLiteral(R"QSS(
+        QMessageBox { background: #fbfaf6; }
+        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
+        QMessageBox QPushButton {
+            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
+            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
+        }
+        QMessageBox QPushButton:hover { background: #f1eee6; }
+    )QSS"));
+    box.exec();
+    if (box.clickedButton() != okBtn)
+        return;
+
+    int done = 0, authorCount = 0, yearCount = 0, titleCount = 0, failed = 0;
+    QString firstError;
+    for (const PendingMeta &item : pending) {
+        QString error;
+        if (!dao.update(item.book, &error)) {
+            ++failed;
+            if (firstError.isEmpty())
+                firstError = error;
+            continue;
+        }
+        ++done;
+        if (item.author) ++authorCount;
+        if (item.publishedOn) ++yearCount;
+        if (item.title) ++titleCount;
+    }
+    reloadKeepingScroll();
+    if (failed == 0) {
+        emit messageRequested(QStringLiteral("已整理 %1 本：补全作者 %2、出版年份 %3、清理标题 %4")
+                              .arg(done).arg(authorCount).arg(yearCount).arg(titleCount));
+    } else {
+        emit messageRequested(QStringLiteral("整理了 %1 本，%2 本写入失败：%3")
+                              .arg(done).arg(failed).arg(firstError));
+    }
 }
 
 void ShelfPage::removeBookWithConfirm(qint64 bookId)

@@ -78,6 +78,11 @@ public:
     bool hasExtraFilters() const;
     void clearExtraFilters();
 
+    // ---- 第 14 步 · 智能处理 ----
+    int visibleEntryCount() const { return m_entries.size(); }
+    void convertVisibleTitles(bool toTraditional);   // 当前列表标题 + 作者 简繁转换（Ctrl+T 菜单）
+    void autofillVisibleMetadata();                  // 当前列表按文件名自动补全标题 / 作者 / 出版年份
+
 public slots:
     void reload();
     void reloadKeepingScroll();   // 重建卡片但保留当前滚动位置（从简介页返回时用）

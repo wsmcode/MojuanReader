@@ -1,6 +1,7 @@
 ﻿#include "ImportService.h"
 
 #include "ArchiveExtract.h"
+#include "MetadataTools.h"
 #include "ZipArchive.h"
 
 #include "../app/LibraryPaths.h"
@@ -43,6 +44,29 @@ ImportResult failedResult(const QString &sourcePath, const QString &message)
     r.status = ImportStatus::Failed;
     r.message = message;
     return r;
+}
+
+struct ImportMeta
+{
+    QString title;
+    QString author;
+    QString publishedOn;
+};
+
+// 从文件 / 文件夹名解析标题、作者、出版年份；关闭自动补全时原样当标题（空名回退“未命名”）
+ImportMeta resolveImportMeta(const QString &rawStem, const ImportOptions &options)
+{
+    ImportMeta meta;
+    const QString raw = rawStem.trimmed();
+    meta.title = raw.isEmpty() ? QStringLiteral("未命名") : raw;
+    if (!options.autoMetadata || raw.isEmpty())
+        return meta;
+    const MetadataTools::FilenameInfo parsed = MetadataTools::parseFilenameStem(raw);
+    if (!parsed.title.trimmed().isEmpty())
+        meta.title = parsed.title.trimmed();
+    meta.author = parsed.author.trimmed();
+    meta.publishedOn = parsed.publishedOn.trimmed();
+    return meta;
 }
 
 QString normalizedTransferRule(const QString &rule)
@@ -436,7 +460,8 @@ std::optional<ImportResult> ImportService::duplicateResult(const QString &source
 
 bool ImportService::insertComic(const QString &title, const QString &coverPath, const QString &storedPath,
                                 FileKind kind, qint64 fileSize, qint64 modifiedAt, const QString &md5,
-                                int pageCount, qint64 *bookIdOut, QString *error) const
+                                int pageCount, const QString &author, const QString &publishedOn,
+                                qint64 *bookIdOut, QString *error) const
 {
     QSqlDatabase sqlDb = m_db.db();
     if (!sqlDb.transaction()) {
@@ -451,6 +476,8 @@ bool ImportService::insertComic(const QString &title, const QString &coverPath, 
     Book book;
     book.type = BookType::Comic;
     book.title = title;
+    book.author = author;
+    book.publishedOn = publishedOn;
     book.coverPath = coverPath;
     book.sourceKey = QStringLiteral("local");
     const qint64 bookId = bookDao.insert(book, error);
@@ -499,8 +526,9 @@ bool ImportService::insertComic(const QString &title, const QString &coverPath, 
 ImportResult ImportService::importFolder(const QString &dirPath) const
 {
     const QFileInfo dirInfo(dirPath);
-    const QString title = dirInfo.fileName().trimmed().isEmpty()
-            ? QStringLiteral("未命名") : dirInfo.fileName().trimmed();
+    const QString rawTitle = dirInfo.fileName().trimmed();
+    const ImportMeta meta = resolveImportMeta(rawTitle, m_options);
+    const QString title = meta.title;
 
     if (!QDir().mkpath(LibraryPaths::filesDir(m_root)) || !QDir().mkpath(LibraryPaths::coversDir(m_root)))
         return failedResult(dirPath, QStringLiteral("无法创建书库目录（files / covers）"));
@@ -553,7 +581,7 @@ ImportResult ImportService::importFolder(const QString &dirPath) const
         storedPath = dirPath;
     } else {
         const QString destDir = LibraryPaths::filesDir(m_root) + QLatin1Char('/') + md5
-                + QLatin1Char('/') + title;
+                + QLatin1Char('/') + (rawTitle.isEmpty() ? title : rawTitle);
         if (rule == QLatin1String("move")) {
             if (!moveFolderPages(dirPath, destDir, relPages, &error)) {
                 if (!coverPath.isEmpty()) QFile::remove(coverPath);
@@ -573,7 +601,8 @@ ImportResult ImportService::importFolder(const QString &dirPath) const
     // 5) 单事务写库；失败则回滚并撤销刚放好的文件和封面
     qint64 bookId = 0;
     if (!insertComic(title, coverPath, storedPath, FileKind::Folder, totalSize,
-                     dirInfo.lastModified().toSecsSinceEpoch(), md5, int(relPages.size()), &bookId, &error)) {
+                     dirInfo.lastModified().toSecsSinceEpoch(), md5, int(relPages.size()),
+                     meta.author, meta.publishedOn, &bookId, &error)) {
         if (placedFolder) {
             if (moved) {
                 if (!QDir().rename(storedPath, dirPath))
@@ -600,8 +629,8 @@ ImportResult ImportService::importFolder(const QString &dirPath) const
 ImportResult ImportService::importArchive(const QString &archivePath, const QString &extension) const
 {
     const QFileInfo info(archivePath);
-    const QString title = info.completeBaseName().trimmed().isEmpty()
-            ? QStringLiteral("未命名") : info.completeBaseName().trimmed();
+    const ImportMeta meta = resolveImportMeta(info.completeBaseName(), m_options);
+    const QString title = meta.title;
     const FileKind kind = extension == QLatin1String("cbz") ? FileKind::Cbz : FileKind::Zip;
 
     if (!QDir().mkpath(LibraryPaths::filesDir(m_root)) || !QDir().mkpath(LibraryPaths::coversDir(m_root)))
@@ -671,7 +700,7 @@ ImportResult ImportService::importArchive(const QString &archivePath, const QStr
     // 5) 单事务写库；失败回滚 + 清理
     qint64 bookId = 0;
     if (!insertComic(title, coverPath, storedPath, kind, fileSize, modifiedAt, md5,
-                     int(pages.size()), &bookId, &error)) {
+                     int(pages.size()), meta.author, meta.publishedOn, &bookId, &error)) {
         if (placedArchive) {
             if (moved) {
                 if (!QFile::rename(storedPath, archivePath))
@@ -747,7 +776,8 @@ ImportResult ImportService::importStagedArchive(const QString &archivePath, cons
     ImportResult r = folderImporter.importFolder(contentDir);
     r.sourcePath = archivePath;
     if (r.status == ImportStatus::Imported) {
-        r.title = title;
+        // 文件夹导入链路已按文件名解析并写入元数据；这里只把结果标题对齐成解析后的标题
+        r.title = resolveImportMeta(title, m_options).title;
         if (nestedOk > 0) {
             r.message = QStringLiteral("导入成功（%1 页，含嵌套压缩包 %2 个）")
                     .arg(r.pageCount).arg(nestedOk);
@@ -772,8 +802,8 @@ ImportResult ImportService::importStagedArchive(const QString &archivePath, cons
 ImportResult ImportService::importTxt(const QString &txtPath) const
 {
     const QFileInfo info(txtPath);
-    const QString title = info.completeBaseName().trimmed().isEmpty()
-            ? QStringLiteral("未命名") : info.completeBaseName().trimmed();
+    const ImportMeta meta = resolveImportMeta(info.completeBaseName(), m_options);
+    const QString title = meta.title;
 
     if (!QDir().mkpath(LibraryPaths::filesDir(m_root)) || !QDir().mkpath(LibraryPaths::coversDir(m_root)))
         return failedResult(txtPath, QStringLiteral("无法创建书库目录（files / covers）"));
@@ -831,7 +861,8 @@ ImportResult ImportService::importTxt(const QString &txtPath) const
 
     // 4) 单事务写 books(type=novel) + book_files(kind=txt) + chapters(每章一条) + books.chapter_count
     qint64 bookId = 0;
-    if (!insertNovel(title, storedPath, fileSize, modifiedAt, md5, titles, charCounts, &bookId, &error)) {
+    if (!insertNovel(title, storedPath, fileSize, modifiedAt, md5, titles, charCounts,
+                     meta.author, meta.publishedOn, &bookId, &error)) {
         if (placedFile) {
             if (moved) {
                 if (!QFile::rename(storedPath, txtPath))
@@ -856,6 +887,7 @@ ImportResult ImportService::importTxt(const QString &txtPath) const
 
 bool ImportService::insertNovel(const QString &title, const QString &storedPath, qint64 fileSize, qint64 modifiedAt,
                                 const QString &md5, const QStringList &chapterTitles, const QList<int> &chapterCharCounts,
+                                const QString &author, const QString &publishedOn,
                                 qint64 *bookIdOut, QString *error) const
 {
     QSqlDatabase sqlDb = m_db.db();
@@ -871,6 +903,8 @@ bool ImportService::insertNovel(const QString &title, const QString &storedPath,
     Book book;
     book.type = BookType::Novel;
     book.title = title;
+    book.author = author;
+    book.publishedOn = publishedOn;
     book.sourceKey = QStringLiteral("local");
     const qint64 bookId = bookDao.insert(book, error);
     if (bookId <= 0) {

@@ -29,6 +29,7 @@ const QString kHistoryLimit = QStringLiteral("reading/historyLimit");
 const QString kMaxWindows = QStringLiteral("reading/maxWindows");
 const QString kFileTransferRule = QStringLiteral("import/fileTransferRule");
 const QString kZipEncoding = QStringLiteral("import/zipEncoding");
+const QString kImportAutoMetadata = QStringLiteral("import/autoMetadata");
 const QString kCoverExtractRule = QStringLiteral("cover/extractRule");
 const QString kCoverExtractIndex = QStringLiteral("cover/extractIndex");
 const QString kPrivacyMode = QStringLiteral("privacy/mode");
@@ -506,6 +507,16 @@ void AppSettings::setZipEncoding(const QString &encoding)
 {
     const QString clean = encoding.trimmed();
     setRawIfChanged(kZipEncoding, clean.isEmpty() ? QStringLiteral("auto") : clean);
+}
+
+bool AppSettings::importAutoMetadata() const
+{
+    return m_settings->value(kImportAutoMetadata, true).toBool();
+}
+
+void AppSettings::setImportAutoMetadata(bool enabled)
+{
+    setRawIfChanged(kImportAutoMetadata, enabled);
 }
 
 // ---- 封面提取 ----
