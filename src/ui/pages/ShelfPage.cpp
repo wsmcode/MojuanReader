@@ -34,6 +34,7 @@
 #include <QHash>
 #include <QInputDialog>
 #include <QPropertyAnimation>
+#include <QResizeEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -124,13 +125,37 @@ QString entryMetaText(const ShelfPage::ShelfEntry &entry)
     return parts.join(QStringLiteral(" · "));
 }
 
+// 与简介页封面框（236×332）一致的默认封面长宽比：宽 : 高 = 236 : 332
+constexpr qreal kCoverHeightRatio = 332.0 / 236.0;
+
+/** 书架网格封面格：宽度随列宽变化，高度按默认封面比例联动，展开/收起侧栏都不会被拉扁或拉长 */
+class CoverTile : public QWidget
+{
+public:
+    explicit CoverTile(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        if (width() <= 0)
+            return;
+        const int target = qMax(1, qRound(width() * kCoverHeightRatio));
+        if (height() != target)
+            setFixedHeight(target);
+    }
+};
+
 /** 封面角标 / 底部细进度条（网格视图用）：叠在封面同格里，不改原封面控件 */
 QWidget *makeCoverTile(const ShelfPage::ShelfEntry &entry, QWidget *parent)
 {
     const Book &book = entry.summary.book;
-    auto *tile = new QWidget(parent);
-    tile->setAttribute(Qt::WA_TranslucentBackground, true);
-    tile->setFixedHeight(232);
+    auto *tile = new CoverTile(parent);
     auto *grid = new QGridLayout(tile);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setSpacing(0);
@@ -1367,7 +1392,7 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
         row->setContentsMargins(12, 8, 16, 8);
         row->setSpacing(14);
 
-        row->addWidget(makeCover(entry, card, QSize(58, 80)), 0, Qt::AlignVCenter);
+        row->addWidget(makeCover(entry, card, QSize(58, qRound(58 * kCoverHeightRatio))), 0, Qt::AlignVCenter);
 
         auto *col = new QVBoxLayout;
         col->setSpacing(6);

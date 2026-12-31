@@ -62,9 +62,9 @@ void CoverPlaceholder::paintEvent(QPaintEvent *event)
     p.setClipPath(roundedPath(QRectF(rect()), radius, radius, radius, radius));
 
     if (!m_cover.isNull()) {
-        // 真实封面：等比铺满卡片，居中裁切（竖版封面不会变形）
+        // 真实封面：完整等比显示，居中留边，不裁掉任何一部分（不同原图比例都保证整张可见）
         p.fillRect(rect(), Theme::kCard);
-        const QPixmap scaled = m_cover.scaled(size(), Qt::KeepAspectRatioByExpanding,
+        const QPixmap scaled = m_cover.scaled(size(), Qt::KeepAspectRatio,
                                               Qt::SmoothTransformation);
         const int x = (width() - scaled.width()) / 2;
         const int y = (height() - scaled.height()) / 2;
