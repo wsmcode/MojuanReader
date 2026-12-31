@@ -326,7 +326,7 @@ main.cpp
   Database   -> 打开 mojuan.db
   FramelessWindow(&database, &bootSettings, libraryRoot)
     └─ AppShell(database, settings, libraryRoot)
-         ├─ ShelfPage(database, libraryRoot, settings)  # 书架页直接查 DAO，不写 SQL；settings 用于记住侧栏停靠与收起状态
+         ├─ ShelfPage(database, libraryRoot, settings)  # 书架页直接查 DAO，不写 SQL；settings 用于记住侧栏收起状态（侧栏固定在右侧）
          ├─ ImportQueue(database->path(), libraryRoot, options, this)  # 导入时临时创建
          └─ QLabel#Toast                           # 右下角提示
 ```
@@ -572,13 +572,13 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 - 第 14 步（第一阶段）已完成：`ShelfQuery` 支持多标签筛选（AND / OR）、阅读状态（未读 / 在读 / 已读完）、手动分类、收藏夹、只看收藏；排序补齐出版时间 / 收藏级别 / 最近阅读 / 阅读次数 / 文件大小（`BookSummary` 增加 `readCount` / `totalSize`）；书架封面叠加已读完角标、收藏星标、在读细进度条，卡片元信息显示状态与收藏级别；右键菜单支持加入 / 移出收藏夹与手动分类（含新建顶层与子级，树形嵌套）；顶部「筛选」菜单接全部分组条件并提供清除；设置页「书架与分类」接入默认排序（8 种）与默认视图（网格 / 列表），书架工具栏切换也会写回 `shelf/defaultSort`、`shelf/defaultView` 并即时生效。测试：`MojuanDataTests` 23 项全过。
 - 第 14 步第二阶段（第一批已完成）：
   - 封面提取规则：`ImportOptions` 新增 `coverRule`（first / index / manual）与 `coverIndex`，`AppSettings` 新增 `cover/extractRule`、`cover/extractIndex`（默认 first / 1，index 越界夹到最后一页，manual 不自动生成封面），设置页「书架与分类」接入「封面提取规则」三选与「封面指定位置」步进器；导入时通过 `AppShell::startImport` 读取并生效。
-  - 自定义封面：简介页封面下方新增「更换封面…」，选本地图片后缩到 640 宽并保存为书库 `covers/custom_<bookId>.jpg`，写回 `books.cover_path` 并刷新详情 / 书架。
+  - 自定义封面：简介页封面卡片下方新增「更换封面…」轻文字按钮（位于封面框外，不再包在封面卡里），选本地图片后缩到 640 宽并保存为书库 `covers/custom_<bookId>.jpg`，写回 `books.cover_path` 并刷新详情 / 书架。
   - 元数据编辑：简介页编辑模式新增「出版时间」输入（存入 `books.published_on`）。
   - 全维度检索扩展：`ShelfQuery.search` 现在同时匹配书名、原名、作者、简介全文、出版时间（年份）和标签名；`ShelfQuery` 新增 `minFavoriteLevel`。
   - 动态分类：书架侧栏新增「动态分类」分组，按类型（漫画 / 小说）、收藏评分（★5 / ★4 以上 / ★3 以上）、书籍实际使用的标签（按使用次数取前 4 个）一键归类，与阅读状态、收藏夹、手动分类并列。
 - 第 14 步第二阶段剩余：文件名读音 / 简繁转换与元数据智能补全（按文件名自动拆作者 / 标题等），以及动态分类按作者 / 年份 / 页数的更多条件与封面多封面管理。
 - 第 14 步 UI 修订：所有弹出菜单统一走 `Theme::menuStyle()/Theme::polishMenu()`（纸白圆角、淡赭石选中底与赭石字、透明圆角窗口），覆盖工具栏排序/筛选/导入、书架右键与子菜单、溢出菜单、设置页下拉；设置页「默认排序方式」由原生 QToolButton 改为 `GhostBtn` 按钮 + 纸白菜单，与页面按钮一致；书架新增常驻左侧导航栏（浏览全部 / 只看收藏、阅读状态、收藏夹树、手动分类树，支持 ＋ 新建与右键新建子级 / 删除）；简介页新增「阅读整理」区：未读 / 在读 / 已读完切换、收藏夹多选胶囊与现场新建收藏夹。
-- 第 14 步 UI 修订（书架侧栏增强）：书架导航栏默认停靠在右侧，可点标题行右侧 `‹` 收起成窄竖条（显示 `›` 展开与 全 / ★ / 未 / 读 / 完 快捷筛选）；标题行 `⠿` 拖动柄可拖到左侧或右侧换边（不再支持下方停靠）。拖动时右侧/左侧不显示生硬的虚线框，而是出现一张纸白暖色半透明预览卡，随鼠标在左右之间用 OutCubic 缓动滑过去并淡入淡出，松手后落位，同时拖动跟随一张圆角小卡片「⠿ 书架导航」。停靠位置与收起状态分别持久化到 `AppSettings` 的 `shelf/sidebarDock`（left / right，默认 right；旧值 bottom 自动回退 right）与 `shelf/sidebarCollapsed`。
+- 第 14 步 UI 修订（书架侧栏增强）：书架导航栏暂时固定在右侧（不再支持拖动换边），可点标题行右侧 `‹` 收起成窄竖条，收起态显示 `›` 展开与 全 / ★ / 未 / 读 / 完 快捷筛选；收起状态持久化到 `AppSettings` 的 `shelf/sidebarCollapsed`。
 
 ## 下一步（一步一审批）
 

@@ -168,23 +168,30 @@ void BookDetailPage::buildUi()
     hl->setContentsMargins(26, 24, 26, 24);
     hl->setSpacing(26);
 
+    auto *coverCol = new QVBoxLayout;
+    coverCol->setContentsMargins(0, 0, 0, 0);
+    coverCol->setSpacing(8);
     auto *coverFrame = new QFrame(hero);
     coverFrame->setObjectName(QStringLiteral("CoverFrame"));
     auto *coverLay = new QVBoxLayout(coverFrame);
     coverLay->setContentsMargins(10, 10, 10, 10);
-    coverLay->setSpacing(6);
+    coverLay->setSpacing(0);
     m_cover = new CoverPlaceholder(QString(), coverFrame);
     m_cover->setFixedSize(236, 332);
     coverLay->addWidget(m_cover);
-    m_changeCoverBtn = new QPushButton(QStringLiteral("更换封面…"), coverFrame);
-    m_changeCoverBtn->setObjectName(QStringLiteral("GhostBtn"));
-    m_changeCoverBtn->setFixedHeight(28);
+    coverCol->addWidget(coverFrame, 0, Qt::AlignHCenter);
+
+    // 更换封面：放在封面卡片外面下方的轻文字链接，不再塞进封面框里显得臃肿
+    m_changeCoverBtn = new QPushButton(QStringLiteral("更换封面…"), hero);
+    m_changeCoverBtn->setObjectName(QStringLiteral("TextLinkBtn"));
+    m_changeCoverBtn->setFixedHeight(22);
     m_changeCoverBtn->setCursor(Qt::PointingHandCursor);
     m_changeCoverBtn->setFocusPolicy(Qt::NoFocus);
     m_changeCoverBtn->setToolTip(QStringLiteral("从本地选一张图片作为这本书的自定义封面"));
     connect(m_changeCoverBtn, &QPushButton::clicked, this, &BookDetailPage::changeCover);
-    coverLay->addWidget(m_changeCoverBtn, 0, Qt::AlignHCenter);
-    hl->addWidget(coverFrame, 0, Qt::AlignTop);
+    coverCol->addWidget(m_changeCoverBtn, 0, Qt::AlignHCenter);
+    coverCol->addStretch(1);
+    hl->addLayout(coverCol);
 
     auto *col = new QVBoxLayout;
     col->setSpacing(10);

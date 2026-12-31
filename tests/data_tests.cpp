@@ -1176,7 +1176,6 @@ void DataTests::shelfDefaultSettings()
         QCOMPARE(s.shelfDefaultView(), QStringLiteral("grid"));
         QCOMPARE(s.coverExtractRule(), QStringLiteral("first"));
         QCOMPARE(s.coverExtractIndex(), 1);
-        QCOMPARE(s.shelfSidebarDock(), QStringLiteral("right"));
         QCOMPARE(s.shelfSidebarCollapsed(), false);
         s.setCoverExtractRule(QStringLiteral("index"));
         s.setCoverExtractIndex(7);
@@ -1185,8 +1184,9 @@ void DataTests::shelfDefaultSettings()
         s.setCoverExtractRule(QStringLiteral("manual"));
         s.setCoverExtractIndex(99999);
         QCOMPARE(s.coverExtractIndex(), 999);
-        s.setShelfSidebarDock(QStringLiteral("bottom"));
-        QCOMPARE(s.shelfSidebarDock(), QStringLiteral("right"));
+        s.setShelfSidebarCollapsed(true);
+        QCOMPARE(s.shelfSidebarCollapsed(), true);
+        s.setShelfSidebarCollapsed(false);
         s.setShelfDefaultSort(QStringLiteral("readcount"));
         s.setShelfDefaultView(QStringLiteral("list"));
         QCOMPARE(s.shelfDefaultSort(), QStringLiteral("readcount"));
