@@ -39,6 +39,7 @@ qt_standard_project_setup()
 # 数据层 + 应用设置：主程序和测试共用同一份源码
 set(MOJUAN_DATA_SOURCES
     src/data/Models.h
+    src/data/TagCatalog.h
     src/data/DaoUtil.h
     src/data/Database.h
     src/data/Database.cpp

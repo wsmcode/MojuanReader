@@ -143,6 +143,18 @@ QLabel#InfoValue       { color: #1c1a15; font-size: 12px; background: transparen
 QLabel#PathValue       { color: #8c8578; font-size: 11px; background: transparent; }
 QLabel#FavoriteState   { color: #8c8578; font-size: 12px; background: transparent; }
 QLabel#FavoriteState[active="true"] { color: #865127; font-weight: 600; }
+QLabel#DescText {
+    color: #2a2721;
+    font-size: 13px;
+    background: transparent;
+}
+QLabel#DescText[empty="true"] { color: #a39b8c; font-size: 12px; }
+QLabel#GroupLabel {
+    color: #6b6458;
+    font-size: 11px;
+    font-weight: 600;
+    background: transparent;
+}
 
 QFrame#CoverFrame {
     background: #f5f2ea;
@@ -195,6 +207,24 @@ QPushButton#TagChip {
     font-size: 11px;
 }
 QPushButton#TagChip:hover { background: #efe6d9; border-color: #e7d3bc; color: #865127; }
+
+/* 简介页标签池：未选是纸白细边，已选是淡赭石底 + 赭石字 */
+QPushButton#PoolChip {
+    border: 1px solid #e6e1d6;
+    background: #fbfaf6;
+    color: #5c564b;
+    border-radius: 11px;
+    padding: 0 11px;
+    font-size: 11px;
+}
+QPushButton#PoolChip:hover { background: #f5f1e8; border-color: #d8ccb9; color: #1c1a15; }
+QPushButton#PoolChip:checked {
+    background: #f0e4d5;
+    border-color: #e0c9ae;
+    color: #865127;
+    font-weight: 600;
+}
+QPushButton#PoolChip:checked:hover { background: #ecdfcd; border-color: #d8bda0; }
 
 /* ---------- 卡片 ---------- */
 QFrame#Card {
