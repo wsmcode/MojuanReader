@@ -113,6 +113,7 @@ void DataTests::migrationCreatesSchema()
         "meta", "books", "book_files", "chapters", "reading_progress", "reading_history",
         "reading_list", "tags", "book_tags", "collections", "collection_books",
         "favorite_folders", "favorite_books", "categories", "book_categories",
+        "book_comic_modes",
     };
     for (const QString &table : expected) {
         const int n = scalarInt(db, QStringLiteral(
@@ -123,13 +124,13 @@ void DataTests::migrationCreatesSchema()
     // 再打开一次（第二个连接）不应重复迁移，版本保持不变
     Database db2(db.path());
     QVERIFY2(db2.open(&error), qPrintable(error));
-    QCOMPARE(db2.schemaVersion(&error), 1);
+    QCOMPARE(db2.schemaVersion(&error), Database::kSchemaVersion);
 
     // 关闭后再开（同一个 Database 对象）仍正常
     db.close();
     QVERIFY(!db.isOpen());
     QVERIFY2(db.open(&error), qPrintable(error));
-    QCOMPARE(db.schemaVersion(&error), 1);
+    QCOMPARE(db.schemaVersion(&error), Database::kSchemaVersion);
 }
 
 void DataTests::openCreatesParentDirectories()
@@ -159,7 +160,7 @@ void DataTests::reopenPersistsData()
         Database db(path);
         QString error;
         QVERIFY2(db.open(&error), qPrintable(error));
-        QCOMPARE(db.schemaVersion(), 1);
+        QCOMPARE(db.schemaVersion(), Database::kSchemaVersion);
         BookDao books(db);
         auto b = books.findById(id);
         QVERIFY(b.has_value());
@@ -570,6 +571,19 @@ void DataTests::readingProgressUpsert()
     QVERIFY(reading.clearProgress(bookId));
     QVERIFY(!reading.progressFor(bookId).has_value());
     QVERIFY(!reading.clearProgress(bookId));
+
+    // 每本漫画的阅读模式记忆（v2 book_comic_modes）：默认没有记录 → 空串；保存后可更新；清进度不丢
+    QCOMPARE(reading.comicModeFor(bookId), QString());
+    QVERIFY2(reading.saveComicMode(bookId, QStringLiteral("double"), &error), qPrintable(error));
+    QCOMPARE(reading.comicModeFor(bookId), QStringLiteral("double"));
+    QVERIFY(reading.saveProgress(p));
+    QVERIFY(reading.saveComicMode(bookId, QStringLiteral("scroll")));
+    QCOMPARE(reading.comicModeFor(bookId), QStringLiteral("scroll"));
+    QVERIFY(reading.clearProgress(bookId));
+    QCOMPARE(reading.comicModeFor(bookId), QStringLiteral("scroll"));
+    QVERIFY(!reading.saveComicMode(bookId, QStringLiteral("bogus")));
+    QVERIFY(!reading.saveComicMode(0, QStringLiteral("single")));
+    QVERIFY(!reading.saveComicMode(99999, QStringLiteral("single")));
 }
 
 // ======================= ReadingDao：历史 / 统计 / 待读 =======================

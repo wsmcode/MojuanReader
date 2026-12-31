@@ -109,7 +109,7 @@ private:
         None,
         Minimize, Maximize, Close, Toc, Settings,
         ModeSingle, ModeDouble, ModeScroll,
-        ZoomOut, ZoomReset, ZoomIn,
+        ZoomOut, ZoomReset, ZoomIn, PageGap,
         ThemePaper, ThemeSepia, ThemeNight,
         FontDown, FontUp, LineHeight,
         ProgressTrack, TocRow
@@ -176,6 +176,7 @@ private:
     void drawIconButton(QPainter &p, const QRectF &rect, HitKind kind, bool hover, bool pressed,
                         const Palette &pal) const;
     void drawSlider(QPainter &p, const QRectF &rect, double ratio, const Palette &pal) const;
+    QString progressBubbleText(double ratio) const;
 
     // ---- 命中与交互 ----
     void activateHit(const Hit &hit);
@@ -190,6 +191,7 @@ private:
     QSet<int> comicVisiblePages();
     void clampPan();
     void setComicMode(ComicMode mode, bool persist);
+    void setComicPageGap(int gap);
     void setComicPage(int pageIndex, bool resetPan);
     void nextComicStep();
     void prevComicStep();
@@ -268,6 +270,7 @@ private:
 
     // ---- 鼠标手势 ----
     bool m_draggingSlider = false;
+    QPointF m_mousePos;                // 最近一次鼠标位置（进度条 hover 时用来显示预览气泡）
     bool m_stagePressed = false;
     bool m_stagePanning = false;
     QPointF m_stagePressPos;
@@ -277,6 +280,7 @@ private:
 
     // ---- 漫画状态 ----
     ComicMode m_comicMode = ComicMode::Single;
+    int m_pageGap = 0;                 // 双页 / 卷轴页间距（逻辑像素）：默认 0，无缝贴合
     int m_pageIndex = 0;
     double m_zoom = 1.0;
     QPointF m_pan;

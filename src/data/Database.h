@@ -20,7 +20,7 @@
 class Database
 {
 public:
-    static constexpr int kSchemaVersion = 1;   // 当前代码期望的数据库结构版本
+    static constexpr int kSchemaVersion = 2;   // 当前代码期望的数据库结构版本（v1 建表；v2 增加每本漫画的阅读模式记忆）
 
     explicit Database(const QString &path = defaultPath(), const QString &connectionName = QString());
     ~Database();
@@ -44,6 +44,7 @@ private:
     bool applyPragmas(QString *error);
     bool migrate(QString *error);
     static QStringList migrationV1();
+    static QStringList migrationV2();
 
     QString m_path;
     QString m_connectionName;

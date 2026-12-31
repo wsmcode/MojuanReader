@@ -156,6 +156,13 @@ MojuanReader/
   - 点击语义：左 28% 上一页 / 上翻、右 28% 下一页 / 下翻（漫画卷轴模式只滚动不翻页）、中间点一下显隐浮层；浮层显示时顶条空白处仍可拖动窗口，双击顶条最大化；四边缩放热区、`Esc`（顺序：关设置面板 → 关目录 → 退全屏 → 关窗口）等快捷键保持
   - 目录抽屉重做：宽 320、头部 64px「目录 · 共 N 章」、行高 44（序号 + 标题）；当前章左侧赭石竖条 + 淡赭石底；抽屉外遮罩压暗，点抽屉外或 `Esc` 关闭
   - 实测（用 `MojuanImportTool` 向临时书库 `F:\my\MojuanReader-testlib` 导入《雨夜行》测试，测完已删临时库并还原开发书库与注册表）：漫画单页 / 双页 / 卷轴、缩放、面板模式切换、浮层自动隐藏 / 热区唤出 / 中间点击切换、右侧点击翻页、关闭窗口；小说面板（行距 2.2、纸白 / 暖黄 / 墨黑、字号 A+ 两次）、目录抽屉跳章、右侧点击翻到下一章、关闭窗口均正常
+- [x] **阅读窗口调整（第 11 步修订二，按用户反馈）**：
+  - **全幅贴边**：去掉单页 / 双页四周 10px 留白与卷轴首尾空白，画面上下 / 左右都贴满舞台；**双页改成两页作为整体一起缩放**（按「两页总宽 + 页间距」与「最高页」取同一个缩放比例），两页等高并共同撑满窗口，不再各自在半宽盒子里缩放不一
+  - **页间距可设置**：默认 0（中间无缝），漫画设置面板新增第三行「页间距」：无 / 8 / 16 / 24（逻辑像素），双页缝隙与卷轴页间距共用；存 `AppSettings` 的 `reading/pageGap`（0~40，clamp）
+  - **每本漫画单独记忆阅读模式**：数据库升级到 schema v2，新增 `book_comic_modes(book_id, mode, updated_at)`；`ReadingDao::comicModeFor / saveComicMode`。打开书时优先用这本书自己的记录，没有才回退到全局 `reading/mode`；切换模式时同时写本书记录 + 更新全局默认（给没记录过的新书用）。清空阅读进度不会丢模式
+  - **底条 / 进度条重做**：左侧改为两行信息（漫画：大号当前页「2–3 / 12」+ 小字「双页 · 115%」；小说：「第 2 / 20 章」+ 章节名），进度条加粗、悬停 / 拖动时变粗并出现圆形光晕，圆点外圈加细环；漫画每 10% 画极淡刻度，小说在每章边界画细刻度（章节 ≤80 才画）；鼠标停 / 拖进度条时在圆点上方弹出气泡，显示目标页（双页显示「第 4–5 页」）/ 章节名与百分比；右侧按钮统一 36×36 圆形悬停底，关闭按钮悬停变红
+  - **新增测试小说**（放在仓库外 `F:\my\MojuanReader-testdata\samples\novel\`，不入 Git）：`雾港来信.txt`（8 章连载，约 3.3k 字）、`山中有客.txt`（楔子 + 4 章 + 尾声，完结）、`星际拾荒者.txt`（`Chapter 1` 英文标题 4 章 + 番外）、`长街短梦.txt`（无章节标题，1 章整本）、`夜航船.txt`（20 章微型短篇集，专门测目录滚动 / 进度条刻度）；原有 `雨夜行.txt`（4 章）保留
+  - 实测：临时书库导入《Ubunchu_Ch05_eng》测单页贴边、双页撑满（第 2–3 页满高满宽）、页间距 16、卷轴满宽、气泡「第 6–7 页 · 42%」；设成单页后关闭并把全局 `reading/mode` 手工改成 `double` 再重开，该书仍按自己的记录显示单页（`book_comic_modes` 行 `mode=single`）→ 每本记忆生效；novel 用《夜航船》测 20 章章界刻度、气泡「第十一章 茶碗 · 55%」、三主题切换、目录滚轮滚动、点行跳章；`V1 → V2` 迁移用用户备份数据库副本实测（`user_version` 1→2，`book_comic_modes` 表出现）；三套自动化测试全部通过（`data_tests` 补了 v2 表名与阅读模式记忆断言）；测完已删临时书库并还原注册表（`reading/mode=single`，清掉测试写入的 `pageGap / novelTheme` 等）
 
 ## 主界面骨架（第 5 步，配合源码看）
 
@@ -195,10 +202,10 @@ MojuanReader/
   - 测试样本放在仓库外的 `F:\my\MojuanReader-testdata\samples`，只是待导入的原始文件，不是另一套书库，也不提交 Git。
 - `Database` 是普通类而非单例：构造时可指定路径与连接名（测试用 `QTemporaryDir` 里的临时库，互不干扰）。
 - 打开时设置 PRAGMA：`foreign_keys = ON`（级联删除依赖它）、`journal_mode = WAL`、`synchronous = NORMAL`、`busy_timeout = 5000`。
-- 版本管理：`PRAGMA user_version` 存 schema 版本（当前 `kSchemaVersion = 1`）。`migrate()` 发现版本低就按顺序升级，每段迁移放在一个事务里（建表 + 写版本号一起提交，失败整体回滚）；版本比程序高的库拒绝打开，避免把新数据写坏。以后加表 / 加列只需追加 `migrationV2()` 并把版本加 1。
+- 版本管理：`PRAGMA user_version` 存 schema 版本（当前 `kSchemaVersion = 2`）。`migrate()` 发现版本低就按顺序升级，每段迁移放在一个事务里（建表 + 写版本号一起提交，失败整体回滚）；版本比程序高的库拒绝打开，避免把新数据写坏。加表 / 加列只需追加 `migrationV2()` / `migrationV3()` 并把版本加 1（v2 已按这个方式加上 `book_comic_modes`）。
 - `close()` 先让 `QSqlDatabase` 局部变量出作用域再 `removeDatabase()`，避免 Qt 的 “connection still in use” 警告。
 
-### 2. 表结构（v1，15 张表）
+### 2. 表结构（v2，16 张表）
 
 | 表 | 作用 | 关键点 |
 | --- | --- | --- |
@@ -213,6 +220,7 @@ MojuanReader/
 | `collections` / `collection_books` | 合集（无序 / 有序）+ 合集内条目 | 有序合集用 `sort_order` 排卷序，`label` 存“第 2 卷”这类标注 |
 | `favorite_folders` / `favorite_books` | 收藏夹（树形）+ 收藏夹内条目 | `parent_id` 自引用、`ON DELETE CASCADE`：删父文件夹连同子文件夹与收藏关系一起删 |
 | `categories` / `book_categories` | 手动分类（树形）+ 分类内条目 | 同样是自引用树 + 级联删除 |
+| `book_comic_modes`（v2） | 每本漫画的阅读模式记忆 | 主键 = `book_id`，`mode` 只允许 `single / double / scroll`；和 `reading_progress` 分开存：清空进度不会丢模式，删条目级联删；没有记录时退回全局默认 `reading/mode` |
 
 - 所有时间戳用 Unix 秒（`INTEGER`），布尔用 0/1；所有关联 `book_id` 的外键都 `ON DELETE CASCADE`，删除条目时文件、章节、进度、历史、待读、标签关联、合集/收藏夹/分类关联会自动清理干净。
 - 索引按查询方向建：`books(type/title/updated_at)`、`book_files(book_id/md5/path)`、`chapters(book_id, index_no)`、`reading_history(book_id, started_at / started_at)` 等。

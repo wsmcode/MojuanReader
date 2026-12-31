@@ -16,6 +16,7 @@ const QString kNovelTagPool = QStringLiteral("ui/tagPoolNovel");
 const QString kComicCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomComic");
 const QString kNovelCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomNovel");
 const QString kReadingMode = QStringLiteral("reading/mode");
+const QString kComicPageGap = QStringLiteral("reading/pageGap");
 const QString kNovelTheme = QStringLiteral("reading/novelTheme");
 const QString kNovelFontSize = QStringLiteral("reading/novelFontSize");
 const QString kNovelLineHeight = QStringLiteral("reading/novelLineHeight");
@@ -290,6 +291,20 @@ void AppSettings::setReadingMode(const QString &mode)
     const QString normalized = (clean == QLatin1String("double") || clean == QLatin1String("scroll"))
             ? clean : QStringLiteral("single");
     setRawIfChanged(kReadingMode, normalized);
+}
+
+int AppSettings::comicPageGap() const
+{
+    bool ok = false;
+    int v = m_settings->value(kComicPageGap, 0).toInt(&ok);
+    if (!ok)
+        v = 0;
+    return clampInt(v, kMinComicPageGap, kMaxComicPageGap);
+}
+
+void AppSettings::setComicPageGap(int px)
+{
+    setRawIfChanged(kComicPageGap, clampInt(px, kMinComicPageGap, kMaxComicPageGap));
 }
 
 QString AppSettings::novelTheme() const

@@ -42,6 +42,8 @@ public:
     static constexpr int kMaxHistoryLimit = 10000;
     static constexpr int kMinMaxWindows = 1;
     static constexpr int kMaxMaxWindows = 5;
+    static constexpr int kMinComicPageGap = 0;
+    static constexpr int kMaxComicPageGap = 40;
 
     explicit AppSettings(QObject *parent = nullptr);
     explicit AppSettings(const QString &iniPath, QObject *parent = nullptr);
@@ -89,8 +91,10 @@ public:
     void setNovelTagPool(const QStringList &tags);
 
     // ---- 阅读 ----
-    QString readingMode() const;                 // 漫画阅读模式：默认 "single"，可选 single / double / scroll
+    QString readingMode() const;                 // 漫画阅读模式：默认 "single"，可选 single / double / scroll（新书的默认值；每本书可单独记忆）
     void setReadingMode(const QString &mode);
+    int comicPageGap() const;                    // 漫画双页 / 卷轴页间距（逻辑像素）：默认 0，范围 0~40
+    void setComicPageGap(int px);
     QString novelTheme() const;                  // 小说阅读主题：默认 "paper"，可选 paper / sepia / night
     void setNovelTheme(const QString &theme);
     int novelFontSize() const;                   // 默认 18，范围 12~36

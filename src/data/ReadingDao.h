@@ -25,6 +25,11 @@ public:
     std::optional<ReadingProgress> progressFor(qint64 bookId, QString *error = nullptr) const;
     bool clearProgress(qint64 bookId, QString *error = nullptr);
 
+    // ---- 每本漫画的阅读模式记忆（schema v2：book_comic_modes）----
+    // 返回 "single" / "double" / "scroll"；没有记录或非法值返回空串（调用方回退到全局默认）
+    QString comicModeFor(qint64 bookId, QString *error = nullptr) const;
+    bool saveComicMode(qint64 bookId, const QString &mode, QString *error = nullptr);
+
     // ---- 历史 ----
     qint64 addHistory(const HistoryEntry &entry, QString *error = nullptr);
     QList<HistoryItem> recentHistory(int limit = 50, QString *error = nullptr) const;

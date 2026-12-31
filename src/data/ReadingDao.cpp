@@ -103,6 +103,50 @@ bool ReadingDao::clearProgress(qint64 bookId, QString *error)
     return q.numRowsAffected() > 0;
 }
 
+QString ReadingDao::comicModeFor(qint64 bookId, QString *error) const
+{
+    if (bookId <= 0)
+        return QString();
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral("SELECT mode FROM book_comic_modes WHERE book_id = ?"));
+    q.addBindValue(bookId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return QString();
+    }
+    if (!q.next())
+        return QString();
+    const QString mode = q.value(0).toString();
+    if (mode == QLatin1String("single") || mode == QLatin1String("double") || mode == QLatin1String("scroll"))
+        return mode;
+    return QString();
+}
+
+bool ReadingDao::saveComicMode(qint64 bookId, const QString &mode, QString *error)
+{
+    if (bookId <= 0) {
+        DaoUtil::setError(error, QStringLiteral("无效的 book_id"));
+        return false;
+    }
+    const QString clean = mode.trimmed();
+    if (clean != QLatin1String("single") && clean != QLatin1String("double") && clean != QLatin1String("scroll")) {
+        DaoUtil::setError(error, QStringLiteral("无效的阅读模式: %1").arg(mode));
+        return false;
+    }
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral(
+        "INSERT INTO book_comic_modes (book_id, mode, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(book_id) DO UPDATE SET mode = excluded.mode, updated_at = excluded.updated_at"));
+    q.addBindValue(bookId);
+    q.addBindValue(clean);
+    q.addBindValue(DaoUtil::now());
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
+    return true;
+}
+
 qint64 ReadingDao::addHistory(const HistoryEntry &entry, QString *error)
 {
     if (entry.bookId <= 0) {

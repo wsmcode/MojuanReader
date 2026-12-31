@@ -181,6 +181,36 @@ bool Database::migrate(QString *error)
             return false;
         }
     }
+
+    // 迁移 1 -> 2：新增 book_comic_modes（每本漫画单独记住 单页 / 双页 / 卷轴）
+    if (version < 2) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV2();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v2 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 2"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(d.lastError().text()));
+            d.rollback();
+            return false;
+        }
+    }
     return true;
 }
 
@@ -358,6 +388,21 @@ QStringList Database::migrationV1()
                 category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
                 book_id     INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
                 PRIMARY KEY (category_id, book_id)
+            )
+        )SQL"),
+    };
+}
+
+QStringList Database::migrationV2()
+{
+    // v2：每本漫画的阅读模式记忆（单页 / 双页 / 卷轴）。与阅读进度分表存：
+    // 清空阅读进度不会丢模式；删除条目时随外键级联删除。
+    return {
+        QStringLiteral(R"SQL(
+            CREATE TABLE book_comic_modes (
+                book_id    INTEGER PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+                mode       TEXT    NOT NULL CHECK(mode IN ('single','double','scroll')),
+                updated_at INTEGER NOT NULL DEFAULT 0
             )
         )SQL"),
     };
