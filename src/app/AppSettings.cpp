@@ -263,17 +263,14 @@ void AppSettings::setShelfDefaultView(const QString &view)
 
 QString AppSettings::shelfSidebarDock() const
 {
-    const QString v = m_settings->value(kShelfSidebarDock, QStringLiteral("left")).toString().trimmed();
-    if (v == QLatin1String("right") || v == QLatin1String("bottom"))
-        return v;
-    return QStringLiteral("left");
+    const QString v = m_settings->value(kShelfSidebarDock, QStringLiteral("right")).toString().trimmed();
+    return v == QLatin1String("left") ? QStringLiteral("left") : QStringLiteral("right");
 }
 
 void AppSettings::setShelfSidebarDock(const QString &dock)
 {
     const QString clean = dock.trimmed();
-    const QString norm = (clean == QLatin1String("right") || clean == QLatin1String("bottom"))
-            ? clean : QStringLiteral("left");
+    const QString norm = clean == QLatin1String("left") ? QStringLiteral("left") : QStringLiteral("right");
     setRawIfChanged(kShelfSidebarDock, norm);
 }
 

@@ -4,6 +4,7 @@
 
 #include <QList>
 #include <QPoint>
+#include <QRect>
 #include <QScrollArea>
 #include <QString>
 
@@ -13,6 +14,7 @@ class AppSettings;
 class Database;
 class QBoxLayout;
 class QFrame;
+class QGraphicsOpacityEffect;
 class QLabel;
 class QPushButton;
 class QSize;
@@ -31,7 +33,7 @@ class ShelfPage : public QScrollArea
     Q_OBJECT
 public:
     enum class ViewMode { Grid, List };
-    enum class SidebarDock { Left, Right, Bottom };
+    enum class SidebarDock { Left, Right };
 
     struct ShelfEntry
     {
@@ -44,7 +46,7 @@ public:
     explicit ShelfPage(Database *database, const QString &libraryRoot, AppSettings *settings,
                        QWidget *parent = nullptr);
 
-    // 左侧书架导航：停靠位置（左 / 右 / 下）与收起成竖条，状态持久化到 AppSettings
+    // 书架导航：停靠位置（左 / 右，默认右）与收起成竖条，状态持久化到 AppSettings
     SidebarDock sidebarDock() const { return m_sidebarDock; }
     void setSidebarDock(SidebarDock dock);
     bool sidebarCollapsed() const { return m_sidebarCollapsedFlag; }
@@ -93,9 +95,6 @@ signals:
     void readRequested(qint64 bookId);       // 右键“开始阅读”时请求打开独立阅读窗口（第 11 步）
     void contentChanged();   // 卡片重建后通知外壳刷新毛玻璃
 
-protected:
-    void resizeEvent(QResizeEvent *event) override;
-
 private:
     QList<ShelfEntry> queryEntries(QString *error) const;
     QWidget *buildGrid(const QList<ShelfEntry> &entries, QWidget *parent);
@@ -111,12 +110,13 @@ private:
 
     void refreshSidebar();               // 重建侧栏内容（按停靠方向 / 收起状态选布局）
     void buildSidebarShell();            // 侧栏外壳：拖动柄 + 收起按钮 + 展开内容 / 收起竖条
-    void applySidebarDockLayout();       // 按 Left / Right / Bottom 重排 侧栏 与 卡片区
+    void applySidebarDockLayout();       // 按 Left / Right 重排 侧栏 与 卡片区
     void applySidebarGeometry();         // 按停靠 / 收起设置侧栏尺寸
-    void updateBottomSidebarGeometry();  // 底部停靠时把侧栏钉在视口底边并预留滚动空间
-    void refreshCollapsedBar();          // 收起时的一段竖条 / 横条快捷按钮
-    void beginSidebarDockDrag();         // 拖动柄触发：显示停靠区 + 启动 QDrag
-    void showDockZones(bool visible);    // 左 / 右 / 下 三个半透明停靠提示区
+    void refreshCollapsedBar();          // 收起时的一段竖条快捷按钮
+    void beginSidebarDockDrag();         // 拖动柄触发：显示停靠预览 + 启动 QDrag
+    void showDockZones(bool visible);    // 显示 / 隐藏左右拖动接收区与停靠预览
+    void setDockPreviewTarget(SidebarDock dock);  // 拖动悬停时滑动预览到左 / 右
+    QRect dockPreviewRect(SidebarDock dock) const;
 
     Database *m_database = nullptr;
     QString m_libraryRoot;
@@ -141,8 +141,8 @@ private:
     QVBoxLayout *m_cardsLayout = nullptr;
     QBoxLayout *m_bodyLayout = nullptr;
 
-    // 书架导航（展开 / 收起竖条）
-    SidebarDock m_sidebarDock = SidebarDock::Left;
+    // 书架导航（展开 / 收起竖条，默认停靠右侧）
+    SidebarDock m_sidebarDock = SidebarDock::Right;
     bool m_sidebarCollapsedFlag = false;
     QFrame *m_sidebar = nullptr;
     QWidget *m_sidebarExpanded = nullptr;
@@ -151,7 +151,9 @@ private:
     QBoxLayout *m_collapsedLayout = nullptr;
     QWidget *m_dockLeftZone = nullptr;
     QWidget *m_dockRightZone = nullptr;
-    QWidget *m_dockBottomZone = nullptr;
+    QWidget *m_dockIndicator = nullptr;          // 拖动时滑动的高亮停靠预览卡
+    QGraphicsOpacityEffect *m_dockIndicatorOpacity = nullptr;
+    SidebarDock m_dockPreviewTarget = SidebarDock::Right;
     QList<QPushButton *> m_filterChips;
     QList<ShelfEntry> m_entries;
 };

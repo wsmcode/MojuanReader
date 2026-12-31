@@ -20,6 +20,7 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
+#include <QEasingCurve>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -28,9 +29,11 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QInputDialog>
+#include <QPropertyAnimation>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -38,7 +41,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProcess>
-#include <QResizeEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
@@ -61,7 +63,7 @@ constexpr int kSidebarWidth = 188;
 constexpr int kSidebarCollapsedWidth = 46;
 constexpr const char *kSidebarDockMime = "application/x-mojuan-shelf-dock";
 
-/** 侧栏拖动柄：按住拖动超过系统阈值后触发 onDrag（不依赖 Q_OBJECT） */
+/** 侧栏拖动柄：悬停淡驼色底，按住拖动超过系统阈值后触发 onDrag（不依赖 Q_OBJECT） */
 class SidebarDragHandle : public QLabel
 {
 public:
@@ -71,18 +73,30 @@ public:
         setFixedSize(22, 22);
         setAlignment(Qt::AlignCenter);
         setCursor(Qt::OpenHandCursor);
-        setToolTip(QStringLiteral("按住拖动：可停靠到左侧 / 右侧 / 下方"));
-        setStyleSheet(QStringLiteral(
-            "color: #a39b8c; font-size: 14px; background: transparent;"));
+        setToolTip(QStringLiteral("按住拖到左侧或右侧"));
+        applyStyle(false);
     }
     std::function<void()> onDrag;
 
 protected:
+    void enterEvent(QEnterEvent *event) override
+    {
+        applyStyle(true);
+        QLabel::enterEvent(event);
+    }
+    void leaveEvent(QEvent *event) override
+    {
+        applyStyle(m_pressed);
+        QLabel::leaveEvent(event);
+    }
     void mousePressEvent(QMouseEvent *event) override
     {
         if (event->button() == Qt::LeftButton) {
             m_press = event->pos();
             m_active = true;
+            m_pressed = true;
+            setCursor(Qt::ClosedHandCursor);
+            applyStyle(true);
             event->accept();
         } else {
             QLabel::mousePressEvent(event);
@@ -104,15 +118,25 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override
     {
         m_active = false;
+        m_pressed = false;
+        setCursor(Qt::OpenHandCursor);
+        applyStyle(underMouse());
         QLabel::mouseReleaseEvent(event);
     }
 
 private:
+    void applyStyle(bool hot)
+    {
+        setStyleSheet(hot
+            ? QStringLiteral("color: #865127; font-size: 14px; background: #f0e4d5; border-radius: 5px;")
+            : QStringLiteral("color: #a39b8c; font-size: 14px; background: transparent; border-radius: 5px;"));
+    }
     QPoint m_press;
     bool m_active = false;
+    bool m_pressed = false;
 };
 
-/** 停靠提示区：接受侧栏拖动柄发出的 QDrag，松手时触发 onDrop */
+/** 停靠接收区：本身透明不可见，只负责接收 QDrag 的进入 / 离开 / 松手事件 */
 class SidebarDockZone : public QFrame
 {
 public:
@@ -120,8 +144,11 @@ public:
         : QFrame(parent)
     {
         setAcceptDrops(true);
-        setProperty("hot", false);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setStyleSheet(QStringLiteral("QFrame { background: transparent; border: none; }"));
     }
+    std::function<void()> onEnter;
+    std::function<void()> onLeave;
     std::function<void()> onDrop;
 
 protected:
@@ -129,28 +156,28 @@ protected:
     {
         return mime && mime->hasFormat(QString::fromLatin1(kSidebarDockMime));
     }
-    void setHot(bool hot)
-    {
-        if (property("hot").toBool() == hot)
-            return;
-        setProperty("hot", hot);
-        style()->unpolish(this);
-        style()->polish(this);
-        update();
-    }
     void dragEnterEvent(QDragEnterEvent *event) override
     {
-        if (hasDockMime(event->mimeData())) {
-            event->acceptProposedAction();
-            setHot(true);
-        } else {
+        if (!hasDockMime(event->mimeData())) {
             event->ignore();
+            return;
         }
+        event->acceptProposedAction();
+        if (onEnter)
+            onEnter();
+    }
+    void dragMoveEvent(QDragMoveEvent *event) override
+    {
+        if (hasDockMime(event->mimeData()))
+            event->acceptProposedAction();
+        else
+            event->ignore();
     }
     void dragLeaveEvent(QDragLeaveEvent *event) override
     {
         Q_UNUSED(event)
-        setHot(false);
+        if (onLeave)
+            onLeave();
     }
     void dropEvent(QDropEvent *event) override
     {
@@ -159,7 +186,6 @@ protected:
             return;
         }
         event->acceptProposedAction();
-        setHot(false);
         if (onDrop)
             onDrop();
     }
@@ -483,9 +509,7 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
 {
     if (m_settings) {
         const QString dock = m_settings->shelfSidebarDock();
-        m_sidebarDock = (dock == QLatin1String("right")) ? SidebarDock::Right
-                      : (dock == QLatin1String("bottom")) ? SidebarDock::Bottom
-                                                          : SidebarDock::Left;
+        m_sidebarDock = (dock == QLatin1String("left")) ? SidebarDock::Left : SidebarDock::Right;
         m_sidebarCollapsedFlag = m_settings->shelfSidebarCollapsed();
     }
     setObjectName(QStringLiteral("PageScroll"));
@@ -704,9 +728,8 @@ void ShelfPage::setSidebarDock(SidebarDock dock)
         return;
     m_sidebarDock = dock;
     if (m_settings) {
-        m_settings->setShelfSidebarDock(dock == SidebarDock::Right ? QStringLiteral("right")
-                                       : dock == SidebarDock::Bottom ? QStringLiteral("bottom")
-                                                                     : QStringLiteral("left"));
+        m_settings->setShelfSidebarDock(dock == SidebarDock::Left ? QStringLiteral("left")
+                                                                 : QStringLiteral("right"));
     }
     applySidebarDockLayout();
     refreshSidebar();
@@ -767,7 +790,7 @@ void ShelfPage::buildSidebarShell()
     m_sidebarContentLayout->setSpacing(4);
     el->addLayout(m_sidebarContentLayout, 1);
 
-    // ---- 收起态：竖条 / 横条 ----
+    // ---- 收起态：窄竖条 ----
     m_sidebarCollapsed = new QWidget(m_sidebar);
     m_collapsedLayout = new QBoxLayout(QBoxLayout::TopToBottom, m_sidebarCollapsed);
     m_collapsedLayout->setContentsMargins(0, 0, 0, 0);
@@ -777,138 +800,156 @@ void ShelfPage::buildSidebarShell()
     outer->addWidget(m_sidebarCollapsed, 1);
 }
 
-void ShelfPage::resizeEvent(QResizeEvent *event)
-{
-    QScrollArea::resizeEvent(event);
-    updateBottomSidebarGeometry();
-}
-
 void ShelfPage::applySidebarDockLayout()
 {
     if (!m_bodyLayout || !m_sidebar || !m_cardsHost)
         return;
-    QWidget *inner = m_bodyLayout->parentWidget();
     m_bodyLayout->removeWidget(m_sidebar);
     m_bodyLayout->removeWidget(m_cardsHost);
     while (QLayoutItem *item = m_bodyLayout->takeAt(0))
         delete item;
 
-    if (m_sidebarDock == SidebarDock::Bottom) {
-        // 底部停靠：侧栏固定在滚动视口底边（不随卡片滚动跑出画面）
-        m_bodyLayout->setDirection(QBoxLayout::TopToBottom);
+    m_bodyLayout->setDirection(QBoxLayout::LeftToRight);
+    if (m_sidebarDock == SidebarDock::Right) {
         m_bodyLayout->addWidget(m_cardsHost, 1);
-        if (inner && m_sidebar->parentWidget() != viewport())
-            m_sidebar->setParent(viewport());
-        m_sidebar->show();
-        m_sidebar->raise();
+        m_bodyLayout->addWidget(m_sidebar, 0);
     } else {
-        if (inner && m_sidebar->parentWidget() != inner)
-            m_sidebar->setParent(inner);
-        if (m_sidebarDock == SidebarDock::Right) {
-            m_bodyLayout->setDirection(QBoxLayout::LeftToRight);
-            m_bodyLayout->addWidget(m_cardsHost, 1);
-            m_bodyLayout->addWidget(m_sidebar, 0);
-        } else {
-            m_bodyLayout->setDirection(QBoxLayout::LeftToRight);
-            m_bodyLayout->addWidget(m_sidebar, 0);
-            m_bodyLayout->addWidget(m_cardsHost, 1);
-        }
-        m_sidebar->show();
+        m_bodyLayout->addWidget(m_sidebar, 0);
+        m_bodyLayout->addWidget(m_cardsHost, 1);
     }
     applySidebarGeometry();
     m_bodyLayout->invalidate();
-    if (inner)
-        inner->updateGeometry();
+    if (QWidget *parent = m_bodyLayout->parentWidget())
+        parent->updateGeometry();
     viewport()->update();
-}
-
-void ShelfPage::updateBottomSidebarGeometry()
-{
-    if (!m_sidebar)
-        return;
-    auto *outerLay = m_canvas ? qobject_cast<QHBoxLayout *>(m_canvas->layout()) : nullptr;
-    if (m_sidebarDock != SidebarDock::Bottom) {
-        if (outerLay)
-            outerLay->setContentsMargins(34, kContentTop, 34, 40);
-        return;
-    }
-    const int panelH = m_sidebarCollapsedFlag ? 52 : 172;
-    const int bottomGap = 12;
-    const int vw = viewport()->width();
-    const int vh = viewport()->height();
-    const int w = qMin(kMaxContentWidth, qMax(260, vw - 68));
-    const int x = qMax(8, (vw - w) / 2);
-    if (m_sidebar->parentWidget() == viewport())
-        m_sidebar->setGeometry(x, qMax(8, vh - panelH - bottomGap), w, panelH);
-    if (outerLay)
-        outerLay->setContentsMargins(34, kContentTop, 34, 40 + panelH + bottomGap);
-    m_sidebar->raise();
 }
 
 void ShelfPage::applySidebarGeometry()
 {
     if (!m_sidebar)
         return;
-    if (m_sidebarDock == SidebarDock::Bottom) {
-        m_sidebar->setMinimumWidth(0);
-        m_sidebar->setMaximumWidth(QWIDGETSIZE_MAX);
-        m_sidebar->setFixedHeight(m_sidebarCollapsedFlag ? 52 : 172);
-        m_sidebar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    } else {
-        m_sidebar->setMinimumHeight(0);
-        m_sidebar->setMaximumHeight(QWIDGETSIZE_MAX);
-        m_sidebar->setFixedWidth(m_sidebarCollapsedFlag ? kSidebarCollapsedWidth : kSidebarWidth);
-        m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    }
-    updateBottomSidebarGeometry();
+    m_sidebar->setMinimumHeight(0);
+    m_sidebar->setMaximumHeight(QWIDGETSIZE_MAX);
+    m_sidebar->setFixedWidth(m_sidebarCollapsedFlag ? kSidebarCollapsedWidth : kSidebarWidth);
+    m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
     m_sidebar->updateGeometry();
+}
+
+QRect ShelfPage::dockPreviewRect(SidebarDock dock) const
+{
+    QWidget *host = viewport();
+    const int w = host ? host->width() : 900;
+    const int h = host ? host->height() : 700;
+    const int pw = qBound(160, w / 6, 200);
+    const int pad = 12;
+    const int x = (dock == SidebarDock::Left) ? pad : (w - pad - pw);
+    return QRect(x, pad, pw, qMax(160, h - pad * 2));
+}
+
+void ShelfPage::setDockPreviewTarget(SidebarDock dock)
+{
+    if (!m_dockIndicator)
+        return;
+    m_dockPreviewTarget = dock;
+    if (auto *glyph = m_dockIndicator->findChild<QLabel *>(QStringLiteral("ShelfDockGlyph")))
+        glyph->setText(dock == SidebarDock::Left ? QStringLiteral("⇤") : QStringLiteral("⇥"));
+    if (auto *hint = m_dockIndicator->findChild<QLabel *>(QStringLiteral("ShelfDockHint")))
+        hint->setText(dock == SidebarDock::Left ? QStringLiteral("松手停靠在左侧")
+                                                : QStringLiteral("松手停靠在右侧"));
+    const QRect target = dockPreviewRect(dock);
+    if (m_dockIndicator->geometry() == target)
+        return;
+    auto *anim = new QPropertyAnimation(m_dockIndicator, "geometry", this);
+    anim->setDuration(160);
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    anim->setStartValue(m_dockIndicator->geometry());
+    anim->setEndValue(target);
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void ShelfPage::showDockZones(bool visible)
 {
     if (!visible) {
-        for (QWidget *zone : { m_dockLeftZone, m_dockRightZone, m_dockBottomZone }) {
+        for (QWidget *zone : { m_dockLeftZone, m_dockRightZone }) {
             if (zone)
                 zone->hide();
         }
+        if (m_dockIndicator)
+            m_dockIndicator->hide();
         return;
     }
 
     QWidget *host = viewport();
-    auto ensureZone = [host](QWidget *&zone, const QString &label, const std::function<void()> &onDrop) {
+    if (!m_dockIndicator) {
+        auto *panel = new QFrame(host);
+        panel->setObjectName(QStringLiteral("ShelfDockIndicator"));
+        panel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        panel->setStyleSheet(QStringLiteral(
+            "QFrame#ShelfDockIndicator { background: rgba(249, 245, 236, 0.97);"
+            " border: 1px solid #d8c4a6; border-radius: 14px; }"));
+        auto *lay = new QVBoxLayout(panel);
+        lay->setContentsMargins(14, 18, 14, 18);
+        lay->setSpacing(6);
+        lay->addStretch(1);
+        auto *glyph = new QLabel(panel);
+        glyph->setObjectName(QStringLiteral("ShelfDockGlyph"));
+        glyph->setAlignment(Qt::AlignCenter);
+        glyph->setStyleSheet(QStringLiteral(
+            "font-size: 24px; color: #9a5f2f; background: transparent; border: none;"));
+        lay->addWidget(glyph);
+        auto *hint = new QLabel(panel);
+        hint->setObjectName(QStringLiteral("ShelfDockHint"));
+        hint->setAlignment(Qt::AlignCenter);
+        hint->setWordWrap(true);
+        hint->setStyleSheet(QStringLiteral(
+            "font-size: 12px; font-weight: 600; color: #6d4a2a; background: transparent; border: none;"));
+        lay->addWidget(hint);
+        lay->addStretch(1);
+        m_dockIndicatorOpacity = new QGraphicsOpacityEffect(panel);
+        m_dockIndicatorOpacity->setOpacity(0.0);
+        panel->setGraphicsEffect(m_dockIndicatorOpacity);
+        m_dockIndicator = panel;
+    }
+
+    m_dockPreviewTarget = m_sidebarDock;
+    setDockPreviewTarget(m_dockPreviewTarget);
+    m_dockIndicator->setGeometry(dockPreviewRect(m_dockPreviewTarget));
+    m_dockIndicator->show();
+    m_dockIndicator->raise();
+    if (m_dockIndicatorOpacity) {
+        m_dockIndicatorOpacity->setOpacity(0.0);
+        auto *fade = new QPropertyAnimation(m_dockIndicatorOpacity, "opacity", this);
+        fade->setDuration(140);
+        fade->setEasingCurve(QEasingCurve::OutCubic);
+        fade->setStartValue(0.0);
+        fade->setEndValue(1.0);
+        fade->start(QAbstractAnimation::DeleteWhenStopped);
+    }
+
+    auto ensureZone = [host](QWidget *&zone, const std::function<void()> &onEnter,
+                             const std::function<void()> &onDrop) {
         if (!zone) {
             auto *z = new SidebarDockZone(host);
-            z->setObjectName(QStringLiteral("ShelfDockZone"));
-            z->setStyleSheet(QStringLiteral(
-                "QFrame#ShelfDockZone { background: rgba(240, 228, 213, 0.88); border: 1px dashed #c9a67f; border-radius: 10px; }"
-                "QFrame#ShelfDockZone[hot=\"true\"] { background: #f0e4d5; border: 1px solid #b07a4a; }"));
-            auto *l = new QVBoxLayout(z);
-            l->setContentsMargins(4, 4, 4, 4);
-            auto *lab = new QLabel(label, z);
-            lab->setAlignment(Qt::AlignCenter);
-            lab->setWordWrap(true);
-            lab->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-            lab->setStyleSheet(QStringLiteral(
-                "color: #865127; font-size: 12px; font-weight: 600; background: transparent; border: none;"));
-            l->addWidget(lab);
+            static_cast<SidebarDockZone *>(z)->onEnter = onEnter;
             static_cast<SidebarDockZone *>(z)->onDrop = onDrop;
             zone = z;
         }
         zone->show();
         zone->raise();
     };
-    ensureZone(m_dockLeftZone, QStringLiteral("停靠\n左侧"), [this] { setSidebarDock(SidebarDock::Left); });
-    ensureZone(m_dockRightZone, QStringLiteral("停靠\n右侧"), [this] { setSidebarDock(SidebarDock::Right); });
-    ensureZone(m_dockBottomZone, QStringLiteral("停靠下方"), [this] { setSidebarDock(SidebarDock::Bottom); });
+    ensureZone(m_dockLeftZone,
+               [this] { setDockPreviewTarget(SidebarDock::Left); },
+               [this] { setSidebarDock(SidebarDock::Left); });
+    ensureZone(m_dockRightZone,
+               [this] { setDockPreviewTarget(SidebarDock::Right); },
+               [this] { setSidebarDock(SidebarDock::Right); });
 
-    const QRect area = viewport()->rect();
-    const int pad = 8;
-    const int sideW = 64;
-    const int barH = 56;
-    m_dockLeftZone->setGeometry(pad, pad, sideW, qMax(80, area.height() - pad * 2));
-    m_dockRightZone->setGeometry(area.width() - pad - sideW, pad, sideW, qMax(80, area.height() - pad * 2));
-    m_dockBottomZone->setGeometry(pad + sideW + 8, area.height() - pad - barH,
-                                  qMax(100, area.width() - (pad + sideW + 8) * 2), barH);
+    const int w = host->width();
+    const int h = host->height();
+    m_dockLeftZone->setGeometry(0, 0, w / 2, h);
+    m_dockRightZone->setGeometry(w / 2, 0, w - w / 2, h);
+    m_dockLeftZone->raise();
+    m_dockRightZone->raise();
 }
 
 void ShelfPage::beginSidebarDockDrag()
@@ -916,8 +957,27 @@ void ShelfPage::beginSidebarDockDrag()
     showDockZones(true);
     auto *mime = new QMimeData;
     mime->setData(QString::fromLatin1(kSidebarDockMime), "dock");
+
+    QPixmap chip(148, 36);
+    chip.fill(Qt::transparent);
+    {
+        QPainter p(&chip);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(QColor(QStringLiteral("#d9c8ae")), 1));
+        p.setBrush(QColor(251, 250, 246, 246));
+        p.drawRoundedRect(QRectF(0.5, 0.5, 147.0, 35.0), 9, 9);
+        QFont f = font();
+        f.setPixelSize(12);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(QColor(QStringLiteral("#6d4a2a")));
+        p.drawText(QRect(0, 0, 148, 36), Qt::AlignCenter, QStringLiteral("⠿  书架导航"));
+    }
+
     QDrag drag(this);
     drag.setMimeData(mime);
+    drag.setPixmap(chip);
+    drag.setHotSpot(QPoint(24, 18));
     drag.exec(Qt::MoveAction);
     showDockZones(false);
 }
@@ -942,8 +1002,7 @@ void ShelfPage::refreshCollapsedBar()
     while (QLayoutItem *item = m_collapsedLayout->takeAt(0))
         clearItem(item);
 
-    const bool bottom = m_sidebarDock == SidebarDock::Bottom;
-    m_collapsedLayout->setDirection(bottom ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    m_collapsedLayout->setDirection(QBoxLayout::TopToBottom);
     m_collapsedLayout->setSpacing(4);
 
     const QString compactStyle = QStringLiteral(
@@ -966,9 +1025,8 @@ void ShelfPage::refreshCollapsedBar()
         return btn;
     };
 
-    // 拖动柄 + 展开按钮
     auto *top = new QWidget(m_sidebarCollapsed);
-    auto *topLay = new QBoxLayout(bottom ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom, top);
+    auto *topLay = new QVBoxLayout(top);
     topLay->setContentsMargins(0, 0, 0, 0);
     topLay->setSpacing(4);
     auto *handle = new SidebarDragHandle(top);
@@ -986,7 +1044,7 @@ void ShelfPage::refreshCollapsedBar()
         "QPushButton#ShelfNavAdd:hover { background: #f0e4d5; border-color: #e0c9ae; color: #865127; }"));
     connect(expand, &QPushButton::clicked, this, [this] { setSidebarCollapsed(false); });
     topLay->addWidget(expand, 0, Qt::AlignHCenter);
-    m_collapsedLayout->addWidget(top, 0, bottom ? Qt::AlignVCenter : Qt::AlignHCenter);
+    m_collapsedLayout->addWidget(top, 0, Qt::AlignHCenter);
 
     const bool noPlace = !m_favoriteOnly && m_favoriteFolderFilter == 0 && m_categoryFilter == 0;
     m_collapsedLayout->addWidget(makeCompact(QStringLiteral("全"), QStringLiteral("全部书籍"), noPlace && m_readState == ShelfQuery::ReadState::Any, [this] {
@@ -1026,7 +1084,6 @@ void ShelfPage::refreshSidebar()
     m_sidebarCollapsed->setVisible(m_sidebarCollapsedFlag);
     if (m_sidebarCollapsedFlag) {
         refreshCollapsedBar();
-        updateBottomSidebarGeometry();
         return;
     }
 
@@ -1045,9 +1102,8 @@ void ShelfPage::refreshSidebar()
     while (QLayoutItem *item = m_sidebarContentLayout->takeAt(0))
         clearItem(item);
 
-    const bool bottom = m_sidebarDock == SidebarDock::Bottom;
-    m_sidebarContentLayout->setDirection(bottom ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
-    m_sidebarContentLayout->setSpacing(bottom ? 14 : 4);
+    m_sidebarContentLayout->setDirection(QBoxLayout::TopToBottom);
+    m_sidebarContentLayout->setSpacing(4);
 
     const QString itemStyle = QStringLiteral(
         "QPushButton#ShelfNavItem { border: none; background: transparent; color: #4a453b;"
@@ -1071,14 +1127,6 @@ void ShelfPage::refreshSidebar()
         line->setObjectName(QStringLiteral("ShelfNavLine"));
         line->setFixedHeight(1);
         line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        line->setStyleSheet(QStringLiteral("QFrame#ShelfNavLine { background: #ebe6da; border: none; }"));
-        return line;
-    };
-    auto makeVLine = [this] {
-        auto *line = new QFrame(m_sidebarExpanded);
-        line->setObjectName(QStringLiteral("ShelfNavLine"));
-        line->setFixedWidth(1);
-        line->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         line->setStyleSheet(QStringLiteral("QFrame#ShelfNavLine { background: #ebe6da; border: none; }"));
         return line;
     };
@@ -1346,31 +1394,15 @@ void ShelfPage::refreshSidebar()
         }
     }
 
-    // ---- 按停靠位置组装 ----
-    if (bottom) {
-        quick.second->addStretch(1);
-        stateSec.second->addStretch(1);
-        favSec.second->addStretch(1);
-        catSec.second->addStretch(1);
-        m_sidebarContentLayout->addWidget(quick.first, 1);
-        m_sidebarContentLayout->addWidget(makeVLine(), 0);
-        m_sidebarContentLayout->addWidget(stateSec.first, 1);
-        m_sidebarContentLayout->addWidget(makeVLine(), 0);
-        m_sidebarContentLayout->addWidget(favSec.first, 1);
-        m_sidebarContentLayout->addWidget(makeVLine(), 0);
-        m_sidebarContentLayout->addWidget(catSec.first, 1);
-        m_sidebarContentLayout->addStretch(1);
-    } else {
-        m_sidebarContentLayout->addWidget(quick.first);
-        m_sidebarContentLayout->addWidget(makeHLine());
-        m_sidebarContentLayout->addWidget(stateSec.first);
-        m_sidebarContentLayout->addWidget(makeHLine());
-        m_sidebarContentLayout->addWidget(favSec.first);
-        m_sidebarContentLayout->addWidget(makeHLine());
-        m_sidebarContentLayout->addWidget(catSec.first);
-        m_sidebarContentLayout->addStretch(1);
-    }
-    updateBottomSidebarGeometry();
+    // ---- 组装（竖向） ----
+    m_sidebarContentLayout->addWidget(quick.first);
+    m_sidebarContentLayout->addWidget(makeHLine());
+    m_sidebarContentLayout->addWidget(stateSec.first);
+    m_sidebarContentLayout->addWidget(makeHLine());
+    m_sidebarContentLayout->addWidget(favSec.first);
+    m_sidebarContentLayout->addWidget(makeHLine());
+    m_sidebarContentLayout->addWidget(catSec.first);
+    m_sidebarContentLayout->addStretch(1);
 }
 
 void ShelfPage::setSearchText(const QString &text)
