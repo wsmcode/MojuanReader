@@ -1,5 +1,7 @@
 #include "AppShell.h"
 
+#include "ReadingWindow.h"
+
 #include "SideBar.h"
 #include "Theme.h"
 #include "TitleBar.h"
@@ -30,7 +32,11 @@
 #include <QScrollBar>
 #include <QSet>
 #include <QStackedWidget>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QTimer>
+
+#include <utility>
 #include <QWheelEvent>
 
 namespace {
@@ -110,6 +116,10 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_shelf, &ShelfPage::bookOpenRequested, this, &AppShell::showBookDetail);
     connect(m_detail, &BookDetailPage::backRequested, this, [this] { showPage(1); });
     connect(m_detail, &BookDetailPage::messageRequested, this, [this](const QString &text) { showToast(text); });
+    // 第 11 步：三处入口统一走独立阅读窗口
+    connect(m_reading, &ReadingPage::readRequested, this, &AppShell::openReader);
+    connect(m_shelf, &ShelfPage::readRequested, this, &AppShell::openReader);
+    connect(m_detail, &BookDetailPage::readRequested, this, &AppShell::openReader);
 
     // 页面滚动时都通知外壳刷新毛玻璃
     for (QScrollArea *page : { static_cast<QScrollArea *>(m_reading),
@@ -123,6 +133,108 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     // 页面栈铺满整个右侧（从卡片最顶部开始，内容从毛玻璃下面穿过）
     // 工具栏浮在页面栈上方，顶部贴着标题栏下沿
     showPage(0);
+}
+
+AppShell::~AppShell()
+{
+    closeAllReaders();
+}
+
+void AppShell::closeAllReaders()
+{
+    const QList<QPointer<ReadingWindow>> readers = m_readers;
+    for (const QPointer<ReadingWindow> &w : readers) {
+        if (w)
+            w->close();
+    }
+    m_readers.clear();
+}
+
+void AppShell::positionReaderWindow(ReadingWindow *reader)
+{
+    // 窗口自带 18px 自绘阴影边距，所以这里给的是「卡片尺寸 + 2*18」
+    constexpr int kShadowMargin = 18;
+    QScreen *scr = screen();
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
+    const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+
+    const int cardW = qBound(900, int(avail.width() * 0.72), 1240);
+    const int cardH = qBound(600, int(avail.height() * 0.80), 860);
+
+    QPoint center = avail.center();
+    if (isVisible()) {
+        // 注意：AppShell 是主窗口里的子控件，geometry() 是相对主窗口的坐标；
+        // 这里要的是顶层主窗口在屏幕上的位置
+        const QRect ag = window()->geometry();
+        if (avail.intersects(ag))
+            center = ag.center();
+    }
+    QRect r(0, 0, cardW + 2 * kShadowMargin, cardH + 2 * kShadowMargin);
+    r.moveCenter(center);
+    if (r.left() < avail.left())       r.moveLeft(avail.left());
+    if (r.right() > avail.right())     r.moveRight(avail.right());
+    if (r.top() < avail.top())         r.moveTop(avail.top());
+    if (r.bottom() > avail.bottom())   r.moveBottom(avail.bottom());
+    reader->setGeometry(r);
+}
+
+void AppShell::openReader(qint64 bookId)
+{
+    if (bookId <= 0)
+        return;
+    if (!m_database || !m_database->isOpen()) {
+        showToast(QStringLiteral("无法打开阅读窗口：书库数据库未打开"), 5000);
+        return;
+    }
+    // 同一本书已经开着：直接提到最前面
+    for (const QPointer<ReadingWindow> &existing : std::as_const(m_readers)) {
+        if (existing && existing->bookId() == bookId) {
+            if (existing->isMinimized())
+                existing->showNormal();
+            existing->raise();
+            existing->activateWindow();
+            return;
+        }
+    }
+    m_readers.removeAll(QPointer<ReadingWindow>());
+
+    // 超过同时打开数量：先关掉最早打开的（关闭时会把进度和历史写盘）
+    const int maxWindows = qBound(1, m_settings ? m_settings->maxWindows() : 1, 5);
+    while (!m_readers.isEmpty() && m_readers.size() >= maxWindows) {
+        const QPointer<ReadingWindow> oldest = m_readers.takeFirst();
+        if (oldest)
+            oldest->close();
+    }
+
+    auto *reader = new ReadingWindow(m_database, m_settings);
+    reader->setAttribute(Qt::WA_DeleteOnClose, true);
+    positionReaderWindow(reader);        // 必须在 loadBook 之前：按舞台尺寸算卷轴 / 小说滚动位置
+    QString error;
+    if (!reader->loadBook(bookId, &error)) {
+        delete reader;
+        showToast(QStringLiteral("无法打开阅读窗口：%1").arg(error), 6000);
+        return;
+    }
+    connect(reader, &ReadingWindow::closed, this, &AppShell::onReaderClosed);
+    m_readers.append(reader);
+    reader->show();
+    reader->raise();
+    reader->activateWindow();
+}
+
+void AppShell::onReaderClosed(qint64 bookId)
+{
+    for (int i = m_readers.size() - 1; i >= 0; --i) {
+        const QPointer<ReadingWindow> &w = m_readers.at(i);
+        if (!w || w->bookId() == bookId)
+            m_readers.removeAt(i);
+    }
+    // 阅读窗口关闭时已写盘：刷新它可能影响的页面（保留滚动位置）
+    if (m_currentPage == 0)
+        m_reading->reloadKeepingScroll();
+    else if (m_currentPage == 1)
+        m_shelf->reloadKeepingScroll();
 }
 
 void AppShell::applyStyle()
@@ -582,7 +694,7 @@ void AppShell::showImportMenu(const QPoint &globalPos)
 
     QMenu menu(this);
     menu.setStyleSheet(paperMenuStyle());
-    QAction *filesAct = menu.addAction(QStringLiteral("导入压缩包（ZIP / CBZ）…"));
+    QAction *filesAct = menu.addAction(QStringLiteral("导入文件（漫画 ZIP / CBZ、小说 TXT）…"));
     QAction *folderAct = menu.addAction(QStringLiteral("导入文件夹…"));
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
@@ -592,7 +704,7 @@ void AppShell::showImportMenu(const QPoint &globalPos)
     if (chosen == filesAct) {
         const QStringList files = QFileDialog::getOpenFileNames(
                     this, QStringLiteral("导入漫画压缩包"), startDir,
-                    QStringLiteral("漫画压缩包 (*.cbz *.zip);;所有文件 (*)"));
+                    QStringLiteral("漫画压缩包 (*.cbz *.zip);;小说文本 (*.txt);;所有文件 (*)"));
         if (files.isEmpty())
             return;
         m_lastImportDir = QFileInfo(files.first()).absolutePath();

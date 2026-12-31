@@ -2,7 +2,7 @@
 
 > **开发说明：本项目为全 AI 开发**——从早期 HTML 原型、界面配色，到 Qt 6 无边框圆角窗口、毛玻璃吸顶、文档与测试，全部由 AI 生成与迭代，仅作个人学习参考。
 
-当前进度：**第 10 步 · 阅读页接入真实数据**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
+当前进度：**第 11 步 · 独立阅读窗口**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
 
 > 原先的 Qt 5.14 + qmake 工程已整体推翻，改用本机自带的 Qt 6.7.3（`E:\Programs\Qt\Qt6.7.3`）+ CMake + MinGW 11.2。
 
@@ -10,13 +10,14 @@
 
 ```
 MojuanReader/
-├─ CMakeLists.txt              # CMake 工程：主程序 + 数据层测试 + 导入测试（依赖 Qt Widgets/Sql/Test + zlib）
+├─ CMakeLists.txt              # CMake 工程：主程序 + 数据层 / 导入 / 阅读内核测试（依赖 Qt Widgets/Sql/Test + zlib）
 ├─ README.md
 ├─ .gitignore                  # 忽略 build/、Qt Creator 临时文件、测试样本与压缩包等
 ├─ docs/                       # 设计稿（ai-api-design.md：AI 接入与 API 接口设计，仅设计未实现）与运行截图
 ├─ tests/
 │  ├─ data_tests.cpp           # 数据层 + AppSettings 自动化测试（Qt Test，21 个用例）
-│  └─ import_tests.cpp         # 导入链路 + 后台队列自动化测试（7 个用例，含 17 本真实样本回归）
+│  ├─ import_tests.cpp         # 导入链路 + 后台队列自动化测试（9 个用例，含 17 本真实样本回归与 TXT 小说导入）
+│  └─ reading_tests.cpp        # 第 11 步阅读内核测试（17 个用例：跨页分组 / 进度换算 / TXT 解码与切章 / 漫画文件夹页序）
 ├─ tools/
 │  └─ import_cli.cpp           # MojuanImportTool：命令行导入入口（界面按钮接好之前的验收工具）
 └─ src/
@@ -26,8 +27,12 @@ MojuanReader/
    │  └─ LibraryPaths.h/.cpp   # 书库目录约定：个人数据目录与软件/仓库分离（开发期默认 F:\my\MojuanReader-data）
    ├─ import/
    │  ├─ ZipArchive.h/.cpp     # 极简 ZIP/CBZ 只读解析：中央目录 + stored/deflate + CRC + UTF-8/GBK 文件名
-   │  ├─ ImportService.h/.cpp  # 导入核心：扫描文件夹/压缩包、排页、MD5 去重、封面、copy/move/link、事务写库
+   │  ├─ ImportService.h/.cpp  # 导入核心：扫描文件夹/压缩包/TXT、排页、MD5 去重、封面、copy/move/link、事务写库
    │  └─ ImportQueue.h/.cpp    # 后台导入队列：QThread worker + 独立数据库连接，进度/批次汇总/空闲信号
+   ├─ reading/                 # 第 11 步阅读内核（纯数据层，不依赖 Qt Widgets，可单测）
+   │  ├─ ReaderMath.h          # 双页跨页分组（封面单独 [0] [1,2] [3,4]…）与漫画 / 小说进度百分比换算
+   │  ├─ ComicDocument.h/.cpp  # 漫画页源：文件夹递归扫描 / ZIP / CBZ → 有序页列表；按需解码单页、读页宽高
+   │  └─ NovelDocument.h/.cpp  # 小说文本源：TXT 解码（BOM / UTF-8 / 系统编码兜底）+ 按标题切章（导入与阅读共用）
    ├─ data/
    │  ├─ Models.h              # 纯数据结构：Book / BookFile / Chapter / Progress / History / ShelfQuery 等
    │  ├─ TagCatalog.h          # 标签大池：漫画 117 / 小说 130 个内置标签分组 + 自定义分组 / 标签（归一 / 合并 / JSON） + 默认小池
@@ -49,7 +54,8 @@ MojuanReader/
       ├─ CoverPlaceholder.h/.cpp # 封面：有真实封面就圆角铺满绘制，没有就浅色纸白淡出 + 居中宋体大字
       ├─ SideBar.h/.cpp          # 左侧导航窄栏（76px）：溢出菜单 / 阅读 / 书架 / 设置
       ├─ TopBar.h/.cpp           # 顶部工具栏（46px）：常用工具 + 右侧可展开搜索框 + 毛玻璃
-      ├─ AppShell.h/.cpp         # 主界面外壳：导航 + 工具栏 + 页面栈 + 导入菜单 / 队列 / Toast + 全局 QSS
+      ├─ ReadingWindow.h/.cpp    # 第 11 步独立阅读窗口：漫画（单页/双页/卷轴/缩放）+ 小说（主题/字号/行距/目录），整窗单 QWidget 自绘
+      ├─ AppShell.h/.cpp         # 主界面外壳：导航 + 工具栏 + 页面栈 + 导入菜单 / 队列 / Toast + 阅读窗口管理 + 全局 QSS
       └─ pages/
          ├─ ReadingPage.h/.cpp   # 阅读页（启动页）：真实数据驱动的继续阅读、待读清单、阅读历史、阅读统计，支持全部 / 漫画 / 小说筛选
          ├─ ShelfPage.h/.cpp     # 书架页：真实书架数据（网格/列表、排序/筛选/搜索、右键菜单）
@@ -126,6 +132,19 @@ MojuanReader/
   - 各块都有真实空状态（无进度 / 待读为空 / 无历史 / 零统计）和读取失败卡片；点击继续阅读卡片先进入该书简介页（阅读窗口第 11 步接入），从简介返回阅读页保留滚动位置
   - 自动化测试 `MojuanDataTests` 在 `historyStatsAndPrune` 补充漫画 / 小说分开统计断言，在 `readingListReorder` 补充 `isInReadingList` 断言（总用例数仍 21），`MojuanImportTests` 7 个用例保持通过
   - UI 实测：筛选「全部 / 漫画 / 小说」、顶部「继续阅读」打开最近读过的简介、顶部「添加待读」菜单选择后写入数据库、待读行尾 `×` 移出、简介页「加入待读 / 移出待读」双向切换并持久化均通过；修复待读清单多行时因缺少底部 stretch 被纵向均匀拉开的问题；实测后已用备份还原开发书库（17 本干净样本，0 进度 / 0 历史 / 0 待读）并检查空状态
+- [x] **独立阅读窗口（第 11 步）**：
+  - 新增独立顶层窗口 `ReadingWindow`（`Qt::Window | FramelessWindowHint` + 分层透明，自绘圆角纸白卡片与阴影，18px 阴影边距，贴屏幕边 / 最大化 / 全屏时对应边去边距去圆角）；自带顶栏（书名 + 类型角标「漫画 / 小说」+ 小说专属「目录」按钮 + 最小化 / 最大化 / 关闭）、底栏与舞台；顶栏拖动 `startSystemMove`、最大化 / 全屏时先还原到光标下同一相对位置再移交移动（沿用主窗口第 4 步的经验）、四边 6px `startSystemResize`、双击顶栏最大化、F11 全屏
+  - **整窗单一 QWidget 全自绘、无任何子控件**：所有按钮 / 进度条 / 目录行都是 `Hit{QRectF, HitKind, arg}` 命中区域（`rebuildHits()`），每次状态变化 `update()` 整窗重画——刻意绕开主窗口踩过的「分层透明窗口 + 非整数 DPI，子控件局部重绘右缘漏 1px 桌面」坑
+  - 漫画：`ComicDocument` 把文件夹 / ZIP / CBZ 统一读成有序页列表（与导入同一套扫描排序规则）；单页按舞台适应居中；**双页**按单行本习惯分组：封面单独 `[0]`，之后 `[1,2] [3,4] …`（`ReaderMath::spreadForPage / nextSpreadStart / prevSpreadStart`），每页各自适配半宽后并排；**卷轴**按 `displayW = 舞台宽 × 缩放` 纵向排版（页间距 6）并把宽度不足的图撑满宽，滚轮 / PageDown 滚 0.86 屏，缩放时保持滚动比例；缩放 40%~400%（×1.15 步进，`0` 复位），放大超出舞台后可拖动平移（`clampPan`），舞台左右 28% 点击翻页，双击 / 滚轮翻页；解码图 LRU 缓存（上限 `max(4, 预加载数+2)`，保护当前可见页）+ 缩放结果缓存（≤4 条，按目标尺寸 × DPR 平滑缩放），`QTimer::singleShot(0)` 预加载后续页，失败页显示占位不崩
+  - 小说：`NovelDocument` 读 TXT（UTF-8 BOM / UTF-16 LE·BE BOM / 严格 UTF-8 / 系统编码 GBK 兜底），正则切章（`第 X 章/回/卷/集/部/篇/话`、`Chapter N`、序章 / 楔子 / 前言 / 后记 / 尾声 / 终章 / 番外等；第一章标题前的文字单独成「前言」；没有标题则整本一章「全文」）；正文用 `QTextDocument` + 块格式排版（首行缩进两字、行距 1.4 / 1.8 / 2.2 循环、空行段距、最后一章末尾居中「· 全 书 完 ·」），正文列宽 `min(720, 舞台宽 - 2×边距)` 居中；三套主题：**纸白 / 暖黄 / 墨黑**（舞台、文字、栏、进度条一起换色）；字号 **A− / A+** 步进 2（12~36，默认 18）；翻页语义是一屏滚动（0.88 屏），越过章底 / 章首自动切下一章 / 上一章（回到章首或章尾）；「目录」抽屉从舞台左侧浮出，显示「目录 · 共 N 章」，当前章高亮，滚轮滚目录、点行跳章并收起
+  - 进度与历史：`ReadingProgress` 漫画存当前页（双页为跨页起始页、卷轴为当前可见页）+ 页数 + 百分比 + `finished`；小说存章序号 + 章内滚动比例 + 标题 id + 百分比 + `finished`；翻页 / 滚动 / 调字号后 500ms 防抖写库，关闭窗口立即写库；窗口激活且未最小化时每秒累计阅读秒数，关闭时写一条 `reading_history`（detail 如「第 2 章 · 第一章 渡口」）并按 `historyLimit` 裁剪
+  - 偏好落盘：漫画模式 → `reading/mode`（single / double / scroll，`AppSettings` 白名单归一）；小说主题 → `reading/novelTheme`（paper / sepia / night）；字号 → `reading/novelFontSize`；行距 → `reading/novelLineHeight`；`AppSettings` 原有 `preloadPages / maxWindows / historyLimit / zipEncoding` 直接复用
+  - 快捷键：`Esc` 关目录 / 退全屏 / 关窗口，`F11` 全屏；漫画 `← PageUp` 上页、`→ PageDown Space` 下页、`Home End` 首尾、`F1 F2 F3` 单页 / 双页 / 卷轴、`+ - 0` 缩放、`Ctrl+滚轮` 缩放、滚轮翻页；小说 `← PageUp ↑` 上翻、`→ PageDown ↓ Space` 下翻、`Home End` 章首尾、`+ -` 字号、`Ctrl+滚轮` 字号
+  - 接线：`AppShell::openReader(bookId)` 统一入口——同一本书已开着就提到前面；超过 `maxWindows`（默认 1）先关掉最早打开的；按主窗口所在屏幕居中弹出（卡片宽 `qBound(900, 可用宽×0.72, 1240)` 高 `qBound(600, 可用高×0.80, 860)`，外加 18px 阴影边距），**先 `setGeometry` 再 `loadBook`**（卷轴排版与小说恢复滚动位置依赖舞台尺寸）；`loadBook` 失败就 `delete` + Toast 提示；`WA_DeleteOnClose`；`closed(bookId)` 信号回到 `AppShell` 后按当前所在页刷新阅读页 / 书架（保留滚动位置）；`FramelessWindow::closeEvent` 与 `~AppShell` 都调 `closeAllReaders()`，避免关掉主窗后进程留在后台
+  - 三个入口统一改发 `readRequested(qint64)`：简介页「开始阅读」、书架右键「开始阅读」、阅读页的继续阅读卡片 / 待读行 / 历史行 / 顶部「继续阅读」；原来这些位置的占位 Toast 全部移除
+  - 顺手接入**最小 TXT 小说导入**（为了让小说阅读有真实数据可测）：`ImportService::importOne` 遇到 `.txt` 走 `importTxt`——MD5 去重 → `NovelDocument` 解码切章 → 按 `copy / move / link` 放文件 → 单事务写 `books(type=novel)` + `book_files(kind=txt)` + 每章一条 `chapters`（`word_count` 记非空白字符数）；`.epub` 仍为「暂不支持」；导入文件对话框过滤器加 `*.txt`
+  - 自动化测试：新增 `MojuanReadingTests`（17 个用例：跨页分组 9 组数据、跨页前后导航、漫画 / 小说百分比、TXT 四种编码解码、切章（含前言 / 无标题 / 空标题退化）、TXT 文档读取、漫画文件夹自然排序与尺寸读取）；`MojuanImportTests` 中 TXT 由「不支持」改为「已导入（2 章）」，仍 9 个用例通过；`MojuanDataTests` 21 个通过
+  - UI 实测（脚本 + 截图）：从书架 → 简介 →「开始阅读」打开《Ubunchu_Ch05》漫画：单页适应、双页（第 2–3 / 12 页）、卷轴（第 2 / 12 页 · 卷轴）、卷轴放大 132%、单页放大 115%、最大化（1920×1034）均正常；从书架打开 TXT 小说《雨夜行》（测试样本，导入工具导入开发书库，测完已还原）：纸白 / 暖黄 / 墨黑三套主题、点舞台右侧翻到下一章、点左侧回上一章章尾、目录抽屉（4 章、当前章高亮、点行跳章并收起）、字号 A+ 生效且重启保持；关闭阅读窗口后 `reading_progress` 写入 `chapter_index=1, position=1.0, percent=50`、`reading_history` 写入「第 2 章 · 第一章 渡口 · 6 秒」，主界面阅读页的继续阅读 / 阅读历史 / 阅读统计立即出现对应数据；主窗口收到关闭消息时进程随阅读窗口一起退出；阅读页「继续阅读」卡片点击直接弹阅读窗口（用户手测确认）
 
 ## 主界面骨架（第 5 步，配合源码看）
 
@@ -362,6 +381,70 @@ ShelfPage::openInfo(bookId) --bookOpenRequested--> AppShell::showBookDetail(book
 - **分层透明窗口的 1px 透底竖线（修订三修复）**：窗口用 `WA_TranslucentBackground` 自绘圆角 + 阴影；本机缩放 1.14583 不是整数，当子控件（如评分文字 `QLabel#FavoriteState`、`QPushButton#PoolChip`）重绘且脏区右边缘正好落在物理像素整边界时，Qt 会把右侧多出的 1 个物理像素列清成透明，父卡片又没被标脏，于是露出桌面（截图里像一条 1px 黑色静止光标，失焦 / 移走鼠标都不消失，缩放窗口触发全量重绘才消失）。修复思路：不整窗重绘，只在受影响的小区域把父级不透明卡片一起标脏——简介页 `scheduleStarRowHeal()` / 星级区 `Resize` 事件里让 Hero 卡片重画整条星级带；设置页 `healChipEdge()` 只让详情卡片重画胶囊右缘 5×30 逻辑像素窄带，`healPreviewRegion()` 重画小池预览区。这样既补回被清掉的像素列，又几乎不增加绘制开销。
 - **加第一枚标签时页面抖动**：已选标签区从空状态文案变成 26px 高胶囊会让下方整体跳 10px；给 `m_tagsHost` 设 `setMinimumHeight(26)` 后空状态 / 一行标签高度一致，不再跳。
 
+## 独立阅读窗口（第 11 步，配合源码看）
+
+> 一句话结构：**纯数据层 `src/reading/`（可单测）+ 单文件自绘窗口 `src/ui/ReadingWindow`（漫画 / 小说共用一个窗口类）**。阅读逻辑里凡是「和控件无关」的东西都拆到了 `src/reading/`，窗口只负责「拿数据 → 排版 → 画 → 把鼠标命中的区域翻译成操作」。
+
+### 1. `src/reading/`：三个纯数据件
+
+- **`ReaderMath.h`**（纯 inline 函数）
+  - `spreadForPage(page, count, coverAlone=true)`：给定页号返回所在跨页的 `{第一页, 第二页}`。封面（第 0 页）单独一组，之后两两一组；偶数总页数时最后一页 `second = -1` 单独显示。
+  - `nextSpreadStart / prevSpreadStart`：用同一套分组规则算下一 / 上一跨页的起始页，到头就停在原地。
+  - `comicPercent(page, count)` = `(page+1)/count × 100`；`novelPercent(chapter, count, fraction)` = `(chapter + fraction)/count × 100`。
+- **`ComicDocument`**：`open(BookFile, zipEncoding)` 把书库里的一条文件记录统一看成「一串图片页」。文件夹递归扫图并按 `naturalLess` 自然排序（跳过隐藏文件 / 系统垃圾），ZIP / CBZ 走 `ZipArchive::imageEntries()`——和导入时同一套顺序规则，所以封面永远是第 0 页。`image(i)` 按需解码单页（压缩包只解这一页），`imageSize(i)` 只读图片头拿宽高（卷轴排版用，不解码整张）。
+- **`NovelDocument`**：`readTextFile` → `decodeText`（BOM 优先 → 严格 UTF-8 → 系统编码兜底）→ `splitChapters`（按行用正则判断章节标题：`第 X 章/回/卷/集/部/篇/话`、`Chapter N`、`序章 / 楔子 / 引子 / 前言 / 后记 / 尾声 / 终章 / 番外…`；限制标题行长 ≤ 34 且不含句读，避免把正文误判成标题；第一章标题之前的内容单独成「前言」；只有空标题没有正文的行丢掉；一个标题都没有就整本一章「全文」）。**`ImportService::importTxt` 直接用同一个 `splitChapters` 写 `chapters` 表**，所以数据库里的章节和阅读窗口里的章节一一对应。
+
+### 2. 为什么整窗只有一个 QWidget
+
+主窗口（`FramelessWindow`）踩过的坑：分层透明窗口（`WA_TranslucentBackground`）+ 非整数缩放（本机 110%）时，子控件局部重绘会在右缘漏出 1px 桌面。阅读窗口要频繁翻页 / 滚动 / 跟随鼠标高亮，如果给每个按钮、进度条、目录行都用子控件，等于把这个坑放大几十倍。
+
+所以 `ReadingWindow` 是**一个 QWidget 全自绘**：
+
+- `paintEvent` → 先 `rebuildHits()` 重建命中区，再按顺序画：阴影小图 → 圆角卡片裁切 → 舞台（漫画深暖底 / 小说主题色）→ 顶栏 → 底栏；
+- 所有可交互元素都是 `Hit { QRectF rect; HitKind kind; int arg; }`，`hitAt(pos)` 从后往前找第一个包含点的区域；`rebuildHits()` 根据当前窗口尺寸和阅读状态算好全部按钮 / 进度条 / 目录行的矩形，绘制和鼠标判定**共用这一份数据**，不会出现「画的位置和点的位置对不上」；
+- 任何状态变化 = 改成员变量后 `update()` 整窗重画，不需要 QSS，不需要 `unpolish/polish`；
+- 代价：`rebuildHits()` 每次 `paintEvent` 都跑一遍，但它只是几十个矩形算术，可以忽略。
+
+### 3. 布局与命中区一览
+
+```
+cardRect（四周各 18px 阴影边距；最大化 / 全屏 / 贴屏幕边时对应方向为 0）
+├─ 顶栏 40px：书名（左侧 18px 起，elide） + 类型角标 | 右侧：关闭[42] 最大化[42] 最小化[42]（贴右，关闭 hover 红底白字） + 小说时「目录」[48]
+├─ 舞台（topBar.bottom ~ bottomBar.top）：漫画深暖底 #2b2723 / 小说按主题；小说目录抽屉贴在舞台左侧
+└─ 底栏 38px：左 页码 / 章节（elide） | 中 进度条（轨道 4px，命中区 22px，可点可拖） | 右：
+      漫画 [单页|双页|卷轴] + [−][100%][+]
+      小说 [纸白|暖黄|墨黑] + [A−][18][A+] + [行距 1.8]
+```
+
+- 选中态胶囊：`accentSoft` 底 + `accentSoftLine` 边 + `accentText` 加粗字；hover 是 6% 墨色叠加；禁用变淡。
+- 进度条：`progressRatio()` 漫画走 `ReaderMath::comicPercent`，小说走 `novelPercent(章, 总数, 章内滚动比例)`；点击 / 拖动 `seekFromSliderX` 按百分比直达页或「章 + 章内位置」。
+- 圆角与阴影：`updateCardGeometry()` 按 `windowZoomed()` 和窗口是否贴着屏幕工作区边缘决定四条边是否保留 18px 边距与圆角半径，与主窗口同一套思路；`rebuildShadow()` 在 1/5 大小的低分辨率图上画圆角矩形、跑 3 次 3×3 盒式模糊，再平滑放大绘制。
+
+### 4. 漫画渲染（单页 / 双页 / 卷轴）
+
+- **单页 / 双页**：`pageSize(i)` 读尺寸（`imageSize`，失败回退 3:4），在 `comicContentSize()` 里按舞台算「适应」尺寸再乘 `m_zoom`；双页时 `boxW = (可用宽 - 10) / 2`，每页独立适配、并排后整体居中，各自垂直居中。放大超出舞台后 `m_pan` 平移并 `clampPan()` 夹在 `±(内容 - 舞台)/2`。
+- **卷轴**：`ensureScrollMetrics()` 计算 `m_scrollDisplayW = 舞台宽 × zoom` 和每页高度 `m_scrollHeights[i] = 显示宽 × 原高 / 原宽`、累计 `m_scrollTops[i]`、总高 `m_scrollTotalH`（间距 6、底部留 24）。`m_scrollDisplayW > 舞台宽` 时可左右平移（`m_scrollPanX`）；`currentScrollPage()` = 第一张「底边 > 滚动位置 + 0.35 屏高」的页；缩放时按滚动比例保持位置。
+- **图片缓存**：`m_images`（解码后的 QImage，LRU 上限 `max(4, 预加载数 + 2)`，当前可见页受保护，失败页记入 `m_failedPages` 并画占位）、`m_scaledCache`（≤4 条，键 = 页号 + 目标尺寸 + DPR，直接 `SmoothTransformation` 到 `目标 × DPR` 并设 `devicePixelRatio`，避免高分屏发糊）；`schedulePreload()` 用 `singleShot(0)` 在界面空闲时预加载后面 `preloadPages` 页。
+
+### 5. 小说排版（QTextDocument）
+
+- `rebuildNovelDoc(keepFraction)`：新建 `QTextDocument`，`setDocumentMargin(0)`，`setTextWidth(列宽)`；用 `QTextCursor` 逐块插入：章标题（微软雅黑 DemiBold，字号 `qBound(22, 正文字号+10, 34)`，下边距 22）→ 每段正文（字体回退链 `Source Han Serif SC → Noto Serif SC → SimSun → Microsoft YaHei UI`，按 `novelLineHeight` 设 `ProportionalHeight`，首行缩进两字，空行给 `0.6 × 字号` 的下边距）→ 最后一章末尾居中「· 全 书 完 ·」。正文颜色显式用主题色，不跟随系统调色板。
+- 绘制：`paintNovel` 里 `documentLayout()->draw(&p, ctx)`，`ctx.palette` 的 Text 设成舞台文字色，`ctx.clip` 设成文档坐标里可见的那一段，`painter.translate(列左边界, 舞台顶 + 34 - m_scrollY)`。
+- 翻页：一屏 = `舞台高 × 0.88`，`novelScrollBy(delta)` 负责越界判断——往下越过 `m_docMaxScroll` 就 `setNovelChapter(章+1, 0.0)`，往上越过 0 就 `setNovelChapter(章-1, 1.0)`（回到上一章末尾）。
+- 改字号 / 行距 / 主题 / 窗口宽度后重新排版并保持章内滚动比例；换章则重置为指定比例。
+
+### 6. 进度、历史与偏好
+
+- `saveProgressNow()`：漫画写 `pageIndex`（卷轴先取 `currentScrollPage()`；双页存跨页起始页）、`pageCount`、`percent`、`finished`（最后可见页 ≥ 末页）；小说写 `chapterIndex`、`chapterId`（`chapters` 表里对应那一条）、`position`（章内滚动比例）、`percent`、`finished`（末章且滚动到底）。
+- `addHistoryForSession()`：关闭时用累计的激活秒数写 `reading_history`（低于 1 秒但打开超过 300ms 也记 1 秒，保证历史 / 统计里看得到），`detail` 漫画「第 N 页」、小说「第 N 章 · 标题（超 16 字截断）」，然后 `pruneHistory(historyLimit)`。
+- 偏好：`AppSettings` 新增 `novelTheme()` / `setNovelTheme()`，`readingMode()` 收窄为 single / double / scroll（非法值回退 single）；字号、行距、预加载页数、历史上限、同时打开窗口数沿用已有键。
+
+### 7. 踩过的细节
+
+- 多顶级窗口的收尾：阅读窗口没有父窗口，主窗口关闭后不会自动消失，`FramelessWindow::closeEvent` 先把 `m_shell->closeAllReaders()` 关闭并写盘，否则进程会留在后台。
+- 子控件坐标陷阱：`AppShell` 是主窗口里的子控件，`geometry()` 是相对主窗口的；阅读窗口居中要用 `window()->geometry()`（顶层窗口的屏幕位置），否则会按主窗口左上角去居中。
+- 自动化脚本里的坑：PowerShell 5.1 读无 BOM 的 `.ps1` 会按 ANSI 解析，脚本里不要写中文常量（用句柄 / 坐标判断）；测试时桌面若处于「显示桌面」状态，第一下点击会落空，先 `ShowWindow(SW_RESTORE)` 再点。
+
 ## 圆角是怎么做的（为什么不用 SetWindowRgn / DWM 圆角）
 
 - Win11 可以用 `DwmSetWindowAttribute` 的 `DWMWA_WINDOW_CORNER_PREFERENCE` 做原生圆角；本机是 Win10 19045，不支持。
@@ -404,12 +487,13 @@ $env:Path = "$qt;$mingw;$ninja;$env:Path"
 
 Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit 套件。ZIP/CBZ 解压需要 zlib：CMake 优先用 `find_package(ZLIB)`，找不到时自动从 MinGW 编译器目录反推 sysroot 里的 `zlib.h / libz.a`，无需手动配置。
 
-运行自动化测试（数据层 21 个 + 导入 7 个用例）：
+运行自动化测试（数据层 21 个 + 导入 9 个 + 阅读内核 17 个用例）：
 
 ```powershell
 # 直接在带 Qt DLL 的 PATH 下运行；也可以先 cd build 再 ctest --output-on-failure
 .\build\MojuanDataTests.exe
 .\build\MojuanImportTests.exe
+.\build\MojuanReadingTests.exe
 ```
 
 ## Git
@@ -428,7 +512,7 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `67cd1cd` 书库路径改到 F 盘；`b39f73b` 修正书库模型为“只有一套书库”，隔离只指个人数据与软件/仓库分离
 - `f691981` 第 8 步书架页 + 导入入口（真实书架数据、网格/列表、排序/筛选/搜索、右键菜单、导入菜单与 ImportQueue 进度 Toast，UI 导入/移除实测通过）
 - `ab51ed6` 第 9 步修订二：标签大池支持自定义分组 / 标签与独立「恢复默认」（`ui/tagBigPoolCustomComic / ui/tagBigPoolCustomNovel`，JSON 归一、清空即删键、同步清理小池残留）；简介页标签区移到标题 / 评分下方、操作按钮上方；`MojuanDataTests` 增至 21 个用例；开发书库 17 本测试漫画写入中文简介；新增 `docs/ai-api-design.md` 仅设计 AI API
-- 最新提交：第 9 步修订三：简介页评分独立成「评分」并新增可一键清零的「重置评分」（`favorite_level` 0 = 未评分）；标签大池内置分组也可「＋ 添加标签」追加自定义标签（`TagCatalog` 归一 / 合并与设置页 UI、测试同步更新）；修复非整数缩放下分层透明窗口子控件重绘右侧 1px 透底竖线（简介页星级区、设置页标签胶囊 hover / 选中）；`MojuanDataTests` 仍 21 个用例、`MojuanImportTests` 9 个用例通过
+- 最新提交：第 11 步 · 独立阅读窗口（新增 `src/reading/` 阅读内核 `ReaderMath / ComicDocument / NovelDocument` 与单 QWidget 自绘 `ReadingWindow`；漫画单页 / 双页 / 卷轴 / 缩放拖动 / 预加载，小说 TXT 解码切章 / 主题 / 字号 / 行距 / 目录抽屉 / 自动跨章，共用进度与历史写入；`AppShell::openReader / closeAllReaders` 统一入口与主窗口退出清理；三处入口统一 `readRequested`；顺手接入最小 TXT 小说导入；新增 `MojuanReadingTests` 17 个用例，`MojuanImportTests` 9 个用例，`MojuanDataTests` 21 个用例全部通过）
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
@@ -446,8 +530,9 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 - AI 接入与 API 接口目前只有设计稿 `docs/ai-api-design.md`（本机 HTTP `/api/v1`、scope 权限、提案式写操作、MCP 适配、出站 `LlmProvider`、安全清单与分阶段实施建议），代码尚未实现，排在靠后阶段。
 - 第 9 步原始功能：简介页当前页模式、只读 / 编辑双视图（点「编辑」才可修改）、1~5 星收藏评分、设置里的简介页展示方式选项均已接入并实测。
 - 简介页的「弹窗 / 侧栏」两种展示方式目前只在设置里保留选项（禁用占位），界面等后续步骤补；导入弹窗统一 UI 提到靠后。
-- 阅读窗口（第 11 步）尚未接入；简介页「开始阅读」与书架的「开始阅读」暂时都是 Toast 占位。
-- 自动化测试未直接覆盖阅读页 UI 交互，仅覆盖数据层统计与待读成员查询；阅读页交互靠实测脚本 + 截图验证。
+- 第 11 步已完成：独立阅读窗口（漫画 / 小说共用 `ReadingWindow`，进度 / 历史写入 `reading_progress / reading_history`，偏好落 `AppSettings`）；顺手接入最小 TXT 小说导入（`.epub` 仍不支持，留给后续步骤）。实测后已用备份还原开发书库（17 本干净样本，0 进度 / 0 历史）并清掉测试写入的 `HKCU\Software\Mojuan\MojuanReader\reading` 设置项。
+- 第 11 步的已知小限制：小说正文优先用 Source Han Serif SC / Noto Serif SC，本机没装这两种字体会落到 SimSun（宋体），观感可在设置页「阅读」里再调；阅读窗口暂不做整窗动画（与主窗口一样以不卡为先）；小说翻页只支持滚动式，没有横向分页；`reading_progress` 里漫画 `chapters` 只有一条「全一话」的分卷标签暂时没用上。
+- 自动化测试未直接覆盖阅读窗口 UI 交互（与阅读页一致：靠实测脚本 + 截图验证）；`MojuanReadingTests` 只测纯数据层（跨页分组 / 进度换算 / 解码 / 切章 / 漫画页序）。
 
 ## 下一步（一步一审批）
 
@@ -459,7 +544,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 4. ~~第 8 步 · 书架页 + 导入入口~~（已完成：真实数据书架、网格/列表、排序/筛选/搜索、右键菜单、简介占位弹窗、顶部导入菜单 + ImportQueue 进度/汇总 Toast）
 5. ~~第 9 步 · 简介页 + 标签 / 收藏基础~~（已完成：当前页简介页、只读 / 编辑双视图、1~5 星收藏评分、已选标签 + 漫画 / 小说标签池 + 自定义标签、`ui/bookDetailMode` 设置；弹窗/侧栏留待后续）
 6. ~~第 10 步 · 阅读页（启动页：继续阅读 / 待读清单 / 阅读历史 / 阅读统计，接真实数据）~~（已完成：`ReadingPage` 真实数据驱动 + 类型筛选 + 空状态 / 错误卡片；`ReadingDao` 按类型统计与 `isInReadingList`；简介页 / 书架右键菜单 / 顶部工具栏接入待读清单）
-7. 第 11 步 · 独立阅读窗口：漫画（单页 / 双页 / 卷轴、翻页、缩放、进度）与小说（章节、字号 / 行距 / 主题、翻页、进度、快捷键）共用窗口与进度体系
+7. ~~第 11 步 · 独立阅读窗口~~（已完成：`src/reading/` 阅读内核 + `ReadingWindow` 独立无边框自绘窗口；漫画单页 / 双页 / 卷轴 / 缩放拖动；小说 TXT 主题 / 字号 / 行距 / 目录抽屉 / 自动跨章；进度与历史写入；`AppShell::openReader` 统一入口；顺手接入 TXT 小说导入；`MojuanReadingTests` 17 个用例）
 8. 第 12 步 · 设置页（先常用项，隐私 / 高级项后补）
 9. 第 13 步 · 内容源设置：漫画源 / 小说源管理、启用与排序；之后再做多平台接入（放在最后）
 10. 靠后阶段 · AI 接入：按 `docs/ai-api-design.md` 分阶段实现（先 `AiFacade` / 读接口 → 本机 HTTP → 提案式写 → 出站模型与内置助手 → MCP 适配）

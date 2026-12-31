@@ -402,8 +402,9 @@ void ImportTests::badFilesAreIsolated()
     const QString corruptZip = tmp.filePath(QStringLiteral("src/corrupt.cbz"));
     QVERIFY(writeBytes(corruptZip, corrupt));
 
+    // 第 11 步起 TXT 小说已接入导入：两章样本
     const QString txt = tmp.filePath(QStringLiteral("src/novel.txt"));
-    QVERIFY(writeBytes(txt, QByteArray("预留的小说入口")));
+    QVERIFY(writeBytes(txt, QByteArray("第一章 起点\r\n林深推开门。\r\n\r\n第二章 终点\r\n天亮了。\r\n")));
     const QString epub = tmp.filePath(QStringLiteral("src/novel.epub"));
     QVERIFY(writeBytes(epub, QByteArray("PK fake epub")));
     const QString missing = tmp.filePath(QStringLiteral("src/not_here.cbz"));
@@ -423,12 +424,12 @@ void ImportTests::badFilesAreIsolated()
         });
 
     QCOMPARE(summary.results.size(), 6);
-    QCOMPARE(summary.imported(), 1);
+    QCOMPARE(summary.imported(), 2);     // good.cbz + novel.txt
     QCOMPARE(summary.failed(), 3);       // bad / corrupt / missing
-    QCOMPARE(summary.unsupported(), 2);  // txt / epub
+    QCOMPARE(summary.unsupported(), 1);  // epub
     QCOMPARE(summary.duplicates(), 0);
     QCOMPARE(progressCalls, 6);
-    QCOMPARE(bookCount(db), 1);
+    QCOMPARE(bookCount(db), 2);
 
     // 坏文件不删不改，只是不进库；只有成功的那个生成了封面
     QVERIFY(QFileInfo::exists(badZip));
@@ -438,7 +439,11 @@ void ImportTests::badFilesAreIsolated()
     for (const ImportResult &r : summary.results) {
         if (r.sourcePath == goodZip) {
             QCOMPARE(r.status, ImportStatus::Imported);
-        } else if (r.sourcePath == txt || r.sourcePath == epub) {
+        } else if (r.sourcePath == txt) {
+            QCOMPARE(r.status, ImportStatus::Imported);
+            QCOMPARE(r.pageCount, 2);      // 两章
+            QVERIFY(r.bookId > 0);
+        } else if (r.sourcePath == epub) {
             QCOMPARE(r.status, ImportStatus::Unsupported);
         } else {
             QCOMPARE(r.status, ImportStatus::Failed);

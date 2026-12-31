@@ -20,7 +20,7 @@ class QWidget;
  * “书架”页面（第 8 步接真实数据）：
  *  - 从 BookDao 读真实条目（封面、标题、类型、页数），支持网格 / 列表两种视图
  *  - 排序 / 按类型筛选 / 搜索词变化都走同一个 ShelfQuery，再 reload()
- *  - 点击书卡打开简介占位弹窗；右键菜单：查看简介 / 开始阅读（占位）/ 在文件夹中显示 / 从书库移除
+ *  - 点击书卡打开简介页；右键菜单：查看简介 / 开始阅读 / 加入或移出待读 / 在文件夹中显示 / 从书库移除
  *  - 顶部工具栏的“导入”按钮由 AppShell 接文件选择和 ImportQueue，导入完成后调用 reload()
  */
 class ShelfPage : public QScrollArea
@@ -57,6 +57,7 @@ signals:
     void importRequested();
     void messageRequested(const QString &text);
     void bookOpenRequested(qint64 bookId);   // 点击卡片 / 右键“查看简介”时请求打开简介页
+    void readRequested(qint64 bookId);       // 右键“开始阅读”时请求打开独立阅读窗口（第 11 步）
     void contentChanged();   // 卡片重建后通知外壳刷新毛玻璃
 
 private:

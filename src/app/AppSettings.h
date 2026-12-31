@@ -89,8 +89,10 @@ public:
     void setNovelTagPool(const QStringList &tags);
 
     // ---- 阅读 ----
-    QString readingMode() const;                 // 默认 "single"，可选 single / double 等
+    QString readingMode() const;                 // 漫画阅读模式：默认 "single"，可选 single / double / scroll
     void setReadingMode(const QString &mode);
+    QString novelTheme() const;                  // 小说阅读主题：默认 "paper"，可选 paper / sepia / night
+    void setNovelTheme(const QString &theme);
     int novelFontSize() const;                   // 默认 18，范围 12~36
     void setNovelFontSize(int px);
     double novelLineHeight() const;              // 默认 1.8，范围 1.2~3.0

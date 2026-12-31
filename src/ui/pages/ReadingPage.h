@@ -42,7 +42,8 @@ public slots:
     void reloadKeepingScroll();
 
 signals:
-    void bookOpenRequested(qint64 bookId);
+    void bookOpenRequested(qint64 bookId);   // 请求打开简介页（第 9 步起也保留：书架页点击卡片用）
+    void readRequested(qint64 bookId);       // 请求打开独立阅读窗口：继续阅读卡片 / 待读行 / 历史行 / 顶部「继续阅读」
     void messageRequested(const QString &text);
     void contentChanged();
     void shelfRequested();

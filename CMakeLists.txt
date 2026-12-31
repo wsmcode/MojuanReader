@@ -69,6 +69,15 @@ set(MOJUAN_IMPORT_SOURCES
     src/import/ImportQueue.cpp
 )
 
+# 第 11 步阅读内核：漫画 / 小说文件解析 + 跨页 / 进度换算（纯数据层，测试与导入共用）
+set(MOJUAN_READING_SOURCES
+    src/reading/ReaderMath.h
+    src/reading/ComicDocument.h
+    src/reading/ComicDocument.cpp
+    src/reading/NovelDocument.h
+    src/reading/NovelDocument.cpp
+)
+
 qt_add_executable(MojuanReader WIN32
     src/main.cpp
     src/ui/CornerPath.h
@@ -96,8 +105,11 @@ qt_add_executable(MojuanReader WIN32
     src/ui/pages/BookDetailPage.cpp
     src/ui/pages/SettingsPage.h
     src/ui/pages/SettingsPage.cpp
+    src/ui/ReadingWindow.h
+    src/ui/ReadingWindow.cpp
     ${MOJUAN_DATA_SOURCES}
     ${MOJUAN_IMPORT_SOURCES}
+    ${MOJUAN_READING_SOURCES}
 )
 
 target_include_directories(MojuanReader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -120,17 +132,31 @@ qt_add_executable(MojuanImportTests
     tests/import_tests.cpp
     ${MOJUAN_DATA_SOURCES}
     ${MOJUAN_IMPORT_SOURCES}
+    ${MOJUAN_READING_SOURCES}
 )
 target_include_directories(MojuanImportTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(MojuanImportTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test ZLIB::ZLIB)
 
 add_test(NAME import_tests COMMAND MojuanImportTests)
 
+# ---------- 自动化测试（第 11 步：阅读内核，跨页 / 进度 / TXT 解码与切章） ----------
+qt_add_executable(MojuanReadingTests
+    tests/reading_tests.cpp
+    ${MOJUAN_DATA_SOURCES}
+    ${MOJUAN_IMPORT_SOURCES}
+    ${MOJUAN_READING_SOURCES}
+)
+target_include_directories(MojuanReadingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(MojuanReadingTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test ZLIB::ZLIB)
+
+add_test(NAME reading_tests COMMAND MojuanReadingTests)
+
 # ---------- 命令行导入工具（第 7 步：界面导入按钮未接前的验收 / 批量导入入口） ----------
 qt_add_executable(MojuanImportTool
     tools/import_cli.cpp
     ${MOJUAN_DATA_SOURCES}
     ${MOJUAN_IMPORT_SOURCES}
+    ${MOJUAN_READING_SOURCES}
 )
 target_include_directories(MojuanImportTool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(MojuanImportTool PRIVATE Qt6::Core Qt6::Sql Qt6::Gui ZLIB::ZLIB)

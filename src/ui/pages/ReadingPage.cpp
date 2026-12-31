@@ -332,7 +332,7 @@ bool ReadingPage::openMostRecent()
     const QList<ContinueEntry> entries = queryContinue(&error);
     if (entries.isEmpty())
         return false;
-    emit bookOpenRequested(entries.first().summary.book.id);
+    emit readRequested(entries.first().summary.book.id);
     return true;
 }
 
@@ -513,7 +513,7 @@ void ReadingPage::buildContinueSection(const QList<ContinueEntry> &entries, cons
     auto *head = new QHBoxLayout;
     head->addWidget(makeLabel(QStringLiteral("继续阅读"), QStringLiteral("SectionTitle"), m_bodyHost));
     head->addSpacing(8);
-    head->addWidget(makeLabel(QStringLiteral("按最近阅读时间排序 · 点击卡片查看简介（阅读窗口在第 11 步接入）"),
+    head->addWidget(makeLabel(QStringLiteral("按最近阅读时间排序 · 点击卡片直接开始阅读"),
                               QStringLiteral("SectionHint"), m_bodyHost));
     head->addStretch(1);
     m_bodyLayout->addLayout(head);
@@ -603,7 +603,7 @@ void ReadingPage::buildContinueSection(const QList<ContinueEntry> &entries, cons
         info->addWidget(bar);
 
         cl->addLayout(info, 1);
-        connect(card, &ClickableCard::clicked, this, &ReadingPage::bookOpenRequested);
+        connect(card, &ClickableCard::clicked, this, &ReadingPage::readRequested);
         grid->addWidget(card, i / kContinueColumns, i % kContinueColumns);
     }
     m_bodyLayout->addWidget(gridHost);
@@ -701,7 +701,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             });
             rl->addWidget(removeBtn, 0, Qt::AlignVCenter);
 
-            connect(row, &ClickableCard::clicked, this, &ReadingPage::bookOpenRequested);
+            connect(row, &ClickableCard::clicked, this, &ReadingPage::readRequested);
             wantLay->addWidget(row);
         }
         if (list.size() > shown) {
@@ -797,7 +797,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             makeMouseTransparent(badge);
             rl->addWidget(badge, 0, Qt::AlignVCenter);
 
-            connect(row, &ClickableCard::clicked, this, &ReadingPage::bookOpenRequested);
+            connect(row, &ClickableCard::clicked, this, &ReadingPage::readRequested);
             histLay->addWidget(row);
         }
         if (history.size() > shown) {

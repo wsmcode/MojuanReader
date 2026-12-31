@@ -7,6 +7,7 @@
 #include "../data/ChapterDao.h"
 #include "../data/Database.h"
 #include "../data/FileDao.h"
+#include "../reading/NovelDocument.h"
 
 #include <QBuffer>
 #include <QByteArrayView>
@@ -285,14 +286,15 @@ ImportResult ImportService::importOne(const QString &path) const
     if (ext == QLatin1String("zip") || ext == QLatin1String("cbz"))
         return importArchive(source, ext);
 
+    if (ext == QLatin1String("txt"))
+        return importTxt(source);
     ImportResult r;
     r.sourcePath = source;
     r.title = info.completeBaseName();
-    if (ext == QLatin1String("txt") || ext == QLatin1String("epub")) {
-        // 小说导入入口预留：数据结构已有 BookType::Novel / FileKind::Txt / Epub，
-        // 第 7 步先只做本地漫画；后续接入 TXT / EPUB 解析时在这里分流。
+    if (ext == QLatin1String("epub")) {
+        // 小说 EPUB 仍留待后续步骤接入解析
         r.status = ImportStatus::Unsupported;
-        r.message = QStringLiteral("小说导入入口已预留（TXT / EPUB），本步骤暂未接入解析");
+        r.message = QStringLiteral("暂不支持 EPUB，目前小说只支持 TXT");
     } else {
         r.status = ImportStatus::Unsupported;
         r.message = QStringLiteral("不支持的文件类型：%1（支持文件夹、ZIP、CBZ）").arg(ext.isEmpty() ? QStringLiteral("无扩展名") : ext);
@@ -571,4 +573,155 @@ ImportResult ImportService::importArchive(const QString &archivePath, const QStr
     r.coverPath = coverPath;
     r.message = QStringLiteral("导入成功（%1 页）").arg(r.pageCount);
     return r;
+}
+
+// =====================================================================
+// TXT 小说导入（第 11 步顺带接入的最小版本）
+// =====================================================================
+
+ImportResult ImportService::importTxt(const QString &txtPath) const
+{
+    const QFileInfo info(txtPath);
+    const QString title = info.completeBaseName().trimmed().isEmpty()
+            ? QStringLiteral("未命名") : info.completeBaseName().trimmed();
+
+    if (!QDir().mkpath(LibraryPaths::filesDir(m_root)) || !QDir().mkpath(LibraryPaths::coversDir(m_root)))
+        return failedResult(txtPath, QStringLiteral("无法创建书库目录（files / covers）"));
+
+    // 1) MD5 去重
+    QString md5, error;
+    qint64 fileSize = 0, modifiedAt = 0;
+    if (!md5OfFile(txtPath, &md5, &fileSize, &modifiedAt, &error))
+        return failedResult(txtPath, error);
+    if (const std::optional<ImportResult> dup = duplicateResult(txtPath, md5))
+        return *dup;
+
+    // 2) 读全文，按和阅读窗口完全相同的规则切章（NovelDocument::splitChapters）
+    const QString text = NovelDocument::readTextFile(txtPath, &error);
+    if (text.isEmpty())
+        return failedResult(txtPath, error.isEmpty() ? QStringLiteral("文本为空") : error);
+    QStringList titles;
+    QStringList bodies;
+    NovelDocument::splitChapters(text, &titles, &bodies);
+    if (titles.isEmpty())
+        return failedResult(txtPath, QStringLiteral("没有可导入的文本内容"));
+
+    QList<int> charCounts;
+    charCounts.reserve(bodies.size());
+    for (const QString &body : bodies) {
+        int n = 0;
+        for (const QChar ch : body) {
+            if (!ch.isSpace())
+                ++n;
+        }
+        charCounts.append(n);
+    }
+
+    // 3) 按传输规则放文件
+    const QString rule = m_options.fileTransferRule;
+    QString storedPath;
+    bool placedFile = false;
+    bool moved = false;
+    if (rule == QLatin1String("link")) {
+        storedPath = txtPath;
+    } else {
+        const QString destPath = LibraryPaths::filesDir(m_root) + QLatin1Char('/') + md5
+                + QLatin1Char('/') + info.fileName();
+        if (rule == QLatin1String("move")) {
+            if (!moveArchiveFile(txtPath, destPath, &error))
+                return failedResult(txtPath, error);
+            moved = true;
+        } else {
+            if (!copyArchiveFile(txtPath, destPath, &error))
+                return failedResult(txtPath, error);
+        }
+        placedFile = true;
+        storedPath = destPath;
+    }
+
+    // 4) 单事务写 books(type=novel) + book_files(kind=txt) + chapters(每章一条) + books.chapter_count
+    qint64 bookId = 0;
+    if (!insertNovel(title, storedPath, fileSize, modifiedAt, md5, titles, charCounts, &bookId, &error)) {
+        if (placedFile) {
+            if (moved) {
+                if (!QFile::rename(storedPath, txtPath))
+                    QFile::remove(storedPath);
+            } else {
+                QFile::remove(storedPath);
+            }
+            QDir().rmdir(QFileInfo(storedPath).absolutePath());
+        }
+        return failedResult(txtPath, QStringLiteral("写入书库失败：%1").arg(error));
+    }
+
+    ImportResult r;
+    r.sourcePath = txtPath;
+    r.status = ImportStatus::Imported;
+    r.bookId = bookId;
+    r.title = title;
+    r.pageCount = int(titles.size());
+    r.message = QStringLiteral("导入成功（%1 章）").arg(titles.size());
+    return r;
+}
+
+bool ImportService::insertNovel(const QString &title, const QString &storedPath, qint64 fileSize, qint64 modifiedAt,
+                                const QString &md5, const QStringList &chapterTitles, const QList<int> &chapterCharCounts,
+                                qint64 *bookIdOut, QString *error) const
+{
+    QSqlDatabase sqlDb = m_db.db();
+    if (!sqlDb.transaction()) {
+        setErr(error, QStringLiteral("开启事务失败：%1").arg(sqlDb.lastError().text()));
+        return false;
+    }
+
+    BookDao bookDao(m_db);
+    FileDao fileDao(m_db);
+    ChapterDao chapterDao(m_db);
+
+    Book book;
+    book.type = BookType::Novel;
+    book.title = title;
+    book.sourceKey = QStringLiteral("local");
+    const qint64 bookId = bookDao.insert(book, error);
+    if (bookId <= 0) {
+        sqlDb.rollback();
+        return false;
+    }
+
+    BookFile file;
+    file.bookId = bookId;
+    file.path = storedPath;
+    file.kind = FileKind::Txt;
+    file.fileSize = fileSize;
+    file.modifiedAt = modifiedAt;
+    file.md5 = md5;
+    file.sortOrder = 0;
+    file.status = FileStatus::Ok;
+    const qint64 fileId = fileDao.add(file, error);
+    if (fileId <= 0) {
+        sqlDb.rollback();
+        return false;
+    }
+
+    for (int i = 0; i < chapterTitles.size(); ++i) {
+        Chapter chapter;
+        chapter.bookId = bookId;
+        chapter.fileId = fileId;
+        chapter.indexNo = i + 1;
+        chapter.title = chapterTitles.at(i);
+        chapter.wordCount = i < chapterCharCounts.size() ? chapterCharCounts.at(i) : 0;
+        if (chapterDao.add(chapter, error) <= 0) {
+            sqlDb.rollback();
+            return false;
+        }
+    }
+
+    if (!sqlDb.commit()) {
+        setErr(error, QStringLiteral("提交事务失败：%1").arg(sqlDb.lastError().text()));
+        sqlDb.rollback();
+        return false;
+    }
+    if (bookIdOut)
+        *bookIdOut = bookId;
+    return true;
 }

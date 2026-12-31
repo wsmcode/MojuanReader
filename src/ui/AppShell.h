@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QList>
 #include <QPoint>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QWidget>
@@ -14,6 +16,7 @@ class QScrollArea;
 class QStackedWidget;
 class QTimer;
 class QWheelEvent;
+class ReadingWindow;
 class ReadingPage;
 class SettingsPage;
 class ShelfPage;
@@ -47,6 +50,7 @@ class AppShell : public QWidget
 public:
     explicit AppShell(Database *database, AppSettings *settings, const QString &libraryRoot,
                       QWidget *parent = nullptr);
+    ~AppShell() override;
 
     SideBar *sideBar() const { return m_sideBar; }
     TopBar *topBar() const { return m_topBar; }
@@ -58,6 +62,10 @@ public:
 
     // 鼠标停在毛玻璃标题栏上滚轮时，把滚动交给当前页面
     void scrollActiveByWheel(QWheelEvent *event);
+
+    // 独立阅读窗口（第 11 步）：同书已开则提到前面；超过 maxWindows 先关掉最早打开的
+    void openReader(qint64 bookId);
+    void closeAllReaders();
 
 signals:
     // 当前页面滚动 / 切页 / 尺寸变化时发出：FramelessWindow 收到后刷新标题栏和工具栏的毛玻璃
@@ -80,6 +88,8 @@ private:
     void syncShelfToolState();
     void showToast(const QString &text, int durationMs = 4200);
     void positionToast();
+    void positionReaderWindow(ReadingWindow *reader);
+    void onReaderClosed(qint64 bookId);
 
     Database *m_database = nullptr;
     AppSettings *m_settings = nullptr;
@@ -97,6 +107,8 @@ private:
 
     ImportQueue *m_importQueue = nullptr;
     bool m_importRunning = false;
+
+    QList<QPointer<ReadingWindow>> m_readers;
 
     QLabel *m_toast = nullptr;
     QTimer *m_toastTimer = nullptr;

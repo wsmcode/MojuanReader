@@ -94,11 +94,16 @@ public:
 private:
     ImportResult importFolder(const QString &dirPath) const;
     ImportResult importArchive(const QString &archivePath, const QString &extension) const;
+    ImportResult importTxt(const QString &txtPath) const;   // 第 11 步顺手接入的最小 TXT 小说导入
     std::optional<ImportResult> duplicateResult(const QString &sourcePath, const QString &md5) const;
 
     bool insertComic(const QString &title, const QString &coverPath, const QString &storedPath,
                      FileKind kind, qint64 fileSize, qint64 modifiedAt, const QString &md5,
                      int pageCount, qint64 *bookIdOut, QString *error) const;
+
+    bool insertNovel(const QString &title, const QString &storedPath, qint64 fileSize, qint64 modifiedAt,
+                     const QString &md5, const QStringList &chapterTitles, const QList<int> &chapterCharCounts,
+                     qint64 *bookIdOut, QString *error) const;
 
     Database &m_db;
     QString m_root;

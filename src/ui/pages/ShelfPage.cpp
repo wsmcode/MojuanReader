@@ -648,7 +648,7 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     if (chosen == infoAct) {
         openInfo(bookId);
     } else if (chosen == readAct) {
-        emit messageRequested(QStringLiteral("阅读窗口将在第 11 步接入"));
+        emit readRequested(bookId);
     } else if (chosen == wantAct) {
         if (!m_database || !m_database->isOpen())
             return;

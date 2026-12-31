@@ -16,6 +16,7 @@ const QString kNovelTagPool = QStringLiteral("ui/tagPoolNovel");
 const QString kComicCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomComic");
 const QString kNovelCustomTagGroups = QStringLiteral("ui/tagBigPoolCustomNovel");
 const QString kReadingMode = QStringLiteral("reading/mode");
+const QString kNovelTheme = QStringLiteral("reading/novelTheme");
 const QString kNovelFontSize = QStringLiteral("reading/novelFontSize");
 const QString kNovelLineHeight = QStringLiteral("reading/novelLineHeight");
 const QString kPreloadPages = QStringLiteral("reading/preloadPages");
@@ -278,13 +279,33 @@ void AppSettings::setNovelTagPool(const QStringList &tags)
 QString AppSettings::readingMode() const
 {
     const QString v = m_settings->value(kReadingMode, QStringLiteral("single")).toString().trimmed();
-    return v.isEmpty() ? QStringLiteral("single") : v;
+    if (v == QLatin1String("single") || v == QLatin1String("double") || v == QLatin1String("scroll"))
+        return v;
+    return QStringLiteral("single");
 }
 
 void AppSettings::setReadingMode(const QString &mode)
 {
     const QString clean = mode.trimmed();
-    setRawIfChanged(kReadingMode, clean.isEmpty() ? QStringLiteral("single") : clean);
+    const QString normalized = (clean == QLatin1String("double") || clean == QLatin1String("scroll"))
+            ? clean : QStringLiteral("single");
+    setRawIfChanged(kReadingMode, normalized);
+}
+
+QString AppSettings::novelTheme() const
+{
+    const QString v = m_settings->value(kNovelTheme, QStringLiteral("paper")).toString().trimmed();
+    if (v == QLatin1String("paper") || v == QLatin1String("sepia") || v == QLatin1String("night"))
+        return v;
+    return QStringLiteral("paper");
+}
+
+void AppSettings::setNovelTheme(const QString &theme)
+{
+    const QString clean = theme.trimmed();
+    const QString normalized = (clean == QLatin1String("sepia") || clean == QLatin1String("night"))
+            ? clean : QStringLiteral("paper");
+    setRawIfChanged(kNovelTheme, normalized);
 }
 
 int AppSettings::novelFontSize() const

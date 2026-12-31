@@ -335,7 +335,8 @@ void BookDetailPage::buildUi()
     m_readBtn->setFocusPolicy(Qt::NoFocus);
     m_readBtn->setFixedHeight(34);
     connect(m_readBtn, &QPushButton::clicked, this, [this] {
-        emit messageRequested(QStringLiteral("阅读窗口将在第 11 步接入"));
+        if (m_bookId > 0)
+            emit readRequested(m_bookId);
     });
     m_wantBtn = new QPushButton(QStringLiteral("加入待读"), hero);
     m_wantBtn->setObjectName(QStringLiteral("GhostBtn"));

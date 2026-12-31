@@ -47,7 +47,8 @@ public:
 signals:
     void backRequested();
     void messageRequested(const QString &text);
-    void bookChanged(qint64 bookId);   // 保存修改 / 收藏评分 / 标签变化后发出
+    void bookChanged(qint64 bookId);   // 保存修改 / 评分 / 标签变化后发出
+    void readRequested(qint64 bookId); // 点「开始阅读」：请求打开独立阅读窗口（第 11 步）
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

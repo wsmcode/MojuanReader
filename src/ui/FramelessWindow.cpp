@@ -590,6 +590,10 @@ void FramelessWindow::initNativeFrame()
 void FramelessWindow::closeEvent(QCloseEvent *event)
 {
     saveGeometryAndState();
+    // 第 11 步：独立阅读窗口是主窗口之外的顶层窗口，不随主窗口关闭自动消失；
+    // 这里先把它们全部关掉（各自会写盘），否则关掉主窗口后进程还留在后台。
+    if (m_shell)
+        m_shell->closeAllReaders();
     QWidget::closeEvent(event);
 }
 
