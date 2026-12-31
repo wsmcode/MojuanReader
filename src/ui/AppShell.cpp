@@ -203,6 +203,15 @@ QPushButton#GhostBtn {
 QPushButton#GhostBtn:hover { background: #f1eee6; color: #1c1a15; }
 QPushButton#GhostBtn:pressed { background: #e9e4d8; }
 QPushButton#GhostBtn:disabled { color: #b3ab9c; border-color: #ece8dd; background: #fbfaf6; }
+QPushButton#TextLinkBtn {
+    border: none;
+    background: transparent;
+    color: #865127;
+    padding: 0 4px;
+    font-size: 11px;
+}
+QPushButton#TextLinkBtn:hover { color: #6f4220; text-decoration: underline; }
+QPushButton#TextLinkBtn:disabled { color: #c3bbac; text-decoration: none; }
 QPushButton#PrimaryBtn:disabled { background: #d8cdbf; color: #fbfaf6; }
 
 QToolButton#StarBtn {

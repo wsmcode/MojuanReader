@@ -8,6 +8,7 @@
 #include <QStringList>
 
 class AppSettings;
+class QFrame;
 class QLabel;
 class QLayout;
 class QLineEdit;
@@ -24,8 +25,8 @@ class QWidget;
  *      · 标签 → 从漫画 / 小说各自的标签大池（TagCatalog）里勾出固定“标签小池”，
  *        存 AppSettings 的 ui/tagPoolComic / ui/tagPoolNovel；简介页点「添加」时只显示这个小池，
  *        后续“按标签筛选”也复用同一套固定小池；支持恢复默认
- *        · 大池支持新建自定义分组、往自定义分组里添加 / 删除自定义标签、删除自定义分组；
- *          自定义分组存 AppSettings 的 ui/tagBigPoolCustomComic / ui/tagBigPoolCustomNovel（JSON）；
+ *        · 大池支持新建自定义分组、往自定义分组【以及内置分组】里添加 / 删除自定义标签、删除自定义分组；
+ *          挂在内置分组下的自定义标签同样存在 ui/tagBigPoolCustomComic / ui/tagBigPoolCustomNovel（JSON）；
  *          大池右上角也有「恢复默认」，清空自定义分组 / 标签（小池里残留的自定义标签一并剔除）
  *  - 其余选项仍在第 12 步逐项接入
  */
@@ -35,7 +36,12 @@ class SettingsPage : public QScrollArea
 public:
     explicit SettingsPage(AppSettings *settings, QWidget *parent = nullptr);
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
+    void healChipEdge(QWidget *chip);
+    void healPreviewRegion();
     void showCategory(int index);
     void buildTagPoolSettings();
     void reloadTagCategory();
@@ -60,6 +66,7 @@ private:
     void resetBigPoolToDefault();
 
     AppSettings *m_settings = nullptr;
+    QFrame *m_detailCard = nullptr;
     QLabel *m_detailTitle = nullptr;
     QLabel *m_detailSub = nullptr;
     QVBoxLayout *m_rowsLayout = nullptr;

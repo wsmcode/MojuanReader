@@ -24,7 +24,9 @@ class QWidget;
  * “简介”页面（第 9 步，当前页模式）：
  *  - 默认是干净只读视图：封面 + 标题 / 作者 / 出版信息 + 星级 + 简介正文 + 文件信息 + 标签
  *  - 标题 / 作者 / 简介只有点击「编辑」后才出现输入框；「取消」放弃修改，「保存修改」写回书库并回到只读视图
- *  - 收藏与评分：1~5 颗星写回 books.favorite_level（0 表示未收藏），再次点击同一颗可清除
+ *  - 评分：1~5 颗星写回 books.favorite_level（0 表示未评分），再次点击同一颗可清除；
+ *          星级右边有独立的「重置评分」按钮，误触后可一键清零回未评分
+ *          （该字段历史上同时被书架“只看收藏 / 收藏优先”复用，等收藏夹 UI 接入后再拆分语义）
  *  - 标签：位于标题 / 收藏评分下方、操作按钮上方的标签区；默认只显示这本书已有的标签
  *          （不显示任何未关联标签，也不常驻输入框）；点右上角「添加」才展开“常用标签小池”面板
  *          （小池在 设置 → 标签 里从内置大池 + 自定义大池固定下来，存
@@ -56,6 +58,7 @@ private:
     void refreshReadView();
     void refreshTags();
     void refreshStars();
+    void scheduleStarRowHeal();
     void refreshReadingListButton();
     void refreshFileInfo();
     void enterEditMode();
@@ -92,6 +95,7 @@ private:
     QLabel *m_titleLabel = nullptr;
     QLabel *m_metaLineLabel = nullptr;
     QLabel *m_favoriteState = nullptr;
+    QPushButton *m_resetRatingBtn = nullptr;
     QList<QToolButton *> m_starButtons;
     QPushButton *m_readBtn = nullptr;
     QPushButton *m_wantBtn = nullptr;

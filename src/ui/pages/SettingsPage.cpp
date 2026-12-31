@@ -9,6 +9,7 @@
 #include "../../data/TagCatalog.h"
 
 #include <QButtonGroup>
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -134,6 +135,7 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
 
     auto *detailCard = new QFrame(canvas);
     detailCard->setObjectName(QStringLiteral("Card"));
+    m_detailCard = detailCard;
     auto *detailLay = new QVBoxLayout(detailCard);
     detailLay->setContentsMargins(24, 22, 24, 22);
     detailLay->setSpacing(0);
@@ -157,6 +159,41 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
     lay->addStretch(1);
 
     showCategory(0);
+}
+
+bool SettingsPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
+        auto *chip = qobject_cast<QPushButton *>(watched);
+        if (chip && chip->objectName() == QLatin1String("PoolChip"))
+            healChipEdge(chip);
+    }
+    return QScrollArea::eventFilter(watched, event);
+}
+
+void SettingsPage::healChipEdge(QWidget *chip)
+{
+    if (!m_detailCard || !chip)
+        return;
+    // 分层透明窗口 + 非整数缩放（本机 1.14583）下，胶囊 hover / 选中态局部重绘时，
+    // 脏区右缘可能多清掉 1 个物理像素列而透出桌面。只把胶囊右缘那一条窄带
+    // 交给不透明的详情卡片重画一次（面积很小），用卡片底色把那一列补回来。
+    const QPoint right = chip->mapTo(m_detailCard, QPoint(chip->width(), 0));
+    const QRect strip(right.x() - 2, right.y() - 2, 5, chip->height() + 4);
+    m_detailCard->update(strip);
+}
+
+void SettingsPage::healPreviewRegion()
+{
+    if (!m_detailCard || !m_smallPoolPreviewHost)
+        return;
+    QTimer::singleShot(0, this, [this] {
+        if (!m_detailCard || !m_smallPoolPreviewHost)
+            return;
+        const QRect r(m_smallPoolPreviewHost->mapTo(m_detailCard, QPoint(-6, -6)),
+                      m_smallPoolPreviewHost->size() + QSize(12, 12));
+        m_detailCard->update(r);
+    });
 }
 
 void SettingsPage::showCategory(int index)
@@ -397,6 +434,7 @@ void SettingsPage::buildTagPoolSettings()
 
     const QStringList selected = currentSmallPool();
     const TagCatalog::Groups builtin = TagCatalog::groupsFor(type);
+    const TagCatalog::Groups customGroups = currentCustomGroups();
     for (const TagCatalog::Group &group : builtin) {
         auto *row = new QWidget;
         auto *rowLay = new QHBoxLayout(row);
@@ -407,6 +445,10 @@ void SettingsPage::buildTagPoolSettings()
         groupLabel->setFixedSize(96, 26);
         groupLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         rowLay->addWidget(groupLabel, 0, Qt::AlignTop);
+
+        auto *content = new QVBoxLayout;
+        content->setContentsMargins(0, 0, 0, 0);
+        content->setSpacing(6);
 
         auto *chipsHost = new QWidget(row);
         auto *flow = new FlowLayout(chipsHost, 6, 6);
@@ -422,13 +464,111 @@ void SettingsPage::buildTagPoolSettings()
             chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             const bool inPool = selected.contains(tagName);
             chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
-            connect(chip, &QPushButton::clicked, this, [this, tagName](bool checked) {
+            chip->installEventFilter(this);
+            connect(chip, &QPushButton::clicked, this, [this, tagName, chip](bool checked) {
                 toggleSmallPoolTag(tagName, checked);
+                healChipEdge(chip);
             });
             flow->addWidget(chip);
             m_tagPoolButtons.insert(tagName, chip);
         }
-        rowLay->addWidget(chipsHost, 1);
+
+        // 往内置分组里追加过的自定义标签：也能勾选进小池，并带一个 × 可从大池删除
+        QStringList extraTags;
+        for (const TagCatalog::Group &cg : customGroups) {
+            if (cg.title.compare(group.title, Qt::CaseInsensitive) == 0) {
+                extraTags = cg.tags;
+                break;
+            }
+        }
+        for (const QString &tagName : extraTags) {
+            auto *chipWrap = new QWidget(chipsHost);
+            auto *cwl = new QHBoxLayout(chipWrap);
+            cwl->setContentsMargins(0, 0, 0, 0);
+            cwl->setSpacing(2);
+
+            auto *chip = new QPushButton(tagName, chipWrap);
+            chip->setObjectName(QStringLiteral("PoolChip"));
+            chip->setCheckable(true);
+            chip->setChecked(selected.contains(tagName));
+            chip->setCursor(Qt::PointingHandCursor);
+            chip->setFocusPolicy(Qt::NoFocus);
+            chip->setFixedHeight(26);
+            chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            const bool inPool = selected.contains(tagName);
+            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
+            chip->installEventFilter(this);
+            connect(chip, &QPushButton::clicked, this, [this, tagName, chip](bool checked) {
+                toggleSmallPoolTag(tagName, checked);
+                healChipEdge(chip);
+            });
+            cwl->addWidget(chip);
+
+            auto *removeBtn = new QToolButton(chipWrap);
+            removeBtn->setObjectName(QStringLiteral("ChipRemoveBtn"));
+            removeBtn->setText(QStringLiteral("×"));
+            removeBtn->setCursor(Qt::PointingHandCursor);
+            removeBtn->setFocusPolicy(Qt::NoFocus);
+            removeBtn->setFixedSize(18, 18);
+            removeBtn->setToolTip(QStringLiteral("从大池删除自定义标签「%1」").arg(tagName));
+            connect(removeBtn, &QToolButton::clicked, this, [this, groupTitle = group.title, tagName] {
+                removeCustomTag(groupTitle, tagName);
+            });
+            cwl->addWidget(removeBtn, 0, Qt::AlignVCenter);
+
+            flow->addWidget(chipWrap);
+            m_tagPoolButtons.insert(tagName, chip);
+        }
+
+        auto *addTagBtn = new QPushButton(QStringLiteral("＋ 添加标签"), chipsHost);
+        addTagBtn->setObjectName(QStringLiteral("CustomTagBtn"));
+        addTagBtn->setCursor(Qt::PointingHandCursor);
+        addTagBtn->setFocusPolicy(Qt::NoFocus);
+        addTagBtn->setFixedHeight(26);
+        addTagBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        addTagBtn->setToolTip(QStringLiteral("往内置分组「%1」里追加一个自定义标签").arg(group.title));
+        connect(addTagBtn, &QPushButton::clicked, this, [this, groupTitle = group.title] {
+            beginAddCustomTag(groupTitle);
+        });
+        flow->addWidget(addTagBtn);
+        content->addWidget(chipsHost);
+
+        if (m_addingTagGroup.compare(group.title, Qt::CaseInsensitive) == 0) {
+            auto *addRow = new QWidget(row);
+            auto *arl = new QHBoxLayout(addRow);
+            arl->setContentsMargins(0, 0, 0, 0);
+            arl->setSpacing(6);
+            auto *edit = new QLineEdit(addRow);
+            edit->setObjectName(QStringLiteral("Field"));
+            edit->setPlaceholderText(QStringLiteral("输入要追加到「%1」的自定义标签").arg(group.title));
+            edit->setMaxLength(20);
+            edit->setFixedHeight(30);
+            auto *okBtn = new QPushButton(QStringLiteral("添加"), addRow);
+            okBtn->setObjectName(QStringLiteral("GhostBtn"));
+            okBtn->setCursor(Qt::PointingHandCursor);
+            okBtn->setFocusPolicy(Qt::NoFocus);
+            okBtn->setFixedHeight(30);
+            auto *cancelBtn = new QPushButton(QStringLiteral("取消"), addRow);
+            cancelBtn->setObjectName(QStringLiteral("GhostBtn"));
+            cancelBtn->setCursor(Qt::PointingHandCursor);
+            cancelBtn->setFocusPolicy(Qt::NoFocus);
+            cancelBtn->setFixedHeight(30);
+            arl->addWidget(edit, 1);
+            arl->addWidget(okBtn);
+            arl->addWidget(cancelBtn);
+            m_customTagEdit = edit;
+            connect(edit, &QLineEdit::returnPressed, this, [this, groupTitle = group.title] {
+                commitAddCustomTag(groupTitle);
+            });
+            connect(okBtn, &QPushButton::clicked, this, [this, groupTitle = group.title] {
+                commitAddCustomTag(groupTitle);
+            });
+            connect(cancelBtn, &QPushButton::clicked, this, &SettingsPage::cancelAddCustomTag);
+            content->addWidget(addRow);
+            QTimer::singleShot(0, edit, [edit] { edit->setFocus(Qt::OtherFocusReason); });
+        }
+
+        rowLay->addLayout(content, 1);
         m_rowsLayout->addWidget(row);
     }
 
@@ -447,7 +587,6 @@ void SettingsPage::buildTagPoolSettings()
     chl->addWidget(customHint);
     m_rowsLayout->addWidget(customHead);
 
-    const TagCatalog::Groups customGroups = currentCustomGroups();
     if (customGroups.isEmpty()) {
         auto *emptyWrap = new QWidget;
         auto *ewl = new QVBoxLayout(emptyWrap);
@@ -495,8 +634,10 @@ void SettingsPage::buildTagPoolSettings()
             chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             const bool inPool = selected.contains(tagName);
             chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
-            connect(chip, &QPushButton::clicked, this, [this, tagName](bool checked) {
+            chip->installEventFilter(this);
+            connect(chip, &QPushButton::clicked, this, [this, tagName, chip](bool checked) {
                 toggleSmallPoolTag(tagName, checked);
+                healChipEdge(chip);
             });
             cwl->addWidget(chip);
 
@@ -698,6 +839,7 @@ void SettingsPage::refreshSmallPoolUi()
             chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
         }
     }
+    healPreviewRegion();
 }
 
 // ======================= 标签大池：自定义分组 / 标签 =======================
@@ -836,6 +978,14 @@ void SettingsPage::commitAddCustomTag(const QString &groupTitle)
             target = i;
             break;
         }
+    }
+    // 内置分组此前没有自定义标签时，还不在自定义大池里：按内置分组名新建一条“追加标签”的记录
+    if (target < 0 && TagCatalog::isBuiltinGroup(currentBookType(), groupTitle)) {
+        TagCatalog::Group builtinOverlay;
+        builtinOverlay.title = groupTitle;
+        builtinOverlay.custom = true;
+        groups.append(builtinOverlay);
+        target = groups.size() - 1;
     }
     if (target < 0) {
         showTagMessage(QStringLiteral("分组「%1」不存在，可能已经被删除").arg(groupTitle));

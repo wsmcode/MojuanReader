@@ -224,9 +224,10 @@ inline bool isBuiltinTag(BookType type, const QString &name)
 /**
  * 归一“自定义大池”：
  *  - 分组名 / 标签名去首尾空白，跳过空值
- *  - 不允许与内置分组重名（内置分组固定只读），同名自定义分组会合并到先出现的那组
- *  - 标签不能与内置标签重复，也不能跨自定义分组重复（忽略大小写）
- *  - 允许空分组（用户可以先建分组，再慢慢往里加标签）
+ *  - 允许用内置分组名作为标题：表示“往这个内置分组里追加自定义标签”，归一后合并进对应内置组；
+ *    内置分组只用来挂追加的标签，删光后不保留空壳（不能靠同名分组复制内置标签）
+ *  - 标签不能与内置标签重复，也不能跨分组重复（忽略大小写）
+ *  - 允许空的自定义分组（用户可以先建分组，再慢慢往里加标签）
  */
 inline Groups normalizeCustomGroups(const Groups &raw, BookType type)
 {
@@ -237,7 +238,7 @@ inline Groups normalizeCustomGroups(const Groups &raw, BookType type)
 
     for (const Group &rawGroup : raw) {
         const QString title = rawGroup.title.trimmed();
-        if (title.isEmpty() || Detail::containsName(builtinGroups, title))
+        if (title.isEmpty())
             continue;
         int index = Detail::indexOfTitle(result, title);
         if (index < 0) {
@@ -257,18 +258,43 @@ inline Groups normalizeCustomGroups(const Groups &raw, BookType type)
             seenTags.append(tag);
         }
     }
+    for (int i = result.size() - 1; i >= 0; --i) {
+        const QString &title = result.at(i).title;
+        bool isBuiltinTitle = false;
+        for (const QString &builtinTitle : builtinGroups) {
+            if (title.compare(builtinTitle, Qt::CaseInsensitive) == 0) {
+                isBuiltinTitle = true;
+                break;
+            }
+        }
+        if (isBuiltinTitle && result.at(i).tags.isEmpty())
+            result.removeAt(i);
+    }
+    for (Group &g : result) {
+        for (const QString &builtinTitle : builtinGroups) {
+            if (g.title.compare(builtinTitle, Qt::CaseInsensitive) == 0) {
+                g.title = builtinTitle;   // 统一成内置分组的规范写法
+                break;
+            }
+        }
+    }
     return result;
 }
 
-/** 内置大池在前、自定义分组在后，得到设置页实际展示的整座大池 */
+/** 内置大池在前、自定义分组在后；挂在内置分组名下的自定义标签会追加到对应内置分组的末尾 */
 inline Groups mergedGroupsFor(BookType type, const Groups &custom)
 {
     Groups result = groupsFor(type);
     const Groups cleanCustom = normalizeCustomGroups(custom, type);
     for (const Group &group : cleanCustom) {
-        Group g = group;
-        g.custom = true;
-        result.append(g);
+        const int builtinIndex = Detail::indexOfTitle(result, group.title);
+        if (builtinIndex >= 0) {
+            result[builtinIndex].tags.append(group.tags);
+        } else {
+            Group g = group;
+            g.custom = true;
+            result.append(g);
+        }
     }
     return result;
 }
@@ -276,9 +302,9 @@ inline Groups mergedGroupsFor(BookType type, const Groups &custom)
 /** 把内置大池与自定义大池拍平成一组名字（校验 / 归一小池 / 后续搜索标签池时用） */
 inline QStringList allTagsFor(BookType type, const Groups &custom)
 {
-    QStringList result = allTagsFor(type);
-    const Groups cleanCustom = normalizeCustomGroups(custom, type);
-    for (const Group &group : cleanCustom)
+    QStringList result;
+    const Groups merged = mergedGroupsFor(type, custom);
+    for (const Group &group : merged)
         result.append(group.tags);
     return result;
 }

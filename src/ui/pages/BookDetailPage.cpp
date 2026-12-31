@@ -30,10 +30,12 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QStyle>
 #include <QToolButton>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -123,7 +125,7 @@ void BookDetailPage::buildUi()
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
     titleCol->addWidget(makeLabel(QStringLiteral("简介"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("查看书籍信息，整理简介、标签与收藏评分；默认只读，点「编辑」才可修改"),
+    titleCol->addWidget(makeLabel(QStringLiteral("查看书籍信息，整理简介、标签与评分；默认只读，点「编辑」才可修改"),
                                   QStringLiteral("PageSub"), canvas));
     root->addLayout(titleCol);
 
@@ -179,7 +181,7 @@ void BookDetailPage::buildUi()
     col->addSpacing(4);
     auto *starRow = new QHBoxLayout;
     starRow->setSpacing(4);
-    starRow->addWidget(makeLabel(QStringLiteral("收藏 / 评分"), QStringLiteral("FieldLabel"), hero));
+    starRow->addWidget(makeLabel(QStringLiteral("评分"), QStringLiteral("FieldLabel"), hero));
     starRow->addSpacing(6);
     for (int i = 0; i < 5; ++i) {
         auto *star = new QToolButton(hero);
@@ -194,7 +196,7 @@ void BookDetailPage::buildUi()
             if (!m_book)
                 return;
             const int clicked = i + 1;
-            // 点当前星级会清除（回到 0 未收藏）
+            // 点当前星级会清除（回到 0 未评分）
             setFavoriteLevel(m_book->favoriteLevel == clicked ? 0 : clicked);
         });
         m_starButtons.append(star);
@@ -202,7 +204,16 @@ void BookDetailPage::buildUi()
     }
     starRow->addSpacing(8);
     m_favoriteState = makeLabel(QString(), QStringLiteral("FavoriteState"), hero);
+    m_favoriteState->installEventFilter(this);
     starRow->addWidget(m_favoriteState);
+    m_resetRatingBtn = new QPushButton(QStringLiteral("重置评分"), hero);
+    m_resetRatingBtn->setObjectName(QStringLiteral("TextLinkBtn"));
+    m_resetRatingBtn->setCursor(Qt::PointingHandCursor);
+    m_resetRatingBtn->setFocusPolicy(Qt::NoFocus);
+    m_resetRatingBtn->setFixedHeight(24);
+    m_resetRatingBtn->setToolTip(QStringLiteral("把评分清零、回到未评分（误触星标时用）"));
+    connect(m_resetRatingBtn, &QPushButton::clicked, this, [this] { setFavoriteLevel(0); });
+    starRow->addWidget(m_resetRatingBtn);
     starRow->addStretch(1);
     col->addLayout(starRow);
     col->addSpacing(2);
@@ -639,6 +650,7 @@ void BookDetailPage::refreshStars()
         return;
     const int level = qBound(0, m_book->favoriteLevel, 5);
     const int shown = m_hoverStar > 0 ? m_hoverStar : level;
+    bool visualChanged = false;
     for (int i = 0; i < m_starButtons.size(); ++i) {
         QToolButton *star = m_starButtons.at(i);
         const bool filled = i < shown;
@@ -647,19 +659,47 @@ void BookDetailPage::refreshStars()
             star->style()->unpolish(star);
             star->style()->polish(star);
             star->update();
+            visualChanged = true;
         }
     }
-    if (level > 0)
-        m_favoriteState->setText(QStringLiteral("已收藏 · %1 星").arg(level));
-    else
-        m_favoriteState->setText(QStringLiteral("未收藏"));
+    const QString stateText = level > 0 ? QStringLiteral("已评分 · %1 星").arg(level)
+                                        : QStringLiteral("未评分");
+    if (m_favoriteState->text() != stateText) {
+        m_favoriteState->setText(stateText);
+        visualChanged = true;
+    }
     const bool active = level > 0;
     if (m_favoriteState->property("active").toBool() != active) {
         m_favoriteState->setProperty("active", active);
         m_favoriteState->style()->unpolish(m_favoriteState);
         m_favoriteState->style()->polish(m_favoriteState);
         m_favoriteState->update();
+        visualChanged = true;
     }
+    if (m_resetRatingBtn)
+        m_resetRatingBtn->setEnabled(level > 0);
+    if (visualChanged)
+        scheduleStarRowHeal();
+}
+
+void BookDetailPage::scheduleStarRowHeal()
+{
+    // 分层透明窗口（WA_TranslucentBackground）在非整数缩放（本机 1.14583）下，
+    // 子控件局部重绘的脏区右侧可能多清掉 1 个物理像素列，露出桌面形成一条竖线。
+    // 星级区 widget 小，直接把整条星级区在父级卡片上重刷一遍，把那条像素用卡片底色补回来。
+    if (!m_favoriteState)
+        return;
+    QWidget *hero = m_favoriteState->parentWidget();
+    if (!hero)
+        return;
+    QTimer::singleShot(0, hero, [this, hero] {
+        if (!m_favoriteState || !hero)
+            return;
+        QRect band = m_favoriteState->geometry();
+        for (QToolButton *star : m_starButtons)
+            band = band.united(QRect(star->mapTo(hero, QPoint(0, 0)), star->size()));
+        hero->update(band.adjusted(-4, -2, 8, 2));
+    });
 }
 
 bool BookDetailPage::isTagAttached(const QString &name) const
@@ -880,7 +920,7 @@ void BookDetailPage::setFavoriteLevel(int level)
     updated.favoriteLevel = target;
     QString error;
     if (!BookDao(*m_database).update(updated, &error)) {
-        emit messageRequested(QStringLiteral("保存收藏评分失败：%1").arg(error));
+        emit messageRequested(QStringLiteral("保存评分失败：%1").arg(error));
         refreshStars();
         return;
     }
@@ -888,8 +928,8 @@ void BookDetailPage::setFavoriteLevel(int level)
     m_hoverStar = 0;
     refreshStars();
     emit bookChanged(m_bookId);
-    emit messageRequested(target > 0 ? QStringLiteral("已收藏并评分：%1 星").arg(target)
-                                      : QStringLiteral("已清除收藏与评分"));
+    emit messageRequested(target > 0 ? QStringLiteral("已评分：%1 星").arg(target)
+                                      : QStringLiteral("已重置评分"));
 }
 
 void BookDetailPage::refreshReadingListButton()
@@ -1050,6 +1090,13 @@ bool BookDetailPage::eventFilter(QObject *watched, QEvent *event)
                 m_hoverStar = 0;
                 refreshStars();
             }
+        }
+    } else if (watched == m_favoriteState && event->type() == QEvent::Resize) {
+        // 评分文字变长 / 变短时，把新旧两条边界一起在卡片上重刷，盖掉透明窗口残留的 1px 透底竖线
+        auto *re = static_cast<QResizeEvent *>(event);
+        if (QWidget *hero = m_favoriteState->parentWidget()) {
+            const QRect oldRect(m_favoriteState->pos(), re->oldSize());
+            hero->update(oldRect.united(m_favoriteState->geometry()).adjusted(-2, -2, 4, 2));
         }
     }
     return QScrollArea::eventFilter(watched, event);
