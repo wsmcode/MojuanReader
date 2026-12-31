@@ -129,6 +129,12 @@ public:
     QString zipEncoding() const;                 // 默认 "auto"，可选 auto / gbk / utf-8 等
     void setZipEncoding(const QString &encoding);
 
+    // ---- 封面提取规则（导入漫画时使用） ----
+    QString coverExtractRule() const;            // 默认 "first"，可选 first / index / manual
+    void setCoverExtractRule(const QString &rule);
+    int coverExtractIndex() const;               // 指定位置（第几张，1 起），默认 1，范围 1~999
+    void setCoverExtractIndex(int index);
+
     // ---- 隐私 ----
     bool privacyMode() const;                    // 默认 false
     void setPrivacyMode(bool enabled);

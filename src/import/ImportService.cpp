@@ -1,4 +1,4 @@
-#include "ImportService.h"
+﻿#include "ImportService.h"
 
 #include "ArchiveExtract.h"
 #include "ZipArchive.h"
@@ -51,6 +51,16 @@ QString normalizedTransferRule(const QString &rule)
     if (r == QLatin1String("move") || r == QLatin1String("link"))
         return r;
     return QStringLiteral("copy");
+}
+
+/** -1 = 不自动取封面（manual）；否则返回 0 起的页码（first / index；越界夹到最后一页） */
+int coverPageIndex(int pageCount, const ImportOptions &options)
+{
+    if (options.coverRule == QLatin1String("manual"))
+        return -1;
+    if (options.coverRule == QLatin1String("index") && pageCount > 0)
+        return qBound(1, options.coverIndex, pageCount) - 1;
+    return pageCount > 0 ? 0 : -1;
 }
 
 /** 读取整个文件到内存（用于封面提取，带大小上限，避免异常大文件吃内存） */
@@ -321,6 +331,9 @@ ImportService::ImportService(Database &database, const QString &libraryRoot, con
     m_options.fileTransferRule = normalizedTransferRule(m_options.fileTransferRule);
     m_options.zipEncoding = m_options.zipEncoding.trimmed().isEmpty()
             ? QStringLiteral("auto") : m_options.zipEncoding.trimmed();
+    if (m_options.coverRule != QLatin1String("index") && m_options.coverRule != QLatin1String("manual"))
+        m_options.coverRule = QStringLiteral("first");
+    m_options.coverIndex = qBound(1, m_options.coverIndex, 999);
 }
 
 ImportSummary ImportService::importPaths(const QStringList &paths, const ProgressCallback &progress) const
@@ -518,14 +531,18 @@ ImportResult ImportService::importFolder(const QString &dirPath) const
     if (const std::optional<ImportResult> dup = duplicateResult(dirPath, md5))
         return *dup;
 
-    // 3) 第一页做封面
-    const QString firstImage = baseDir.filePath(relPages.first());
-    QByteArray coverBytes;
-    if (!readFileBytes(firstImage, &coverBytes, &error))
-        return failedResult(dirPath, QStringLiteral("读取第一页失败：%1").arg(error));
-    const QString coverPath = LibraryPaths::coversDir(m_root) + QLatin1Char('/') + md5 + QStringLiteral(".jpg");
-    if (!saveCover(coverBytes, coverPath, &error))
-        return failedResult(dirPath, error);
+    // 3) 按封面提取规则取页做封面（manual 不自动生成；index 超出页数时夹到最后一页）
+    const int coverIdx = coverPageIndex(relPages.size(), m_options);
+    QString coverPath;
+    if (coverIdx >= 0) {
+        const QString coverImage = baseDir.filePath(relPages.at(coverIdx));
+        QByteArray coverBytes;
+        if (!readFileBytes(coverImage, &coverBytes, &error))
+            return failedResult(dirPath, QStringLiteral("读取封面页失败：%1").arg(error));
+        coverPath = LibraryPaths::coversDir(m_root) + QLatin1Char('/') + md5 + QStringLiteral(".jpg");
+        if (!saveCover(coverBytes, coverPath, &error))
+            return failedResult(dirPath, error);
+    }
 
     // 4) 按传输规则放文件
     const QString rule = m_options.fileTransferRule;
@@ -539,13 +556,13 @@ ImportResult ImportService::importFolder(const QString &dirPath) const
                 + QLatin1Char('/') + title;
         if (rule == QLatin1String("move")) {
             if (!moveFolderPages(dirPath, destDir, relPages, &error)) {
-                QFile::remove(coverPath);
+                if (!coverPath.isEmpty()) QFile::remove(coverPath);
                 return failedResult(dirPath, error);
             }
             moved = true;
         } else {
             if (!copyFolderPages(dirPath, destDir, relPages, &error)) {
-                QFile::remove(coverPath);
+                if (!coverPath.isEmpty()) QFile::remove(coverPath);
                 return failedResult(dirPath, error);
             }
         }
@@ -565,7 +582,7 @@ ImportResult ImportService::importFolder(const QString &dirPath) const
                 QDir(storedPath).removeRecursively();
             }
         }
-        QFile::remove(coverPath);
+        if (!coverPath.isEmpty()) QFile::remove(coverPath);
         return failedResult(dirPath, QStringLiteral("写入书库失败：%1").arg(error));
     }
 
@@ -613,13 +630,17 @@ ImportResult ImportService::importArchive(const QString &archivePath, const QStr
         return importStagedArchive(archivePath, extension);
     }
 
-    // 3) 读第一页并验证能解码（压缩包损坏 / 第一页不是有效图片就判失败）
-    const QByteArray coverBytes = zip.read(pages.first(), 256LL * 1024 * 1024, &error);
-    if (coverBytes.isEmpty())
-        return failedResult(archivePath, QStringLiteral("读取第一页失败：%1").arg(error.isEmpty() ? QStringLiteral("压缩包可能损坏") : error));
-    const QString coverPath = LibraryPaths::coversDir(m_root) + QLatin1Char('/') + md5 + QStringLiteral(".jpg");
-    if (!saveCover(coverBytes, coverPath, &error))
-        return failedResult(archivePath, QStringLiteral("解析第一页失败（压缩包可能损坏）：%1").arg(error));
+    // 3) 按封面提取规则读封面页并验证能解码（manual 不自动取封面；index 超出时夹到最后一页）
+    const int coverIdx = coverPageIndex(pages.size(), m_options);
+    QString coverPath;
+    if (coverIdx >= 0) {
+        const QByteArray coverBytes = zip.read(pages.at(coverIdx), 256LL * 1024 * 1024, &error);
+        if (coverBytes.isEmpty())
+            return failedResult(archivePath, QStringLiteral("读取封面页失败：%1").arg(error.isEmpty() ? QStringLiteral("压缩包可能损坏") : error));
+        coverPath = LibraryPaths::coversDir(m_root) + QLatin1Char('/') + md5 + QStringLiteral(".jpg");
+        if (!saveCover(coverBytes, coverPath, &error))
+            return failedResult(archivePath, QStringLiteral("解析封面页失败（压缩包可能损坏）：%1").arg(error));
+    }
 
     // 4) 按传输规则放压缩包文件
     const QString rule = m_options.fileTransferRule;
@@ -633,13 +654,13 @@ ImportResult ImportService::importArchive(const QString &archivePath, const QStr
                 + QLatin1Char('/') + info.fileName();
         if (rule == QLatin1String("move")) {
             if (!moveArchiveFile(archivePath, destPath, &error)) {
-                QFile::remove(coverPath);
+                if (!coverPath.isEmpty()) QFile::remove(coverPath);
                 return failedResult(archivePath, error);
             }
             moved = true;
         } else {
             if (!copyArchiveFile(archivePath, destPath, &error)) {
-                QFile::remove(coverPath);
+                if (!coverPath.isEmpty()) QFile::remove(coverPath);
                 return failedResult(archivePath, error);
             }
         }
@@ -660,7 +681,7 @@ ImportResult ImportService::importArchive(const QString &archivePath, const QStr
             }
             QDir().rmdir(QFileInfo(storedPath).absolutePath());   // 只删空的 files/<md5> 目录
         }
-        QFile::remove(coverPath);
+        if (!coverPath.isEmpty()) QFile::remove(coverPath);
         return failedResult(archivePath, QStringLiteral("写入书库失败：%1").arg(error));
     }
 

@@ -30,6 +30,8 @@ const QString kHistoryLimit = QStringLiteral("reading/historyLimit");
 const QString kMaxWindows = QStringLiteral("reading/maxWindows");
 const QString kFileTransferRule = QStringLiteral("import/fileTransferRule");
 const QString kZipEncoding = QStringLiteral("import/zipEncoding");
+const QString kCoverExtractRule = QStringLiteral("cover/extractRule");
+const QString kCoverExtractIndex = QStringLiteral("cover/extractIndex");
 const QString kPrivacyMode = QStringLiteral("privacy/mode");
 const QString kLibraryRoot = QStringLiteral("library/root");
 const QString kWindowGeometry = QStringLiteral("window/geometry");
@@ -518,6 +520,34 @@ void AppSettings::setZipEncoding(const QString &encoding)
 {
     const QString clean = encoding.trimmed();
     setRawIfChanged(kZipEncoding, clean.isEmpty() ? QStringLiteral("auto") : clean);
+}
+
+// ---- 封面提取 ----
+
+QString AppSettings::coverExtractRule() const
+{
+    const QString v = m_settings->value(kCoverExtractRule, QStringLiteral("first")).toString().trimmed().toLower();
+    if (v == QLatin1String("index") || v == QLatin1String("manual"))
+        return v;
+    return QStringLiteral("first");
+}
+
+void AppSettings::setCoverExtractRule(const QString &rule)
+{
+    const QString clean = rule.trimmed().toLower();
+    const QString v = (clean == QLatin1String("index") || clean == QLatin1String("manual"))
+            ? clean : QStringLiteral("first");
+    setRawIfChanged(kCoverExtractRule, v);
+}
+
+int AppSettings::coverExtractIndex() const
+{
+    return clampInt(m_settings->value(kCoverExtractIndex, 1).toInt(), 1, 999);
+}
+
+void AppSettings::setCoverExtractIndex(int index)
+{
+    setRawIfChanged(kCoverExtractIndex, clampInt(index, 1, 999));
 }
 
 // ---- 隐私 ----

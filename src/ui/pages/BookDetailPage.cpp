@@ -7,6 +7,7 @@
 #include "../TitleBar.h"
 #include "../TopBar.h"
 #include "../../app/AppSettings.h"
+#include "../../app/LibraryPaths.h"
 
 #include "data/BookDao.h"
 #include "data/ChapterDao.h"
@@ -21,10 +22,13 @@
 #include <QDialog>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLayout>
@@ -168,10 +172,18 @@ void BookDetailPage::buildUi()
     coverFrame->setObjectName(QStringLiteral("CoverFrame"));
     auto *coverLay = new QVBoxLayout(coverFrame);
     coverLay->setContentsMargins(10, 10, 10, 10);
-    coverLay->setSpacing(0);
+    coverLay->setSpacing(6);
     m_cover = new CoverPlaceholder(QString(), coverFrame);
     m_cover->setFixedSize(236, 332);
     coverLay->addWidget(m_cover);
+    m_changeCoverBtn = new QPushButton(QStringLiteral("更换封面…"), coverFrame);
+    m_changeCoverBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_changeCoverBtn->setFixedHeight(28);
+    m_changeCoverBtn->setCursor(Qt::PointingHandCursor);
+    m_changeCoverBtn->setFocusPolicy(Qt::NoFocus);
+    m_changeCoverBtn->setToolTip(QStringLiteral("从本地选一张图片作为这本书的自定义封面"));
+    connect(m_changeCoverBtn, &QPushButton::clicked, this, &BookDetailPage::changeCover);
+    coverLay->addWidget(m_changeCoverBtn, 0, Qt::AlignHCenter);
     hl->addWidget(coverFrame, 0, Qt::AlignTop);
 
     auto *col = new QVBoxLayout;
@@ -507,6 +519,14 @@ void BookDetailPage::buildUi()
     fl->addWidget(m_authorEdit);
 
     fl->addSpacing(2);
+    fl->addWidget(makeLabel(QStringLiteral("出版时间"), QStringLiteral("FieldLabel"), m_editView));
+    m_publishedEdit = new QLineEdit(m_editView);
+    m_publishedEdit->setObjectName(QStringLiteral("Field"));
+    m_publishedEdit->setPlaceholderText(QStringLiteral("如 2024-05 或 2024，可留空"));
+    m_publishedEdit->setFixedHeight(34);
+    fl->addWidget(m_publishedEdit);
+
+    fl->addSpacing(2);
     fl->addWidget(makeLabel(QStringLiteral("简介"), QStringLiteral("FieldLabel"), m_editView));
     m_descEdit = new QPlainTextEdit(m_editView);
     m_descEdit->setObjectName(QStringLiteral("DescEdit"));
@@ -610,9 +630,11 @@ bool BookDetailPage::loadBook(qint64 bookId)
     {
         const QSignalBlocker b1(m_titleEdit);
         const QSignalBlocker b2(m_authorEdit);
-        const QSignalBlocker b3(m_descEdit);
+        const QSignalBlocker b3(m_publishedEdit);
+        const QSignalBlocker b4(m_descEdit);
         m_titleEdit->setText(m_book->title);
         m_authorEdit->setText(m_book->author);
+        m_publishedEdit->setText(m_book->publishedOn);
         m_descEdit->setPlainText(m_book->description);
     }
     leaveEditMode();
@@ -1061,9 +1083,11 @@ void BookDetailPage::enterEditMode()
     {
         const QSignalBlocker b1(m_titleEdit);
         const QSignalBlocker b2(m_authorEdit);
-        const QSignalBlocker b3(m_descEdit);
+        const QSignalBlocker b3(m_publishedEdit);
+        const QSignalBlocker b4(m_descEdit);
         m_titleEdit->setText(m_book->title);
         m_authorEdit->setText(m_book->author);
+        m_publishedEdit->setText(m_book->publishedOn);
         m_descEdit->setPlainText(m_book->description);
     }
     m_readView->hide();
@@ -1094,16 +1118,19 @@ void BookDetailPage::saveChanges()
         return;
     }
     const QString author = m_authorEdit->text().trimmed();
+    const QString publishedOn = m_publishedEdit->text().trimmed();
     const QString description = m_descEdit->toPlainText();
 
     Book updated = *m_book;
     updated.title = title;
     updated.author = author;
+    updated.publishedOn = publishedOn;
     updated.description = description;
 
     // 没有改动就直接退出编辑态，不白写一次 updated_at
     if (updated.title == m_book->title
             && updated.author == m_book->author
+            && updated.publishedOn == m_book->publishedOn
             && updated.description == m_book->description) {
         leaveEditMode();
         return;
@@ -1119,6 +1146,48 @@ void BookDetailPage::saveChanges()
     refreshHeader();
     emit bookChanged(m_bookId);
     emit messageRequested(QStringLiteral("已保存修改"));
+}
+
+void BookDetailPage::changeCover()
+{
+    if (!m_book || m_bookId <= 0 || !m_database || !m_database->isOpen())
+        return;
+    const QString file = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择自定义封面"), QString(),
+        QStringLiteral("图片文件 (*.jpg *.jpeg *.png *.webp *.bmp)"));
+    if (file.isEmpty())
+        return;
+    QImage img(file);
+    if (img.isNull()) {
+        emit messageRequested(QStringLiteral("无法读取这张图片（格式不支持或文件已损坏）"));
+        return;
+    }
+    if (img.width() > 640)
+        img = img.scaledToWidth(640, Qt::SmoothTransformation);
+    QString root = m_settings ? m_settings->libraryRoot() : QString();
+    if (root.isEmpty())
+        root = LibraryPaths::defaultRoot();
+    const QString dir = LibraryPaths::coversDir(root);
+    if (!QDir().mkpath(dir)) {
+        emit messageRequested(QStringLiteral("无法创建封面目录：%1").arg(QDir::toNativeSeparators(dir)));
+        return;
+    }
+    const QString dest = dir + QLatin1Char('/') + QStringLiteral("custom_%1.jpg").arg(m_bookId);
+    if (!img.save(dest, "JPG", 90)) {
+        emit messageRequested(QStringLiteral("保存封面失败，请检查书库目录是否可写"));
+        return;
+    }
+    Book updated = *m_book;
+    updated.coverPath = dest;
+    QString error;
+    if (!BookDao(*m_database).update(updated, &error)) {
+        emit messageRequested(QStringLiteral("保存封面失败：%1").arg(error));
+        return;
+    }
+    *m_book = updated;
+    refreshHeader();
+    emit bookChanged(m_bookId);
+    emit messageRequested(QStringLiteral("已更换自定义封面"));
 }
 
 void BookDetailPage::setFavoriteLevel(int level)

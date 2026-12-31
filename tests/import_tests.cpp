@@ -186,6 +186,7 @@ class ImportTests : public QObject
 
 private slots:
     void importFolderCopyAndDuplicate();
+    void importCoverRules();
     void importZipDeflateAndDuplicate();
     void importZipGbkFilename();
     void importMoveAndLinkRules();
@@ -264,6 +265,57 @@ void ImportTests::importFolderCopyAndDuplicate()
     QCOMPARE(copied.status, ImportStatus::Duplicate);
     QCOMPARE(copied.bookId, first.bookId);
     QCOMPARE(bookCount(db), 1);
+}
+
+void ImportTests::importCoverRules()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString srcDir = tmp.filePath(QStringLiteral("src/CoverRuleComic"));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p1.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p2.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p3.png"), makePng(Qt::blue)));
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+
+    // 指定位置：取第 2 张（绿色）
+    ImportOptions indexOpt;
+    indexOpt.coverRule = QStringLiteral("index");
+    indexOpt.coverIndex = 2;
+    ImportService indexService(db, root, indexOpt);
+    const ImportResult indexed = indexService.importOne(srcDir);
+    QVERIFY2(indexed.status == ImportStatus::Imported, qPrintable(indexed.message));
+    QVERIFY(QFileInfo::exists(indexed.coverPath));
+    const QColor indexedColor = QImage(indexed.coverPath).pixelColor(10, 10);
+    QVERIFY(indexedColor.green() > indexedColor.red() && indexedColor.green() > indexedColor.blue());
+
+    // 指定位置超出页数：夹到最后一页（蓝色）
+    const QString srcDir2 = tmp.filePath(QStringLiteral("src/CoverRuleComic2"));
+    QVERIFY(writeBytes(srcDir2 + QStringLiteral("/a1.png"), makePng(Qt::yellow)));
+    QVERIFY(writeBytes(srcDir2 + QStringLiteral("/a2.png"), makePng(Qt::blue)));
+    ImportOptions overOpt;
+    overOpt.coverRule = QStringLiteral("index");
+    overOpt.coverIndex = 99;
+    ImportService overService(db, root, overOpt);
+    const ImportResult over = overService.importOne(srcDir2);
+    QVERIFY2(over.status == ImportStatus::Imported, qPrintable(over.message));
+    const QColor overColor = QImage(over.coverPath).pixelColor(10, 10);
+    QVERIFY(overColor.blue() > overColor.red() && overColor.blue() > overColor.green());
+
+    // 仅手动：不自动生成封面
+    const QString srcDir3 = tmp.filePath(QStringLiteral("src/CoverRuleManual"));
+    QVERIFY(writeBytes(srcDir3 + QStringLiteral("/m1.png"), makePng(Qt::cyan)));
+    ImportOptions manualOpt;
+    manualOpt.coverRule = QStringLiteral("manual");
+    ImportService manualService(db, root, manualOpt);
+    const ImportResult manual = manualService.importOne(srcDir3);
+    QVERIFY2(manual.status == ImportStatus::Imported, qPrintable(manual.message));
+    QVERIFY(manual.coverPath.isEmpty());
+    const std::optional<Book> manualBook = BookDao(db).findById(manual.bookId);
+    QVERIFY(manualBook.has_value());
+    QVERIFY(manualBook->coverPath.isEmpty());
 }
 
 void ImportTests::importZipDeflateAndDuplicate()

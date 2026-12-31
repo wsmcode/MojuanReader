@@ -67,6 +67,8 @@ struct ImportOptions
 {
     QString fileTransferRule = QStringLiteral("copy");   // copy / move / link
     QString zipEncoding = QStringLiteral("auto");        // auto / utf-8 / gbk
+    QString coverRule = QStringLiteral("first");         // first / index / manual
+    int coverIndex = 1;                                  // coverRule == index 时取第几张（1 起）
 };
 
 /**

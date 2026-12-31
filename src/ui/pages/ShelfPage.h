@@ -134,6 +134,7 @@ private:
     qint64 m_categoryFilter = 0;
     qint64 m_favoriteFolderFilter = 0;
     bool m_favoriteOnly = false;
+    int m_minFavoriteLevel = 0;   // 动态分类：最低收藏评分（0 不限）
 
     QLabel *m_subLabel = nullptr;
     QWidget *m_canvas = nullptr;

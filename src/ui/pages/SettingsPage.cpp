@@ -650,9 +650,30 @@ void SettingsPage::showCategory(int index)
         break;
     }
     case 4: { // ---------- 书架与分类 ----------
-        addRow(QStringLiteral("封面提取规则"),
-               QStringLiteral("漫画自动取压缩包第一页；自定义封面与规则开关后续接入"),
-               nullptr, QStringLiteral("自动"));
+        {
+            const QString cur = m_settings ? m_settings->coverExtractRule() : QStringLiteral("first");
+            auto *chips = makeChips(this,
+                { { QStringLiteral("first"), QStringLiteral("首图") },
+                  { QStringLiteral("index"), QStringLiteral("指定位置") },
+                  { QStringLiteral("manual"), QStringLiteral("仅手动") } },
+                cur, [this](const QString &v) {
+                    if (m_settings)
+                        m_settings->setCoverExtractRule(v);
+                });
+            addRow(QStringLiteral("封面提取规则"),
+                   QStringLiteral("导入漫画时如何自动取封面：首图（第一页）/ 指定位置（第 N 张，超出页数取最后一页）/ 仅手动（导入后不改封面，到简介页手动换）"), chips);
+        }
+        {
+            const int cur = m_settings ? m_settings->coverExtractIndex() : 1;
+            auto *stepper = makeStepper(this, cur, 1, 999, 1,
+                [](int v) { return QStringLiteral("第 %1 张").arg(v); },
+                [this](int v) {
+                    if (m_settings)
+                        m_settings->setCoverExtractIndex(v);
+                });
+            addRow(QStringLiteral("封面指定位置"),
+                   QStringLiteral("仅当「封面提取规则」为「指定位置」时生效；按页序从第 1 张开始数"), stepper);
+        }
         {
             const QString cur = m_settings ? m_settings->shelfDefaultSort() : QStringLiteral("updated");
             auto *select = makeMenuSelect(this,

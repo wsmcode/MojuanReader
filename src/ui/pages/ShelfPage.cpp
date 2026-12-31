@@ -44,6 +44,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSqlQuery>
 #include <QStyle>
 #include <QTimer>
 #include <QUrl>
@@ -706,7 +707,8 @@ void ShelfPage::setFavoriteOnlyFilter(bool only)
 bool ShelfPage::hasExtraFilters() const
 {
     return !m_tagFilter.isEmpty() || m_readState != ShelfQuery::ReadState::Any
-        || m_categoryFilter > 0 || m_favoriteFolderFilter > 0 || m_favoriteOnly;
+        || m_categoryFilter > 0 || m_favoriteFolderFilter > 0 || m_favoriteOnly
+        || m_minFavoriteLevel > 0;
 }
 
 void ShelfPage::clearExtraFilters()
@@ -719,6 +721,7 @@ void ShelfPage::clearExtraFilters()
     m_categoryFilter = 0;
     m_favoriteFolderFilter = 0;
     m_favoriteOnly = false;
+    m_minFavoriteLevel = 0;
     reloadKeepingScroll();
 }
 
@@ -1216,6 +1219,63 @@ void ShelfPage::refreshSidebar()
         }
     }
 
+    // ---- 2.5 动态分类：按类型 / 收藏级别 / 书籍实际使用的标签自动归类 ----
+    auto dynSec = makeSection(m_sidebarExpanded);
+    addHeader(dynSec.first, dynSec.second, QStringLiteral("动态分类"), QString(), nullptr);
+    {
+        auto *comicBtn = makeItem(dynSec.first, QStringLiteral("类型 · 漫画"),
+                                  m_typeFilter.has_value() && *m_typeFilter == BookType::Comic,
+                                  QStringLiteral("只看漫画（再点一次取消）"));
+        connect(comicBtn, &QPushButton::clicked, this, [this] {
+            const bool active = m_typeFilter.has_value() && *m_typeFilter == BookType::Comic;
+            setTypeFilter(active ? std::nullopt : std::optional<BookType>(BookType::Comic));
+        });
+        dynSec.second->addWidget(comicBtn);
+
+        auto *novelBtn = makeItem(dynSec.first, QStringLiteral("类型 · 小说"),
+                                  m_typeFilter.has_value() && *m_typeFilter == BookType::Novel,
+                                  QStringLiteral("只看小说（再点一次取消）"));
+        connect(novelBtn, &QPushButton::clicked, this, [this] {
+            const bool active = m_typeFilter.has_value() && *m_typeFilter == BookType::Novel;
+            setTypeFilter(active ? std::nullopt : std::optional<BookType>(BookType::Novel));
+        });
+        dynSec.second->addWidget(novelBtn);
+
+        struct FavDef { QString label; int level; };
+        const QList<FavDef> favDefs = {
+            { QStringLiteral("★5 收藏"), 5 },
+            { QStringLiteral("★4 以上"), 4 },
+            { QStringLiteral("★3 以上"), 3 },
+        };
+        for (const FavDef &def : favDefs) {
+            QPushButton *btn = makeItem(dynSec.first, def.label, m_minFavoriteLevel == def.level,
+                                        QStringLiteral("按收藏评分自动归类（再点一次取消）"));
+            connect(btn, &QPushButton::clicked, this, [this, level = def.level] {
+                m_minFavoriteLevel = (m_minFavoriteLevel == level) ? 0 : level;
+                reloadKeepingScroll();
+            });
+            dynSec.second->addWidget(btn);
+        }
+
+        if (dbOpen) {
+            QSqlQuery tq(m_database->db());
+            if (tq.exec(QStringLiteral(
+                    "SELECT t.id, t.name, COUNT(bt.book_id) AS c FROM tags t "
+                    "JOIN book_tags bt ON bt.tag_id = t.id "
+                    "GROUP BY t.id, t.name ORDER BY c DESC, t.name ASC LIMIT 4"))) {
+                while (tq.next()) {
+                    const qint64 tid = tq.value(0).toLongLong();
+                    const QString name = tq.value(1).toString();
+                    QPushButton *btn = makeItem(dynSec.first, QStringLiteral("标签 · %1").arg(name),
+                                                m_tagFilter.contains(tid),
+                                                QStringLiteral("按标签筛选（可与其它标签组合 AND / OR）"));
+                    connect(btn, &QPushButton::clicked, this, [this, tid] { toggleTagFilter(tid); });
+                    dynSec.second->addWidget(btn);
+                }
+            }
+        }
+    }
+
     // ---- 3. 收藏夹 ----
     auto favSec = makeSection(m_sidebarExpanded);
     addHeader(favSec.first, favSec.second, QStringLiteral("收藏夹"), QStringLiteral("新建顶层收藏夹"), [this] {
@@ -1399,6 +1459,8 @@ void ShelfPage::refreshSidebar()
     m_sidebarContentLayout->addWidget(makeHLine());
     m_sidebarContentLayout->addWidget(stateSec.first);
     m_sidebarContentLayout->addWidget(makeHLine());
+    m_sidebarContentLayout->addWidget(dynSec.first);
+    m_sidebarContentLayout->addWidget(makeHLine());
     m_sidebarContentLayout->addWidget(favSec.first);
     m_sidebarContentLayout->addWidget(makeHLine());
     m_sidebarContentLayout->addWidget(catSec.first);
@@ -1432,6 +1494,7 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
     query.categoryId = m_categoryFilter;
     query.favoriteFolderId = m_favoriteFolderFilter;
     query.favoriteOnly = m_favoriteOnly;
+    query.minFavoriteLevel = m_minFavoriteLevel;
     const QList<BookSummary> list = BookDao(*m_database).list(query, error);
     if (error && !error->isEmpty())
         return entries;

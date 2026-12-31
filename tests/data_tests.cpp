@@ -1041,6 +1041,7 @@ void DataTests::shelfExtendedFiltersAndSorts()
     const qint64 a = books.insert(makeBook(BookType::Comic, QStringLiteral("Alpha")));
     Book bBook = makeBook(BookType::Comic, QStringLiteral("Beta"));
     bBook.favoriteLevel = 2;
+    bBook.publishedOn = QStringLiteral("2021-07");
     const qint64 b = books.insert(bBook);
     const qint64 c = books.insert(makeBook(BookType::Novel, QStringLiteral("Gamma")));
     QVERIFY(a > 0 && b > 0 && c > 0);
@@ -1127,6 +1128,21 @@ void DataTests::shelfExtendedFiltersAndSorts()
     q.favoriteOnly = true;
     q.sort = ShelfQuery::Sort::TitleAsc;
     QCOMPARE(titles(q), (QStringList{ QStringLiteral("Alpha"), QStringLiteral("Beta") }));
+    // 动态分类：最低收藏评分
+    q = ShelfQuery();
+    q.minFavoriteLevel = 2;
+    QCOMPARE(titles(q), QStringList{ QStringLiteral("Beta") });
+    q.minFavoriteLevel = 3;
+    QVERIFY(titles(q).isEmpty());
+
+    // 全维度检索：出版年份 + 标签名 + 简介全文
+    q = ShelfQuery();
+    q.search = QStringLiteral("2021");
+    QCOMPARE(titles(q), QStringList{ QStringLiteral("Beta") });
+    q.search = QStringLiteral("热血");
+    QCOMPARE(titles(q).size(), 2);
+    QVERIFY(titles(q).contains(QStringLiteral("Alpha")));
+    QVERIFY(titles(q).contains(QStringLiteral("Beta")));
 
     q = ShelfQuery();
     q.sort = ShelfQuery::Sort::ReadCountDesc;
@@ -1158,6 +1174,19 @@ void DataTests::shelfDefaultSettings()
         AppSettings s(ini);
         QCOMPARE(s.shelfDefaultSort(), QStringLiteral("updated"));
         QCOMPARE(s.shelfDefaultView(), QStringLiteral("grid"));
+        QCOMPARE(s.coverExtractRule(), QStringLiteral("first"));
+        QCOMPARE(s.coverExtractIndex(), 1);
+        QCOMPARE(s.shelfSidebarDock(), QStringLiteral("right"));
+        QCOMPARE(s.shelfSidebarCollapsed(), false);
+        s.setCoverExtractRule(QStringLiteral("index"));
+        s.setCoverExtractIndex(7);
+        s.setCoverExtractRule(QStringLiteral("bogus"));
+        QCOMPARE(s.coverExtractRule(), QStringLiteral("first"));
+        s.setCoverExtractRule(QStringLiteral("manual"));
+        s.setCoverExtractIndex(99999);
+        QCOMPARE(s.coverExtractIndex(), 999);
+        s.setShelfSidebarDock(QStringLiteral("bottom"));
+        QCOMPARE(s.shelfSidebarDock(), QStringLiteral("right"));
         s.setShelfDefaultSort(QStringLiteral("readcount"));
         s.setShelfDefaultView(QStringLiteral("list"));
         QCOMPARE(s.shelfDefaultSort(), QStringLiteral("readcount"));

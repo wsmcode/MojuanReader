@@ -829,6 +829,8 @@ void AppShell::startImport(const QStringList &paths)
     if (m_settings) {
         options.fileTransferRule = m_settings->fileTransferRule();
         options.zipEncoding = m_settings->zipEncoding();
+        options.coverRule = m_settings->coverExtractRule();
+        options.coverIndex = m_settings->coverExtractIndex();
     }
 
     m_importRunning = true;

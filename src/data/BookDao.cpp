@@ -37,10 +37,15 @@ void buildWhere(const ShelfQuery &query, QStringList &where, QVariantList &binds
         binds << toDbString(*query.type);
     }
     if (!query.search.trimmed().isEmpty()) {
-        where << QStringLiteral("(b.title LIKE ? ESCAPE '\\' OR b.original_title LIKE ? ESCAPE '\\' "
-                                "OR b.author LIKE ? ESCAPE '\\' OR b.description LIKE ? ESCAPE '\\')");
+        // 全维度检索：书名 / 原名 / 作者 / 简介全文 / 出版时间（年份）/ 标签名
+        where << QStringLiteral(
+            "(b.title LIKE ? ESCAPE '\\' OR b.original_title LIKE ? ESCAPE '\\' "
+            "OR b.author LIKE ? ESCAPE '\\' OR b.description LIKE ? ESCAPE '\\' "
+            "OR b.published_on LIKE ? ESCAPE '\\' "
+            "OR EXISTS (SELECT 1 FROM book_tags sbt JOIN tags st ON st.id = sbt.tag_id "
+            "           WHERE sbt.book_id = b.id AND st.name LIKE ? ESCAPE '\\'))");
         const QString kw = QStringLiteral("%%1%").arg(DaoUtil::escapeLike(query.search.trimmed()));
-        binds << kw << kw << kw << kw;
+        binds << kw << kw << kw << kw << kw << kw;
     }
     if (query.tagId > 0) {
         where << QStringLiteral("EXISTS (SELECT 1 FROM book_tags bt WHERE bt.book_id = b.id AND bt.tag_id = ?)");
@@ -88,6 +93,10 @@ void buildWhere(const ShelfQuery &query, QStringList &where, QVariantList &binds
     }
     if (query.favoriteOnly) {
         where << QStringLiteral("(b.favorite_level > 0 OR EXISTS (SELECT 1 FROM favorite_books fb WHERE fb.book_id = b.id))");
+    }
+    if (query.minFavoriteLevel > 0) {
+        where << QStringLiteral("b.favorite_level >= ?");
+        binds << qBound(1, query.minFavoriteLevel, 5);
     }
 }
 

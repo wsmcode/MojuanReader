@@ -246,6 +246,7 @@ struct ShelfQuery
     qint64 categoryId = 0;         // 限定某个手动分类
     qint64 favoriteFolderId = 0;   // 限定某个收藏夹
     bool favoriteOnly = false;     // 只看收藏（favorite_level > 0 或在收藏夹里）
+    int minFavoriteLevel = 0;      // 最低评分级别（0 不限；3 = 三星及以上，用于动态分类）
     Sort sort = Sort::UpdatedDesc;
     int limit = -1;                // -1 = 不限制
     int offset = 0;

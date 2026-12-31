@@ -69,6 +69,7 @@ private:
     void enterEditMode();
     void leaveEditMode();
     void saveChanges();
+    void changeCover();
     void setFavoriteLevel(int level);
     void toggleReadingList();
     void toggleAddPanel();
@@ -101,6 +102,7 @@ private:
     QLabel *m_metaLineLabel = nullptr;
     QLabel *m_favoriteState = nullptr;
     QPushButton *m_resetRatingBtn = nullptr;
+    QPushButton *m_changeCoverBtn = nullptr;
     QList<QToolButton *> m_starButtons;
     QPushButton *m_readBtn = nullptr;
     QPushButton *m_wantBtn = nullptr;
@@ -114,6 +116,7 @@ private:
     QWidget *m_editView = nullptr;
     QLineEdit *m_titleEdit = nullptr;
     QLineEdit *m_authorEdit = nullptr;
+    QLineEdit *m_publishedEdit = nullptr;
     QPlainTextEdit *m_descEdit = nullptr;
     QPushButton *m_cancelEditBtn = nullptr;
     QPushButton *m_saveBtn = nullptr;
