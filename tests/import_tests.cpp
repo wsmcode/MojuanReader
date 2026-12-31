@@ -1,0 +1,529 @@
+#include <QtTest>
+
+#include <QBuffer>
+#include <QColor>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+
+#include <zlib.h>
+
+#include <cstring>
+
+#include "data/BookDao.h"
+#include "data/ChapterDao.h"
+#include "data/Database.h"
+#include "data/FileDao.h"
+#include "import/ImportQueue.h"
+#include "import/ImportService.h"
+#include "import/ZipArchive.h"
+
+namespace {
+
+void appendU16(QByteArray &out, quint16 v)
+{
+    out.append(char(v & 0xff));
+    out.append(char((v >> 8) & 0xff));
+}
+
+void appendU32(QByteArray &out, quint32 v)
+{
+    out.append(char(v & 0xff));
+    out.append(char((v >> 8) & 0xff));
+    out.append(char((v >> 16) & 0xff));
+    out.append(char((v >> 24) & 0xff));
+}
+
+QByteArray makePng(const QColor &color, const QSize &size = QSize(80, 120))
+{
+    QImage image(size, QImage::Format_RGB32);
+    image.fill(color);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return bytes;
+}
+
+bool writeBytes(const QString &path, const QByteArray &bytes)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    return file.write(bytes) == bytes.size();
+}
+
+QByteArray rawDeflate(const QByteArray &input)
+{
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+    if (deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        return QByteArray();
+
+    QByteArray out;
+    out.resize(int(deflateBound(&zs, uLong(input.size()))));
+    zs.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(input.constData()));
+    zs.avail_in = uInt(input.size());
+    zs.next_out = reinterpret_cast<Bytef *>(out.data());
+    zs.avail_out = uInt(out.size());
+    const int ret = deflate(&zs, Z_FINISH);
+    const uLong produced = zs.total_out;
+    deflateEnd(&zs);
+    if (ret != Z_STREAM_END)
+        return QByteArray();
+    out.resize(int(produced));
+    return out;
+}
+
+struct ZipSpec
+{
+    QByteArray rawName;
+    QByteArray data;
+    bool deflate = false;
+    quint16 flags = 0x0800;   // 默认 UTF-8 文件名
+};
+
+/** 测试用最小 ZIP 生成器：stored(0) / deflate(8)，可指定原始文件名字节和 flags */
+QByteArray buildZip(const QList<ZipSpec> &specs)
+{
+    QByteArray out;
+    struct Central
+    {
+        QByteArray rawName;
+        quint16 flags = 0;
+        quint16 method = 0;
+        quint32 crc = 0;
+        quint32 compSize = 0;
+        quint32 uncompSize = 0;
+        quint32 offset = 0;
+    };
+    QList<Central> central;
+
+    for (const ZipSpec &spec : specs) {
+        const quint16 method = spec.deflate ? 8 : 0;
+        const QByteArray payload = spec.deflate ? rawDeflate(spec.data) : spec.data;
+        const quint32 crc = crc32(0L, reinterpret_cast<const Bytef *>(spec.data.constData()), uInt(spec.data.size()));
+        const quint32 offset = quint32(out.size());
+
+        appendU32(out, 0x04034b50u);
+        appendU16(out, 20);
+        appendU16(out, spec.flags);
+        appendU16(out, method);
+        appendU16(out, 0);
+        appendU16(out, 0);
+        appendU32(out, crc);
+        appendU32(out, quint32(payload.size()));
+        appendU32(out, quint32(spec.data.size()));
+        appendU16(out, quint16(spec.rawName.size()));
+        appendU16(out, 0);
+        out.append(spec.rawName);
+        out.append(payload);
+
+        Central c;
+        c.rawName = spec.rawName;
+        c.flags = spec.flags;
+        c.method = method;
+        c.crc = crc;
+        c.compSize = quint32(payload.size());
+        c.uncompSize = quint32(spec.data.size());
+        c.offset = offset;
+        central.append(c);
+    }
+
+    const quint32 cdOffset = quint32(out.size());
+    for (const Central &c : central) {
+        appendU32(out, 0x02014b50u);
+        appendU16(out, 20);
+        appendU16(out, 20);
+        appendU16(out, c.flags);
+        appendU16(out, c.method);
+        appendU16(out, 0);
+        appendU16(out, 0);
+        appendU32(out, c.crc);
+        appendU32(out, c.compSize);
+        appendU32(out, c.uncompSize);
+        appendU16(out, quint16(c.rawName.size()));
+        appendU16(out, 0);
+        appendU16(out, 0);
+        appendU16(out, 0);
+        appendU16(out, 0);
+        appendU32(out, 0);
+        appendU32(out, c.offset);
+        out.append(c.rawName);
+    }
+    const quint32 cdSize = quint32(out.size()) - cdOffset;
+
+    appendU32(out, 0x06054b50u);
+    appendU16(out, 0);
+    appendU16(out, 0);
+    appendU16(out, quint16(central.size()));
+    appendU16(out, quint16(central.size()));
+    appendU32(out, cdSize);
+    appendU32(out, cdOffset);
+    appendU16(out, 0);
+    return out;
+}
+
+int bookCount(Database &db)
+{
+    return BookDao(db).count();
+}
+
+} // namespace
+
+class ImportTests : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void importFolderCopyAndDuplicate();
+    void importZipDeflateAndDuplicate();
+    void importZipGbkFilename();
+    void importMoveAndLinkRules();
+    void badFilesAreIsolated();
+    void backgroundQueueReportsProgress();
+    void realSamplesCorpus();
+};
+
+void ImportTests::importFolderCopyAndDuplicate()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString srcDir = tmp.filePath(QStringLiteral("src/MyFolderComic"));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p10.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p2.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p1.png"), makePng(Qt::blue)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/sub/p3.png"), makePng(Qt::yellow)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/notes.txt"), QByteArray("not a page")));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/__MACOSX/._p0.png"), makePng(Qt::gray)));
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QString error;
+    QVERIFY2(db.open(&error), qPrintable(error));
+
+    ImportService service(db, root);
+    const ImportSummary summary = service.importPaths({ srcDir });
+    QCOMPARE(summary.results.size(), 1);
+    const ImportResult first = summary.results.first();
+    QVERIFY2(first.status == ImportStatus::Imported, qPrintable(first.message));
+    QCOMPARE(first.title, QStringLiteral("MyFolderComic"));
+    QCOMPARE(first.pageCount, 4);   // p1 / p2 / sub/p3 / p10，忽略 txt 和 __MACOSX
+    QVERIFY(first.bookId > 0);
+    QVERIFY(QFileInfo::exists(first.coverPath));
+    QVERIFY(QImage(first.coverPath).width() <= 640);
+
+    const std::optional<Book> book = BookDao(db).findById(first.bookId);
+    QVERIFY(book.has_value());
+    QCOMPARE(book->type, BookType::Comic);
+    QCOMPARE(book->title, QStringLiteral("MyFolderComic"));
+    QCOMPARE(book->coverPath, first.coverPath);
+
+    const QList<BookFile> files = FileDao(db).listByBook(first.bookId);
+    QCOMPARE(files.size(), 1);
+    QCOMPARE(files.first().kind, FileKind::Folder);
+    QCOMPARE(files.first().md5.size(), 32);
+    QVERIFY(QDir::cleanPath(files.first().path).startsWith(QDir::cleanPath(root) + QStringLiteral("/files/")));
+    QVERIFY(QDir(files.first().path).exists());
+    QVERIFY(QFileInfo::exists(files.first().path + QStringLiteral("/p1.png")));
+    // copy 规则：原始目录保持不动
+    QVERIFY(QFileInfo::exists(srcDir + QStringLiteral("/p1.png")));
+
+    const QList<Chapter> chapters = ChapterDao(db).listByBook(first.bookId);
+    QCOMPARE(chapters.size(), 1);
+    QCOMPARE(chapters.first().title, QStringLiteral("全一话"));
+    QCOMPARE(chapters.first().wordCount, 4);
+    QCOMPARE(bookCount(db), 1);
+
+    // 同一路径再导一次 -> Duplicate
+    const ImportResult again = service.importOne(srcDir);
+    QCOMPARE(again.status, ImportStatus::Duplicate);
+    QCOMPARE(again.bookId, first.bookId);
+    QCOMPARE(bookCount(db), 1);
+
+    // 同样内容换个文件夹名 / 路径：文件夹指纹相同，仍应判重
+    const QString copyDir = tmp.filePath(QStringLiteral("src/RenamedFolder"));
+    QVERIFY(writeBytes(copyDir + QStringLiteral("/p10.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(copyDir + QStringLiteral("/p2.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(copyDir + QStringLiteral("/p1.png"), makePng(Qt::blue)));
+    QVERIFY(writeBytes(copyDir + QStringLiteral("/sub/p3.png"), makePng(Qt::yellow)));
+    const ImportResult copied = service.importOne(copyDir);
+    QCOMPARE(copied.status, ImportStatus::Duplicate);
+    QCOMPARE(copied.bookId, first.bookId);
+    QCOMPARE(bookCount(db), 1);
+}
+
+void ImportTests::importZipDeflateAndDuplicate()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString archivePath = tmp.filePath(QStringLiteral("src/MyCbz.cbz"));
+    const QByteArray zip = buildZip({
+        { QByteArray("pages/10.png"), makePng(Qt::red), true },
+        { QByteArray("pages/2.png"), makePng(Qt::green), true },
+        { QByteArray("pages/1.png"), makePng(Qt::blue), true },
+        { QByteArray("readme.txt"), QByteArray("ignore me"), true },
+        { QByteArray("__MACOSX/._1.png"), makePng(Qt::gray), true },
+    });
+    QVERIFY(writeBytes(archivePath, zip));
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+    ImportService service(db, root);
+
+    const ImportResult r = service.importOne(archivePath);
+    QVERIFY2(r.status == ImportStatus::Imported, qPrintable(r.message));
+    QCOMPARE(r.title, QStringLiteral("MyCbz"));
+    QCOMPARE(r.pageCount, 3);
+    QVERIFY(QFileInfo::exists(r.coverPath));
+
+    const QList<BookFile> files = FileDao(db).listByBook(r.bookId);
+    QCOMPARE(files.size(), 1);
+    QCOMPARE(files.first().kind, FileKind::Cbz);
+    QVERIFY(QFileInfo::exists(files.first().path));
+    QVERIFY(files.first().path.endsWith(QStringLiteral("/MyCbz.cbz")));
+    QVERIFY(QFileInfo::exists(archivePath));   // copy 规则，源文件保留
+
+    // 同字节换个文件名 -> 仍然按 MD5 判重
+    const QString renamed = tmp.filePath(QStringLiteral("src/RenamedCopy.cbz"));
+    QVERIFY(writeBytes(renamed, zip));
+    const ImportResult dup = service.importOne(renamed);
+    QCOMPARE(dup.status, ImportStatus::Duplicate);
+    QCOMPARE(dup.bookId, r.bookId);
+    QCOMPARE(bookCount(db), 1);
+    QCOMPARE(FileDao(db).listByBook(r.bookId).size(), 1);
+}
+
+void ImportTests::importZipGbkFilename()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString archivePath = tmp.filePath(QStringLiteral("src/GbkZip.zip"));
+
+    // GBK 编码的“漫画.png” + 不设 UTF-8 标志位（flags=0）；另一个 ASCII 文件名
+    const QByteArray gbkName = QByteArray::fromHex("c2febbad") + QByteArray(".png");
+    const QByteArray zip = buildZip({
+        { gbkName, makePng(Qt::red), false, 0 },
+        { QByteArray("p2.png"), makePng(Qt::blue), false, 0x0800 },
+    });
+    QVERIFY(writeBytes(archivePath, zip));
+
+    ZipArchive reader;
+    QString error;
+    QVERIFY2(reader.open(archivePath, QStringLiteral("auto"), &error), qPrintable(error));
+    const QList<ZipArchive::Entry> entries = reader.entries();
+    bool foundGbkName = false;
+    for (const ZipArchive::Entry &e : entries) {
+        if (e.name == QStringLiteral("漫画.png"))
+            foundGbkName = true;
+        if (e.name == QStringLiteral("漫画.png")) {
+            QString readError;
+            const QByteArray bytes = reader.read(e, 1024 * 1024, &readError);
+            QVERIFY2(!bytes.isEmpty(), qPrintable(readError));
+        }
+    }
+    QVERIFY(foundGbkName);
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+    ImportService service(db, root);
+    const ImportResult r = service.importOne(archivePath);
+    QVERIFY2(r.status == ImportStatus::Imported, qPrintable(r.message));
+    QCOMPARE(r.title, QStringLiteral("GbkZip"));
+    QCOMPARE(r.pageCount, 2);
+    const QList<BookFile> files = FileDao(db).listByBook(r.bookId);
+    QCOMPARE(files.size(), 1);
+    QCOMPARE(files.first().kind, FileKind::Zip);
+}
+
+void ImportTests::importMoveAndLinkRules()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+
+    // move：源压缩包被移入 files/，原位置消失
+    const QString moveSrc = tmp.filePath(QStringLiteral("src/MoveMe.cbz"));
+    QVERIFY(writeBytes(moveSrc, buildZip({ { QByteArray("1.png"), makePng(Qt::red), true } })));
+    ImportOptions moveOpt;
+    moveOpt.fileTransferRule = QStringLiteral("move");
+    ImportService moveService(db, root, moveOpt);
+    const ImportResult moved = moveService.importOne(moveSrc);
+    QVERIFY2(moved.status == ImportStatus::Imported, qPrintable(moved.message));
+    QVERIFY(!QFileInfo::exists(moveSrc));
+    const QList<BookFile> movedFiles = FileDao(db).listByBook(moved.bookId);
+    QCOMPARE(movedFiles.size(), 1);
+    QVERIFY(QFileInfo::exists(movedFiles.first().path));
+    QVERIFY(movedFiles.first().path.endsWith(QStringLiteral("/MoveMe.cbz")));
+
+    // link：不复制不移动，数据库里记录原始路径
+    const QString linkDir = tmp.filePath(QStringLiteral("src/LinkFolder"));
+    QVERIFY(writeBytes(linkDir + QStringLiteral("/1.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(linkDir + QStringLiteral("/2.png"), makePng(Qt::blue)));
+    ImportOptions linkOpt;
+    linkOpt.fileTransferRule = QStringLiteral("link");
+    ImportService linkService(db, root, linkOpt);
+    const ImportResult linked = linkService.importOne(linkDir);
+    QVERIFY2(linked.status == ImportStatus::Imported, qPrintable(linked.message));
+    QVERIFY(QDir(linkDir).exists());
+    const QList<BookFile> linkedFiles = FileDao(db).listByBook(linked.bookId);
+    QCOMPARE(linkedFiles.size(), 1);
+    QCOMPARE(linkedFiles.first().path, QDir::cleanPath(QFileInfo(linkDir).absoluteFilePath()));
+    QVERIFY(!QFileInfo::exists(root + QStringLiteral("/files/") + linkedFiles.first().md5));
+}
+
+void ImportTests::badFilesAreIsolated()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+
+    const QString badZip = tmp.filePath(QStringLiteral("src/bad.cbz"));
+    QVERIFY(writeBytes(badZip, QByteArray("this is definitely not a zip file")));
+
+    const QString goodZip = tmp.filePath(QStringLiteral("src/good.cbz"));
+    const QByteArray goodBytes = buildZip({ { QByteArray("1.png"), makePng(Qt::red), true } });
+    QVERIFY(writeBytes(goodZip, goodBytes));
+
+    // 结构合法但第一页数据被破坏 -> CRC 校验失败，应隔离为 Failed
+    const QByteArray name = QByteArray("1.png");
+    QByteArray corrupt = buildZip({ { name, makePng(Qt::blue), false } });
+    const int dataOffset = 30 + name.size();   // 本地文件头 + 文件名后就是 stored 数据
+    corrupt[dataOffset] = char(corrupt.at(dataOffset) ^ 0xFF);
+    const QString corruptZip = tmp.filePath(QStringLiteral("src/corrupt.cbz"));
+    QVERIFY(writeBytes(corruptZip, corrupt));
+
+    const QString txt = tmp.filePath(QStringLiteral("src/novel.txt"));
+    QVERIFY(writeBytes(txt, QByteArray("预留的小说入口")));
+    const QString epub = tmp.filePath(QStringLiteral("src/novel.epub"));
+    QVERIFY(writeBytes(epub, QByteArray("PK fake epub")));
+    const QString missing = tmp.filePath(QStringLiteral("src/not_here.cbz"));
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QVERIFY(db.open());
+
+    ImportService service(db, root);
+    int progressCalls = 0;
+    int lastDone = 0;
+    const ImportSummary summary = service.importPaths(
+        { badZip, goodZip, corruptZip, txt, epub, missing },
+        [&](int done, int total, const QString &) {
+            ++progressCalls;
+            QCOMPARE(total, 6);
+            QCOMPARE(done, ++lastDone);
+        });
+
+    QCOMPARE(summary.results.size(), 6);
+    QCOMPARE(summary.imported(), 1);
+    QCOMPARE(summary.failed(), 3);       // bad / corrupt / missing
+    QCOMPARE(summary.unsupported(), 2);  // txt / epub
+    QCOMPARE(summary.duplicates(), 0);
+    QCOMPARE(progressCalls, 6);
+    QCOMPARE(bookCount(db), 1);
+
+    // 坏文件不删不改，只是不进库；只有成功的那个生成了封面
+    QVERIFY(QFileInfo::exists(badZip));
+    QVERIFY(QFileInfo::exists(corruptZip));
+    QCOMPARE(QDir(root + QStringLiteral("/covers")).entryList(QDir::Files).size(), 1);
+
+    for (const ImportResult &r : summary.results) {
+        if (r.sourcePath == goodZip) {
+            QCOMPARE(r.status, ImportStatus::Imported);
+        } else if (r.sourcePath == txt || r.sourcePath == epub) {
+            QCOMPARE(r.status, ImportStatus::Unsupported);
+        } else {
+            QCOMPARE(r.status, ImportStatus::Failed);
+            QVERIFY(!r.message.isEmpty());
+        }
+    }
+}
+
+void ImportTests::backgroundQueueReportsProgress()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString dbPath = tmp.filePath(QStringLiteral("library/mojuan.db"));
+    Database db(dbPath);
+    QVERIFY(db.open());
+
+    const QString a = tmp.filePath(QStringLiteral("src/QueueA.cbz"));
+    const QString b = tmp.filePath(QStringLiteral("src/QueueB.cbz"));
+    QVERIFY(writeBytes(a, buildZip({ { QByteArray("1.png"), makePng(Qt::red), true } })));
+    QVERIFY(writeBytes(b, buildZip({ { QByteArray("1.png"), makePng(Qt::blue), true } })));
+
+    ImportQueue queue(dbPath, root);
+    QSignalSpy progressSpy(&queue, &ImportQueue::progress);
+    QSignalSpy batchSpy(&queue, &ImportQueue::batchFinished);
+    QSignalSpy idleSpy(&queue, &ImportQueue::queueIdle);
+
+    queue.enqueue({ a, b });
+    QTRY_VERIFY_WITH_TIMEOUT(idleSpy.count() >= 1, 15000);
+    QCOMPARE(batchSpy.count(), 1);
+    QCOMPARE(progressSpy.count(), 2);
+    QVERIFY(!queue.isBusy());
+    QCOMPARE(queue.pendingCount(), 0);
+
+    const ImportSummary summary = batchSpy.at(0).at(0).value<ImportSummary>();
+    QCOMPARE(summary.imported(), 2);
+    QCOMPARE(bookCount(db), 2);
+}
+
+void ImportTests::realSamplesCorpus()
+{
+    const QString samplesDir = QStringLiteral("F:/my/MojuanReader-testdata/samples");
+    if (!QDir(samplesDir).exists())
+        QSKIP("本机没有 F:/my/MojuanReader-testdata/samples，跳过真实样本回归");
+
+    QStringList paths;
+    const QDir samples(samplesDir);
+    const QStringList series = samples.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &s : series) {
+        const QDir seriesDir(samples.filePath(s));
+        const QStringList entries = seriesDir.entryList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QString &name : entries) {
+            const QFileInfo info(seriesDir.filePath(name));
+            if (info.isDir()) {
+                paths << info.absoluteFilePath();
+            } else if (info.suffix().toLower() == QLatin1String("cbz")
+                       || info.suffix().toLower() == QLatin1String("zip")) {
+                paths << info.absoluteFilePath();
+            }
+        }
+    }
+    QCOMPARE(paths.size(), 17);
+
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QString error;
+    QVERIFY2(db.open(&error), qPrintable(error));
+
+    ImportOptions options;
+    options.fileTransferRule = QStringLiteral("link");   // 真实样本只读引用，不复制 100MB
+    ImportService service(db, root, options);
+    const ImportSummary summary = service.importPaths(paths);
+    QCOMPARE(summary.imported(), 17);
+    QCOMPARE(summary.failed(), 0);
+    QCOMPARE(summary.duplicates(), 0);
+    int totalPages = 0;
+    for (const ImportResult &r : summary.results) {
+        totalPages += r.pageCount;
+        QVERIFY2(QFileInfo::exists(r.coverPath), qPrintable(r.sourcePath));
+    }
+    QCOMPARE(totalPages, 183);
+    QCOMPARE(bookCount(db), 17);
+}
+
+QTEST_MAIN(ImportTests)
+#include "import_tests.moc"

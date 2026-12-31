@@ -1,0 +1,109 @@
+#pragma once
+
+#include "../data/Models.h"
+
+#include <QList>
+#include <QMetaType>
+#include <QString>
+#include <QStringList>
+
+#include <functional>
+#include <optional>
+
+class Database;
+
+/**
+ * 导入结果（一本 / 一个文件一条）。
+ *  - Imported：成功进库
+ *  - Duplicate：MD5 命中已有文件，跳过
+ *  - Unsupported：类型暂不支持（例如预留的 TXT / EPUB 小说）
+ *  - Failed：解析 / 复制 / 写库失败（坏文件互不影响，批量继续）
+ */
+enum class ImportStatus { Imported, Duplicate, Unsupported, Failed };
+
+inline QString importStatusText(ImportStatus status)
+{
+    switch (status) {
+    case ImportStatus::Imported:    return QStringLiteral("已导入");
+    case ImportStatus::Duplicate:   return QStringLiteral("重复跳过");
+    case ImportStatus::Unsupported: return QStringLiteral("暂不支持");
+    case ImportStatus::Failed:      return QStringLiteral("失败");
+    }
+    return QStringLiteral("未知");
+}
+
+struct ImportResult
+{
+    QString sourcePath;
+    ImportStatus status = ImportStatus::Failed;
+    QString message;             // 失败原因 / 重复说明 / 成功提示
+    qint64 bookId = 0;           // Imported 或 Duplicate 时关联的条目 id
+    QString title;
+    int pageCount = 0;
+    QString coverPath;
+};
+
+struct ImportSummary
+{
+    QList<ImportResult> results;
+
+    int count(ImportStatus status) const
+    {
+        int n = 0;
+        for (const ImportResult &r : results) {
+            if (r.status == status)
+                ++n;
+        }
+        return n;
+    }
+    int imported() const { return count(ImportStatus::Imported); }
+    int duplicates() const { return count(ImportStatus::Duplicate); }
+    int unsupported() const { return count(ImportStatus::Unsupported); }
+    int failed() const { return count(ImportStatus::Failed); }
+};
+
+/** 导入选项（由调用方从 AppSettings 读取后传入，核心层不直接依赖 QSettings） */
+struct ImportOptions
+{
+    QString fileTransferRule = QStringLiteral("copy");   // copy / move / link
+    QString zipEncoding = QStringLiteral("auto");        // auto / utf-8 / gbk
+};
+
+/**
+ * 本地漫画导入链路（第 7 步）：
+ *  文件夹（散图） / ZIP / CBZ
+ *    -> 扫描图片并按自然顺序排序
+ *    -> 计算 MD5（压缩包按整个文件；文件夹按“相对路径 + 每张图 MD5”的组合指纹）
+ *    -> MD5 去重
+ *    -> 提取第一页做封面（缩放后存 covers/<md5>.jpg）
+ *    -> 按传输规则放到 files/（copy 复制 / move 移动 / link 仅引用原路径）
+ *    -> 一个事务写 books + book_files + chapters（漫画写一条“全一话”，word_count 先存页数）
+ *
+ * 所有步骤都在当前线程同步执行；界面需要后台队列时用 ImportQueue 包一层。
+ */
+class ImportService
+{
+public:
+    using ProgressCallback = std::function<void(int done, int total, const QString &currentPath)>;
+
+    ImportService(Database &database, const QString &libraryRoot, const ImportOptions &options = ImportOptions());
+
+    ImportSummary importPaths(const QStringList &paths, const ProgressCallback &progress = ProgressCallback()) const;
+    ImportResult importOne(const QString &path) const;
+
+private:
+    ImportResult importFolder(const QString &dirPath) const;
+    ImportResult importArchive(const QString &archivePath, const QString &extension) const;
+    std::optional<ImportResult> duplicateResult(const QString &sourcePath, const QString &md5) const;
+
+    bool insertComic(const QString &title, const QString &coverPath, const QString &storedPath,
+                     FileKind kind, qint64 fileSize, qint64 modifiedAt, const QString &md5,
+                     int pageCount, qint64 *bookIdOut, QString *error) const;
+
+    Database &m_db;
+    QString m_root;
+    ImportOptions m_options;
+};
+
+Q_DECLARE_METATYPE(ImportResult)
+Q_DECLARE_METATYPE(ImportSummary)

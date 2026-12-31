@@ -2,7 +2,7 @@
 
 > **开发说明：本项目为全 AI 开发**——从早期 HTML 原型、界面配色，到 Qt 6 无边框圆角窗口、毛玻璃吸顶、文档与测试，全部由 AI 生成与迭代，仅作个人学习参考。
 
-当前进度：**第 6 步 · 数据层**（Qt 6.7.3 + CMake + C++17，Windows 10 实测）。
+当前进度：**第 7 步 · 导入链路**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
 
 > 原先的 Qt 5.14 + qmake 工程已整体推翻，改用本机自带的 Qt 6.7.3（`E:\Programs\Qt\Qt6.7.3`）+ CMake + MinGW 11.2。
 
@@ -10,17 +10,24 @@
 
 ```
 MojuanReader/
-├─ CMakeLists.txt              # CMake 工程：主程序（Widgets + Sql）+ 数据层测试（Sql + Test）
+├─ CMakeLists.txt              # CMake 工程：主程序 + 数据层测试 + 导入测试（依赖 Qt Widgets/Sql/Test + zlib）
 ├─ README.md
-├─ .gitignore                  # 忽略 build/、Qt Creator 临时文件等
+├─ .gitignore                  # 忽略 build/、Qt Creator 临时文件、测试样本与压缩包等
 ├─ docs/                       # 运行截图（step2 直角版 / step3 圆角版 / step5 主界面骨架）
 ├─ tests/
-│  └─ data_tests.cpp           # 数据层 + AppSettings 自动化测试（Qt Test，19 个用例）
+│  ├─ data_tests.cpp           # 数据层 + AppSettings 自动化测试（Qt Test，19 个用例）
+│  └─ import_tests.cpp         # 导入链路 + 后台队列自动化测试（7 个用例，含 17 本真实样本回归）
+├─ tools/
+│  └─ import_cli.cpp           # MojuanImportTool：命令行导入入口（界面按钮接好之前的验收工具）
 └─ src/
    ├─ main.cpp                 # 入口：QApplication + 打开数据库 + FramelessWindow
    ├─ app/
    │  ├─ AppSettings.h/.cpp    # 应用偏好设置（QSettings 封装：默认值 / 范围夹取 / changed 信号）
    │  └─ LibraryPaths.h/.cpp   # 书库目录约定：个人数据目录与软件/仓库分离（开发期默认 F:\my\MojuanReader-data）
+   ├─ import/
+   │  ├─ ZipArchive.h/.cpp     # 极简 ZIP/CBZ 只读解析：中央目录 + stored/deflate + CRC + UTF-8/GBK 文件名
+   │  ├─ ImportService.h/.cpp  # 导入核心：扫描文件夹/压缩包、排页、MD5 去重、封面、copy/move/link、事务写库
+   │  └─ ImportQueue.h/.cpp    # 后台导入队列：QThread worker + 独立数据库连接，进度/批次汇总/空闲信号
    ├─ data/
    │  ├─ Models.h              # 纯数据结构：Book / BookFile / Chapter / Progress / History / ShelfQuery 等
    │  ├─ DaoUtil.h             # DAO 内部小工具：错误记录 / 当前时间 / 可空 id / LIKE 转义 / 空串处理
@@ -75,6 +82,11 @@ MojuanReader/
 - [x] 启动时创建并打开书库数据库：开发期默认 `F:\my\MojuanReader-data\mojuan.db`（仓库外，个人数据与软件分离）；书库只有一种，测试时走同一套目录和代码，只是导入的样本不同；首次启动位置选择弹窗之后再做，不再默认写 C 盘 AppData
 - [x] 自动化测试 `MojuanDataTests`：19 个用例覆盖迁移、各 DAO 的增删改查 / 过滤排序 / 事务回滚 / 级联删除、`AppSettings` 默认值 / 夹取 / 持久化 / 信号，全部通过（本机约 0.7 秒）
 - [x] 窗口位置 / 最大化状态改走 `AppSettings`（键名仍是 `window/geometry`、`window/maximized`，兼容旧配置）；无边框窗口拖拽回归脚本复测通过
+- [x] **导入链路（第 7 步）**：文件夹散图 / ZIP / CBZ → 图片自然排序 → 文件夹指纹或压缩包 MD5 去重 → 提取第一页生成 640px JPEG 封面 → `copy / move / link` 三种传输规则 → 一个事务写入 `books + book_files + chapters`（漫画先写一条“全一话”，`word_count` 暂存页数）
+- [x] ZIP 读取用的自写 `ZipArchive`：不依赖 Qt 私有头文件，支持 stored / deflate、CRC 校验、UTF-8 标志位与 `zipEncoding`（auto / utf-8 / gbk）
+- [x] 坏文件 / 重复 / 不支持类型逐条隔离，不中断整批；TXT / EPUB 小说入口已预留（返回“暂不支持”） 
+- [x] 后台导入队列 `ImportQueue`：`enqueue()` 塞路径，worker 线程独立打开 SQLite 连接，发 `progress / batchFinished / queueIdle` 信号
+- [x] 导入测试 `MojuanImportTests`：7 个用例（文件夹、deflate 压缩包、GBK 文件名、move/link、坏文件隔离、后台队列、17 本真实样本 183 页回归）全部通过
 
 ## 主界面骨架（第 5 步，配合源码看）
 
@@ -182,6 +194,32 @@ MojuanReader/
 - `FramelessWindow` 改用 `AppSettings` 读写窗口状态；以后主题色 / 阅读设置 / 设置页都从这里接。
 - 以后若加入账号密码等敏感信息，走 Windows 凭据加密，不直接裸存 QSettings。
 
+## 导入链路（第 7 步，配合源码看）
+
+分三层，各自只做一件事：
+
+1. **`ZipArchive`（文件解析）**：从文件尾部找 EOCD → 读中央目录建立条目索引 → `imageEntries()` 过滤隐藏文件 / `__MACOSX` 并按自然顺序排页 → `read()` 时按偏移取本地文件头、解压（stored 或 raw deflate）、校验 CRC。文件名按 ZIP 标志位 bit 11 判 UTF-8，否则按 `zipEncoding` 设置走 auto（先严格 UTF-8，失败再 GBK）/ utf-8 / gbk。
+2. **`ImportService`（导入核心，同步）**：
+   - 文件夹：`QDirIterator` 递归扫图片；指纹 MD5 = 按页序拼接“相对路径 + 每张图 MD5”再做 MD5，所以换个盘符 / 文件夹名也能命中同一条目。
+   - 压缩包：直接对整个文件算 MD5；先查重，再解析压缩包，读第一页并解码成功才算有效（结构坏了 / CRC 错 / 第一页不是图片都归 Failed）。
+   - 封面：`covers/<md5>.jpg`，宽超过 640 等比缩小，透明图铺纸白底，JPEG 质量 86。
+   - 落盘：`link` 只把源路径记进库；`copy` 放 `files/<md5>/...` 副本；`move` 移过去（跨盘自动退化为复制后删源）。
+   - 写库：`books` + `book_files` + 一条 `chapters`（`index_no=1`、`title=全一话`、`word_count=页数`）在同一个事务里，失败回滚并清理封面 / 复制件 / 还原移动件。
+   - 批量：每个路径独立返回 `ImportResult`（Imported / Duplicate / Unsupported / Failed），一个坏文件不影响后面的文件；后续接 TXT / EPUB 解析时，在 `importOne()` 的类型分流处补即可。
+3. **`ImportQueue`（后台队列）**：`enqueue()` 可以连续塞多批路径，只跑一个 QThread；worker 在自己的线程里重新 `Database::open(databasePath)`（`QSqlDatabase` 不能跨线程共用，WAL 模式下主线程读、后台线程写互不阻塞）；导完一条发 `progress(done, total, path)`，一批完发 `batchFinished(summary)`，队列空了发 `queueIdle()`。
+
+这一步先把导入能力做成可测试的核心层，**顶部工具栏的“导入”按钮和书架页还没接上**，第 8 步一起接 UI。
+
+在 UI 接好之前，可以用命令行工具 `MojuanImportTool` 走同一套导入代码（默认写入同一个书库 `F:\my\MojuanReader-data`）：
+
+```powershell
+# 导入若干文件 / 文件夹（默认 copy；可加 --move / --link；--library-root 可临时指定别的书库目录）
+.\build\MojuanImportTool.exe --library-root F:\my\MojuanReader-data --copy `
+    F:\my\MojuanReader-testdata\samples\Ubunchu\Ubunchu_Ch01_eng.cbz
+```
+
+目前开发书库 `F:\my\MojuanReader-data` 已经用这个工具导入全部 17 本测试样本：17 本书、17 个文件、17 张封面、183 页；重新导入同样内容会按 MD5 判重跳过。
+
 ## 圆角是怎么做的（为什么不用 SetWindowRgn / DWM 圆角）
 
 - Win11 可以用 `DwmSetWindowAttribute` 的 `DWMWA_WINDOW_CORNER_PREFERENCE` 做原生圆角；本机是 Win10 19045，不支持。
@@ -222,13 +260,14 @@ $env:Path = "$qt;$mingw;$ninja;$env:Path"
 .\build\MojuanReader.exe
 ```
 
-Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit 套件。
+Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit 套件。ZIP/CBZ 解压需要 zlib：CMake 优先用 `find_package(ZLIB)`，找不到时自动从 MinGW 编译器目录反推 sysroot 里的 `zlib.h / libz.a`，无需手动配置。
 
-运行数据层自动化测试（19 个用例）：
+运行自动化测试（数据层 19 个 + 导入 7 个用例）：
 
 ```powershell
 # 直接在带 Qt DLL 的 PATH 下运行；也可以先 cd build 再 ctest --output-on-failure
 .\build\MojuanDataTests.exe
+.\build\MojuanImportTests.exe
 ```
 
 ## Git
@@ -244,7 +283,8 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `9dc4369` 第 4 步改为不卡优先（去掉整窗逐帧动画，仅保留按钮局部微动效，阴影低分辨率优化）
 - `51b70bd` 第 5 步主界面骨架（左边栏 + 顶部工具栏 + 三页占位 + 双层毛玻璃）
 - `8c54bc5` 第 6 步数据层（SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 19 个自动化测试）
-- 最新提交：书库路径（`LibraryPaths` + `AppSettings::libraryRoot()`）——个人数据与软件目录分离，开发期默认 `F:\my\MojuanReader-data`，去掉默认写 C 盘 AppData；书库只有一种，不再有单独测试库模式；测试样本放在仓库外的 `F:\my\MojuanReader-testdata\samples`（17 本合法 CC/开放许可漫画，清单和许可见该目录的 `README.md`，不提交 Git）
+- `67cd1cd` 书库路径改到 F 盘；`b39f73b` 修正书库模型为“只有一套书库”，隔离只指个人数据与软件/仓库分离
+- 最新提交：第 7 步导入链路（`src/import/`：ZipArchive + ImportService + ImportQueue；CMake 加入 zlib；新增 7 个导入测试；17 本真实样本 183 页回归通过）
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
@@ -256,7 +296,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 
 ## 已知问题（待处理）
 
-- 暂无。（第 6 步只做了数据层与偏好设置，界面还不会读写书库；第 7 步起把导入链路和各页面接到这些 DAO 上。）
+- 暂无阻塞问题。当前导入链路核心层已完成并通过测试，但界面还没接：顶部“导入”按钮、文件选择、进度提示、书架页真实数据都在第 8 步接入。
 
 ## 下一步（一步一审批）
 
@@ -264,8 +304,8 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 
 1. ~~第 5 步 · 主界面骨架~~（已完成）
 2. ~~第 6 步 · 数据层~~（已完成：SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 测试）
-3. 第 7 步 · 导入链路：文件夹 + ZIP/CBZ、解析、封面提取、MD5 去重、后台队列进度、坏文件隔离；同时预留小说文本（TXT/EPUB 等）导入入口
-4. 第 8 步 · 书架页：网格 / 列表切换、封面卡片、排序、搜索 / 筛选、右键菜单、点击进简介（接真实数据）
+3. ~~第 7 步 · 导入链路~~（已完成：ZipArchive + ImportService + ImportQueue；`MojuanImportTests` 7 个用例 + 17 本真实样本 183 页回归）
+4. 第 8 步 · 书架页 + 导入入口：顶部“导入”按钮接文件选择与后台队列（进度 / 结果提示）、书架页接真实数据（网格 / 列表切换、封面卡片、排序、搜索 / 筛选、右键菜单、点击进简介）
 5. 第 9 步 · 简介页 + 标签 / 收藏基础
 6. 第 10 步 · 阅读页（启动页：待读清单 / 阅读历史 / 阅读统计，接真实数据）
 7. 第 11 步 · 独立阅读窗口：漫画（单页 / 双页 / 卷轴、翻页、缩放、进度）与小说（章节、字号 / 行距 / 主题、翻页、进度、快捷键）共用窗口与进度体系

@@ -7,6 +7,33 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql Test)
+
+# zlib：ZIP/CBZ 的 deflate 解压用。常规环境让 CMake 找；MinGW 套件里 libz.a 在 sysroot 下，
+# 这里从 C++ 编译器位置反推 sysroot 作为兜底，避免再让用户手动填路径。
+find_package(ZLIB QUIET)
+if(NOT ZLIB_FOUND)
+    get_filename_component(_mojuan_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    get_filename_component(_mojuan_tool_root "${_mojuan_compiler_dir}/.." ABSOLUTE)
+    file(GLOB _mojuan_tool_subdirs LIST_DIRECTORIES true "${_mojuan_tool_root}/*")
+    set(_mojuan_zlib_roots "${_mojuan_tool_root}" ${_mojuan_tool_subdirs})
+    find_path(ZLIB_INCLUDE_DIR NAMES zlib.h HINTS ${_mojuan_zlib_roots} PATH_SUFFIXES include)
+    find_library(ZLIB_LIBRARY NAMES z zlib HINTS ${_mojuan_zlib_roots} PATH_SUFFIXES lib)
+    if(ZLIB_INCLUDE_DIR AND ZLIB_LIBRARY)
+        set(ZLIB_FOUND TRUE)
+        set(ZLIB_INCLUDE_DIRS "${ZLIB_INCLUDE_DIR}")
+        set(ZLIB_LIBRARIES "${ZLIB_LIBRARY}")
+        if(NOT TARGET ZLIB::ZLIB)
+            add_library(ZLIB::ZLIB UNKNOWN IMPORTED)
+            set_target_properties(ZLIB::ZLIB PROPERTIES
+                IMPORTED_LOCATION "${ZLIB_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_INCLUDE_DIR}")
+        endif()
+    endif()
+endif()
+if(NOT ZLIB_FOUND)
+    message(FATAL_ERROR "找不到 zlib：ZIP/CBZ 解压需要它，请安装 zlib 开发包或检查 MinGW 套件")
+endif()
+
 qt_standard_project_setup()
 
 # 数据层 + 应用设置：主程序和测试共用同一份源码
@@ -29,6 +56,16 @@ set(MOJUAN_DATA_SOURCES
     src/app/AppSettings.cpp
     src/app/LibraryPaths.h
     src/app/LibraryPaths.cpp
+)
+
+# 第 7 步导入链路：ZIP 解析 + 文件夹/压缩包导入 + 后台导入队列
+set(MOJUAN_IMPORT_SOURCES
+    src/import/ZipArchive.h
+    src/import/ZipArchive.cpp
+    src/import/ImportService.h
+    src/import/ImportService.cpp
+    src/import/ImportQueue.h
+    src/import/ImportQueue.cpp
 )
 
 qt_add_executable(MojuanReader WIN32
@@ -56,10 +93,11 @@ qt_add_executable(MojuanReader WIN32
     src/ui/pages/SettingsPage.h
     src/ui/pages/SettingsPage.cpp
     ${MOJUAN_DATA_SOURCES}
+    ${MOJUAN_IMPORT_SOURCES}
 )
 
 target_include_directories(MojuanReader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(MojuanReader PRIVATE Qt6::Widgets Qt6::Sql)
+target_link_libraries(MojuanReader PRIVATE Qt6::Widgets Qt6::Sql ZLIB::ZLIB)
 
 # ---------- 自动化测试（第 6 步：数据层 + AppSettings） ----------
 enable_testing()
@@ -72,3 +110,23 @@ target_include_directories(MojuanDataTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/s
 target_link_libraries(MojuanDataTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test)
 
 add_test(NAME data_tests COMMAND MojuanDataTests)
+
+# ---------- 自动化测试（第 7 步：导入链路 + 后台队列） ----------
+qt_add_executable(MojuanImportTests
+    tests/import_tests.cpp
+    ${MOJUAN_DATA_SOURCES}
+    ${MOJUAN_IMPORT_SOURCES}
+)
+target_include_directories(MojuanImportTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(MojuanImportTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test ZLIB::ZLIB)
+
+add_test(NAME import_tests COMMAND MojuanImportTests)
+
+# ---------- 命令行导入工具（第 7 步：界面导入按钮未接前的验收 / 批量导入入口） ----------
+qt_add_executable(MojuanImportTool
+    tools/import_cli.cpp
+    ${MOJUAN_DATA_SOURCES}
+    ${MOJUAN_IMPORT_SOURCES}
+)
+target_include_directories(MojuanImportTool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(MojuanImportTool PRIVATE Qt6::Core Qt6::Sql Qt6::Gui ZLIB::ZLIB)

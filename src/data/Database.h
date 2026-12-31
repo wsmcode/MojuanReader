@@ -14,8 +14,8 @@
  *
  * 不负责：具体业务查询（在各 DAO 里）、应用偏好设置（在 AppSettings 里）。
  *
- * 默认数据库文件位置：QStandardPaths::AppDataLocation + "/mojuan.db"
- * （本机在 %APPDATA%\Mojuan\MojuanReader\mojuan.db）。
+ * 默认数据库文件位置：LibraryPaths::databasePath(LibraryPaths::defaultRoot())
+ * （开发期在 F:\my\MojuanReader-data\mojuan.db；书库目录以后由用户选择，不再默认写 C 盘 AppData）。
  */
 class Database
 {
