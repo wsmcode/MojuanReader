@@ -37,7 +37,7 @@ Database::~Database()
 QString Database::defaultPath()
 {
     // 默认正式库路径（开发期在 F:/my/MojuanReader-data，不再默认写到 C 盘 AppData）
-    return LibraryPaths::databasePath(LibraryPaths::mainRoot());
+    return LibraryPaths::databasePath(LibraryPaths::defaultRoot());
 }
 
 bool Database::open(QString *error)

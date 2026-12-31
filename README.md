@@ -20,7 +20,7 @@ MojuanReader/
    ├─ main.cpp                 # 入口：QApplication + 打开数据库 + FramelessWindow
    ├─ app/
    │  ├─ AppSettings.h/.cpp    # 应用偏好设置（QSettings 封装：默认值 / 范围夹取 / changed 信号）
-   │  └─ LibraryPaths.h/.cpp   # 书库目录约定：正式库 / 隔离测试库 / 数据子目录（默认都在 F:\my 下）
+   │  └─ LibraryPaths.h/.cpp   # 书库目录约定：个人数据目录与软件/仓库分离（开发期默认 F:\my\MojuanReader-data）
    ├─ data/
    │  ├─ Models.h              # 纯数据结构：Book / BookFile / Chapter / Progress / History / ShelfQuery 等
    │  ├─ DaoUtil.h             # DAO 内部小工具：错误记录 / 当前时间 / 可空 id / LIKE 转义 / 空串处理
@@ -72,7 +72,7 @@ MojuanReader/
 - [x] 溢出菜单：纸白主题样式，条目与快捷键先按需求文档列出来（目前是禁用占位）
 - [x] 配色集中到 `src/ui/Theme.h`，删除了演示用的 `DemoContent`
 - [x] **数据层（第 6 步）**：`src/data/` 15 张 SQLite 表 + 迁移（`PRAGMA user_version`）+ 5 组 DAO（Book / File / Chapter / Reading / Organization）+ `src/app/AppSettings`（QSettings 封装）
-- [x] 启动时按书库模式创建并打开数据库：正式库开发期默认 `F:\my\MojuanReader-data\mojuan.db`，测试库用 `--test-library` 切到 `F:\my\MojuanReader-testdata\library\mojuan.db`（完全隔离）；首次启动位置选择弹窗之后再做，不再默认写 C 盘 AppData
+- [x] 启动时创建并打开书库数据库：开发期默认 `F:\my\MojuanReader-data\mojuan.db`（仓库外，个人数据与软件分离）；书库只有一种，测试时走同一套目录和代码，只是导入的样本不同；首次启动位置选择弹窗之后再做，不再默认写 C 盘 AppData
 - [x] 自动化测试 `MojuanDataTests`：19 个用例覆盖迁移、各 DAO 的增删改查 / 过滤排序 / 事务回滚 / 级联删除、`AppSettings` 默认值 / 夹取 / 持久化 / 信号，全部通过（本机约 0.7 秒）
 - [x] 窗口位置 / 最大化状态改走 `AppSettings`（键名仍是 `window/geometry`、`window/maximized`，兼容旧配置）；无边框窗口拖拽回归脚本复测通过
 
@@ -106,11 +106,11 @@ MojuanReader/
 
 ### 1. 数据库文件与连接（`Database.h/.cpp`）
 
-- 书库根目录由 `src/app/LibraryPaths.h/.cpp` 统一管理，目录结构为 `<root>/mojuan.db`、`<root>/files/`（导入文件）、`<root>/covers/`（封面缓存）、`<root>/logs/`：
-  - 正式库（开发期默认）：`F:\my\MojuanReader-data`；
-  - 测试库：`F:\my\MojuanReader-testdata\library`，启动加 `--test-library` 使用；测试源文件放在 `F:\my\MojuanReader-testdata\samples`，重置测试库不会动到源样本；
-  - 两套库的数据库、导入文件、封面、日志完全隔离；可用环境变量 `MOJUAN_LIBRARY_ROOT` / `MOJUAN_TEST_LIBRARY_ROOT` 覆盖根目录。
-  - **首次启动位置选择弹窗尚未实现**：计划让用户自己选库位置（弹窗可以默认建议 `%APPDATA%\Mojuan\MojuanReader\`，但必须允许改到其他盘）；在弹窗做出来之前先用 `F:\my\MojuanReader-data`，不会自动写到 C 盘。
+- 书库根目录由 `src/app/LibraryPaths.h/.cpp` 统一管理，目录结构为 `<root>/mojuan.db`、`<root>/files/`（导入文件）、`<root>/covers/`（封面缓存）、`<root>/logs/`。
+  - **书库只有一种**：不存在单独的“测试库模式”。测试时同样走这一套目录和同一套业务代码，只是导入的测试样本不同；需要清空时用设置里的重置按钮。
+  - **个人数据与软件目录分离**：书库不在仓库 `F:\my\MojuanReader` 里，开发期默认放在 `F:\my\MojuanReader-data`，升级或清理仓库都不影响书库。
+  - 后续由首次启动的位置选择弹窗把用户选定的路径写入 `AppSettings::libraryRoot()`；弹窗可以默认建议 `%APPDATA%\Mojuan\MojuanReader\`，但必须允许改到其他盘。在弹窗做出来、或用户尚未选择之前，先用 `F:\my\MojuanReader-data`，不会自动写到 C 盘。
+  - 测试样本放在仓库外的 `F:\my\MojuanReader-testdata\samples`，只是待导入的原始文件，不是另一套书库，也不提交 Git。
 - `Database` 是普通类而非单例：构造时可指定路径与连接名（测试用 `QTemporaryDir` 里的临时库，互不干扰）。
 - 打开时设置 PRAGMA：`foreign_keys = ON`（级联删除依赖它）、`journal_mode = WAL`、`synchronous = NORMAL`、`busy_timeout = 5000`。
 - 版本管理：`PRAGMA user_version` 存 schema 版本（当前 `kSchemaVersion = 1`）。`migrate()` 发现版本低就按顺序升级，每段迁移放在一个事务里（建表 + 写版本号一起提交，失败整体回滚）；版本比程序高的库拒绝打开，避免把新数据写坏。以后加表 / 加列只需追加 `migrationV2()` 并把版本加 1。
@@ -244,7 +244,7 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `9dc4369` 第 4 步改为不卡优先（去掉整窗逐帧动画，仅保留按钮局部微动效，阴影低分辨率优化）
 - `51b70bd` 第 5 步主界面骨架（左边栏 + 顶部工具栏 + 三页占位 + 双层毛玻璃）
 - `8c54bc5` 第 6 步数据层（SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 19 个自动化测试）
-- 最新提交：书库路径分离（`LibraryPaths` + `AppSettings::libraryRoot()`）：正式库开发期默认 `F:\my\MojuanReader-data`，`--test-library` 使用完全隔离的 `F:\my\MojuanReader-testdata\library`，去掉默认写 C 盘 AppData；补充测试样本放在仓库外的 `F:\my\MojuanReader-testdata\samples`（17 本合法 CC/开放许可漫画，清单和许可见该目录的 `README.md`，不提交 Git）
+- 最新提交：书库路径（`LibraryPaths` + `AppSettings::libraryRoot()`）——个人数据与软件目录分离，开发期默认 `F:\my\MojuanReader-data`，去掉默认写 C 盘 AppData；书库只有一种，不再有单独测试库模式；测试样本放在仓库外的 `F:\my\MojuanReader-testdata\samples`（17 本合法 CC/开放许可漫画，清单和许可见该目录的 `README.md`，不提交 Git）
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
