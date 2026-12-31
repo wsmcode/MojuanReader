@@ -582,7 +582,7 @@ QWidget *ShelfPage::buildEmptyState(int totalBooks, bool failed, const QString &
         hint = errorText;
     } else if (totalBooks == 0) {
         title = QStringLiteral("书架还是空的");
-        hint = QStringLiteral("点击右上角「导入」，选择 ZIP / CBZ 漫画包或漫画文件夹");
+        hint = QStringLiteral("点击右上角「导入」，选择 ZIP / CBZ 漫画包、TXT 小说或漫画文件夹");
     } else {
         title = QStringLiteral("没有找到符合条件的书");
         hint = QStringLiteral("换个搜索词，或者切换「全部 / 漫画 / 小说」筛选试试");

@@ -702,9 +702,10 @@ void AppShell::showImportMenu(const QPoint &globalPos)
 
     const QString startDir = m_lastImportDir.isEmpty() ? QDir::homePath() : m_lastImportDir;
     if (chosen == filesAct) {
+        // 默认筛选项要同时包含漫画包和 TXT 小说，否则用户在文件对话框里看不到 .txt 小说文件
         const QStringList files = QFileDialog::getOpenFileNames(
-                    this, QStringLiteral("导入漫画压缩包"), startDir,
-                    QStringLiteral("漫画压缩包 (*.cbz *.zip);;小说文本 (*.txt);;所有文件 (*)"));
+                    this, QStringLiteral("导入文件"), startDir,
+                    QStringLiteral("支持的文件 (*.cbz *.zip *.txt);;漫画压缩包 (*.cbz *.zip);;小说文本 (*.txt);;所有文件 (*)"));
         if (files.isEmpty())
             return;
         m_lastImportDir = QFileInfo(files.first()).absolutePath();
