@@ -34,7 +34,7 @@
 #include <QHash>
 #include <QInputDialog>
 #include <QPropertyAnimation>
-#include <QResizeEvent>
+#include <QShowEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -128,26 +128,16 @@ QString entryMetaText(const ShelfPage::ShelfEntry &entry)
 // 与简介页封面框（236×332）一致的默认封面长宽比：宽 : 高 = 236 : 332
 constexpr qreal kCoverHeightRatio = 332.0 / 236.0;
 
-/** 书架网格封面格：宽度随列宽变化，高度按默认封面比例联动，展开/收起侧栏都不会被拉扁或拉长 */
+/** 书架网格封面格：固定在默认封面比例，高度由 ShelfPage::updateCoverHeights 按列宽统一联动 */
 class CoverTile : public QWidget
 {
+    Q_OBJECT
 public:
     explicit CoverTile(QWidget *parent = nullptr)
         : QWidget(parent)
     {
         setAttribute(Qt::WA_TranslucentBackground, true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    }
-
-protected:
-    void resizeEvent(QResizeEvent *event) override
-    {
-        QWidget::resizeEvent(event);
-        if (width() <= 0)
-            return;
-        const int target = qMax(1, qRound(width() * kCoverHeightRatio));
-        if (height() != target)
-            setFixedHeight(target);
     }
 };
 
@@ -490,6 +480,7 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     m_cardsHost = new QWidget(inner);
     m_cardsHost->setObjectName(QStringLiteral("PageCanvas"));
     m_cardsHost->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_cardsHost->installEventFilter(this);
     m_cardsLayout = new QVBoxLayout(m_cardsHost);
     m_cardsLayout->setContentsMargins(0, 0, 0, 0);
     m_cardsLayout->setSpacing(0);
@@ -1316,8 +1307,51 @@ void ShelfPage::reload()
                                                   : buildList(m_entries, m_cardsHost);
     m_cardsLayout->addWidget(cards);
     m_cardsLayout->activate();
+    QTimer::singleShot(0, this, [this] { updateCoverHeights(); });
     viewport()->update();
     emit contentChanged();
+}
+
+void ShelfPage::updateCoverHeights()
+{
+    if (m_viewMode != ViewMode::Grid || !m_cardsHost)
+        return;
+    const QList<CoverTile *> tiles = m_cardsHost->findChildren<CoverTile *>();
+    if (tiles.isEmpty())
+        return;
+    QWidget *card = tiles.first()->parentWidget();
+    QWidget *gridHost = card ? card->parentWidget() : nullptr;
+    if (!gridHost || gridHost->width() <= 0)
+        return;
+    // 网格 4 列等宽；每张卡片左右各留 6px 内边距，封面格宽度 = 列宽 - 12
+    constexpr int kCardPadX = 6;
+    constexpr int kGridGap = 16;
+    const int colW = (gridHost->width() - kGridGap * (kGridColumns - 1)) / kGridColumns;
+    const int tileW = qMax(1, colW - kCardPadX * 2);
+    const int tileH = qMax(1, qRound(tileW * kCoverHeightRatio));
+    for (CoverTile *tile : tiles) {
+        if (tile->minimumHeight() != tileH || tile->maximumHeight() != tileH)
+            tile->setFixedHeight(tileH);
+    }
+}
+
+bool ShelfPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_cardsHost && event->type() == QEvent::Resize)
+        QTimer::singleShot(0, this, [this] { updateCoverHeights(); });
+    return QScrollArea::eventFilter(watched, event);
+}
+
+void ShelfPage::showEvent(QShowEvent *event)
+{
+    QScrollArea::showEvent(event);
+    // 从阅读页 / 简介页切回书架时，重新按当前列宽结算封面高度，避免布局沿用隐藏期间的旧尺寸
+    QTimer::singleShot(0, this, [this] {
+        updateCoverHeights();
+        if (m_cardsHost)
+            m_cardsHost->update();
+        viewport()->update();
+    });
 }
 
 QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)

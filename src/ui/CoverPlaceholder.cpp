@@ -57,28 +57,30 @@ void CoverPlaceholder::paintEvent(QPaintEvent *event)
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
 
-    // 圆角裁剪
+    // 圆角半径：按控件短边取一个温和的圆角
     const qreal radius = qBound<qreal>(3.0, qMin(width(), height()) * 0.05, 8.0);
-    p.setClipPath(roundedPath(QRectF(rect()), radius, radius, radius, radius));
 
     if (!m_cover.isNull()) {
-        // 真实封面：完整等比显示，居中留边，不裁掉任何一部分（不同原图比例都保证整张可见）
-        p.fillRect(rect(), Theme::kCard);
+        // 真实封面：完整等比居中显示，不裁切；填不满的地方不铺底色，保持透明，
+        // 让下面的纸白 / 卡片背景自然透出来，避免出现额外白边
         const QPixmap scaled = m_cover.scaled(size(), Qt::KeepAspectRatio,
                                               Qt::SmoothTransformation);
-        const int x = (width() - scaled.width()) / 2;
-        const int y = (height() - scaled.height()) / 2;
-        p.drawPixmap(x, y, scaled);
+        const QRectF target((width() - scaled.width()) / 2.0,
+                            (height() - scaled.height()) / 2.0,
+                            scaled.width(), scaled.height());
+        p.setClipPath(roundedPath(target, radius, radius, radius, radius));
+        p.drawPixmap(target.topLeft(), scaled);
 
-        // 细线描边，浅色封面和纸白底之间也有边界
+        // 只给封面图本身描一圈细线，透明留边区域不画框
         p.setClipping(false);
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(Theme::kHairline, 1.0));
-        p.drawPath(roundedPath(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+        p.drawPath(roundedPath(target.adjusted(0.5, 0.5, -0.5, -0.5),
                                radius, radius, radius, radius));
         return;
     }
 
+    p.setClipPath(roundedPath(QRectF(rect()), radius, radius, radius, radius));
     paintPlaceholder(p, radius);
 }
 

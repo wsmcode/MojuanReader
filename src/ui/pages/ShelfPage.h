@@ -83,6 +83,10 @@ public slots:
     void reloadKeepingScroll();   // 重建卡片但保留当前滚动位置（从简介页返回时用）
     void setSearchText(const QString &text);
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+
 signals:
     void importRequested();
     void messageRequested(const QString &text);
@@ -108,6 +112,7 @@ private:
     void applySidebarLayout();           // 卡片在左、侧栏固定在右
     void applySidebarGeometry();         // 按收起状态设置侧栏宽度
     void refreshCollapsedBar();          // 收起时的一段竖条快捷按钮
+    void updateCoverHeights();           // 按当前列宽统一重算网格封面高度（保持默认封面比例）
 
     Database *m_database = nullptr;
     QString m_libraryRoot;
