@@ -13,6 +13,7 @@
 #include "data/FileDao.h"
 #include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
+#include "data/TagCatalog.h"
 
 namespace {
 
@@ -71,6 +72,7 @@ private slots:
     void deletingBookCascadesEverything();
 
     // AppSettings
+    void tagCatalogIntegrity();
     void appSettingsDefaults();
     void appSettingsClampingAndSignals();
     void appSettingsPersistenceAndInvalidRawValues();
@@ -985,7 +987,43 @@ void DataTests::deletingBookCascadesEverything()
     QCOMPARE(org.listCategories().size(), 1);
 }
 
-// ======================= AppSettings =======================
+// ======================= 标签目录 / AppSettings =======================
+
+void DataTests::tagCatalogIntegrity()
+{
+    for (BookType type : { BookType::Comic, BookType::Novel }) {
+        const QList<TagCatalog::Group> groups = TagCatalog::groupsFor(type);
+        QVERIFY(!groups.isEmpty());
+
+        QSet<QString> seen;
+        int count = 0;
+        for (const TagCatalog::Group &group : groups) {
+            QVERIFY(!group.title.isEmpty());
+            QVERIFY(!group.tags.isEmpty());
+            for (const QString &tag : group.tags) {
+                QVERIFY(!tag.isEmpty());
+                QVERIFY2(!seen.contains(tag), qPrintable(QStringLiteral("大池内标签重复: %1").arg(tag)));
+                seen.insert(tag);
+                ++count;
+            }
+        }
+        QVERIFY2(count >= 100, qPrintable(QStringLiteral("标签大池数量过少: %1").arg(count)));
+        QCOMPARE(TagCatalog::allTagsFor(type).size(), count);
+
+        const QStringList def = TagCatalog::defaultSmallPool(type);
+        QVERIFY(def.size() >= 8 && def.size() <= 16);
+        for (const QString &tag : def)
+            QVERIFY2(seen.contains(tag), qPrintable(QStringLiteral("默认小池含大池外标签: %1").arg(tag)));
+        QCOMPARE(TagCatalog::normalizeSelected(def, type), def);   // 默认小池本身按大池顺序排好
+
+        // 归一：去重、去空、丢掉未知标签、按大池顺序输出
+        const QStringList normalized = TagCatalog::normalizeSelected(
+                { QStringLiteral("不存在的标签"), def.last(), def.first(), def.first(), QStringLiteral("  ") }, type);
+        QCOMPARE(normalized.size(), 2);
+        QVERIFY(normalized.contains(def.first()));
+        QVERIFY(normalized.contains(def.last()));
+    }
+}
 
 void DataTests::appSettingsDefaults()
 {
@@ -995,6 +1033,8 @@ void DataTests::appSettingsDefaults()
     QCOMPARE(s.uiFontSize(), 14);
     QCOMPARE(s.startupPage(), QStringLiteral("reading"));
     QCOMPARE(s.bookDetailMode(), QStringLiteral("page"));
+    QCOMPARE(s.comicTagPool(), TagCatalog::defaultSmallPool(BookType::Comic));
+    QCOMPARE(s.novelTagPool(), TagCatalog::defaultSmallPool(BookType::Novel));
     QCOMPARE(s.readingMode(), QStringLiteral("single"));
     QCOMPARE(s.novelFontSize(), 18);
     QVERIFY(qFuzzyCompare(s.novelLineHeight(), 1.8));
@@ -1009,7 +1049,7 @@ void DataTests::appSettingsDefaults()
     QCOMPARE(s.windowMaximized(), false);
 
     // 读默认值不应该把默认值写进配置文件
-    for (const char *key : {"appearance/theme", "appearance/fontSize", "reading/historyLimit", "ui/bookDetailMode", "window/maximized"})
+    for (const char *key : {"appearance/theme", "appearance/fontSize", "reading/historyLimit", "ui/bookDetailMode", "ui/tagPoolComic", "ui/tagPoolNovel", "window/maximized"})
         QVERIFY2(!s.contains(QString::fromLatin1(key)), key);
 }
 
@@ -1112,6 +1152,24 @@ void DataTests::appSettingsClampingAndSignals()
     QCOMPARE(s.windowMaximized(), true);
     QCOMPARE(spy.count(), 1);
 
+    // 标签小池：去重 / 去未知 / 按大池顺序归一；空小池与“没配置过”区分
+    spy.clear();
+    s.setComicTagPool({ QStringLiteral("不存在的标签"), QStringLiteral("冒险"),
+                        QStringLiteral("热血"), QStringLiteral("冒险"), QStringLiteral(" ") });
+    const QStringList expectedComic = TagCatalog::normalizeSelected(
+            { QStringLiteral("冒险"), QStringLiteral("热血") }, BookType::Comic);
+    QCOMPARE(s.comicTagPool(), expectedComic);
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toString(), QStringLiteral("ui/tagPoolComic"));
+    s.setComicTagPool(expectedComic);
+    QCOMPARE(spy.count(), 0);
+    s.setNovelTagPool({});
+    QVERIFY(s.novelTagPool().isEmpty());
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toString(), QStringLiteral("ui/tagPoolNovel"));
+    s.setNovelTagPool({});
+    QCOMPARE(spy.count(), 0);
+
     // remove：存在才 emit
     spy.clear();
     const QString key = QStringLiteral("window/maximized");
@@ -1142,6 +1200,8 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
         s.setUiFontSize(16);
         s.setStartupPage(QStringLiteral("shelf"));
         s.setBookDetailMode(QStringLiteral("popup"));
+        s.setComicTagPool({ QStringLiteral("长篇"), QStringLiteral("热血") });
+        s.setNovelTagPool({});
         s.setReadingMode(QStringLiteral("double"));
         s.setNovelFontSize(22);
         s.setNovelLineHeight(2.1);
@@ -1163,6 +1223,9 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
         QCOMPARE(s.uiFontSize(), 16);
         QCOMPARE(s.startupPage(), QStringLiteral("shelf"));
         QCOMPARE(s.bookDetailMode(), QStringLiteral("popup"));
+        QCOMPARE(s.comicTagPool(), TagCatalog::normalizeSelected(
+                     { QStringLiteral("长篇"), QStringLiteral("热血") }, BookType::Comic));
+        QVERIFY(s.novelTagPool().isEmpty());
         QCOMPARE(s.readingMode(), QStringLiteral("double"));
         QCOMPARE(s.novelFontSize(), 22);
         QVERIFY(qFuzzyCompare(s.novelLineHeight(), 2.1));
@@ -1183,6 +1246,8 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
     AppSettingsRawHelper(dirty, QStringLiteral("appearance/fontSize"), QStringLiteral("abc"));
     AppSettingsRawHelper(dirty, QStringLiteral("startup/page"), QStringLiteral("weird"));
     AppSettingsRawHelper(dirty, QStringLiteral("ui/bookDetailMode"), QStringLiteral("bogus"));
+    AppSettingsRawHelper(dirty, QStringLiteral("ui/tagPoolComic"), QStringLiteral("不存在\n热血\n热血\n  \n"));
+    AppSettingsRawHelper(dirty, QStringLiteral("ui/tagPoolNovel"), QString());
     AppSettingsRawHelper(dirty, QStringLiteral("reading/novelFontSize"), 999);
     AppSettingsRawHelper(dirty, QStringLiteral("reading/novelLineHeight"), 0.01);
     AppSettingsRawHelper(dirty, QStringLiteral("reading/preloadPages"), -5);
@@ -1195,6 +1260,8 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
     QCOMPARE(s.uiFontSize(), 14);
     QCOMPARE(s.startupPage(), QStringLiteral("reading"));
     QCOMPARE(s.bookDetailMode(), QStringLiteral("page"));
+    QCOMPARE(s.comicTagPool(), QStringList{ QStringLiteral("热血") });
+    QVERIFY(s.novelTagPool().isEmpty());
     QCOMPARE(s.novelFontSize(), AppSettings::kMaxNovelFontSize);
     QVERIFY(qFuzzyCompare(s.novelLineHeight(), AppSettings::kMinLineHeight));
     QCOMPARE(s.preloadPages(), AppSettings::kMinPreloadPages);

@@ -75,6 +75,7 @@ qt_add_executable(MojuanReader WIN32
     src/ui/Motion.h
     src/ui/Theme.h
     src/ui/Glyphs.h
+    src/ui/FlowLayout.h
     src/ui/FramelessWindow.h
     src/ui/FramelessWindow.cpp
     src/ui/TitleBar.h

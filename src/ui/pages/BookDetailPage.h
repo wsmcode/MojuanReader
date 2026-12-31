@@ -8,6 +8,7 @@
 
 #include <optional>
 
+class AppSettings;
 class CoverPlaceholder;
 class Database;
 class QLabel;
@@ -24,15 +25,17 @@ class QWidget;
  *  - 默认是干净只读视图：封面 + 标题 / 作者 / 出版信息 + 星级 + 简介正文 + 文件信息 + 标签
  *  - 标题 / 作者 / 简介只有点击「编辑」后才出现输入框；「取消」放弃修改，「保存修改」写回书库并回到只读视图
  *  - 收藏与评分：1~5 颗星写回 books.favorite_level（0 表示未收藏），再次点击同一颗可清除
- *  - 标签：已选标签可点 × 移除；下方是现成的漫画 / 小说标签池（TagCatalog），点击即可添加或移除；
- *          也支持在「自定义」输入框里回车添加自己的标签
+ *  - 标签：默认只显示这本书已有的标签（不显示任何未关联标签，也不常驻输入框）；
+ *          点右上角「添加」才展开“常用标签小池”面板（小池在 设置 → 标签 里从大池固定下来，存
+ *          AppSettings::comicTagPool()/novelTagPool()）；面板底部还有一个「＋ 自定义标签…」入口，
+ *          点开后才出现自定义输入框
  *  - 顶部工具栏的「返回书架」由 AppShell 负责切换，返回时保留书架的筛选 / 排序 / 搜索 / 滚动位置
  */
 class BookDetailPage : public QScrollArea
 {
     Q_OBJECT
 public:
-    explicit BookDetailPage(Database *database, QWidget *parent = nullptr);
+    explicit BookDetailPage(Database *database, AppSettings *settings, QWidget *parent = nullptr);
 
     // 载入指定条目；找不到或数据库不可用时返回 false 并发出 messageRequested
     bool loadBook(qint64 bookId);
@@ -51,21 +54,27 @@ private:
     void refreshHeader();
     void refreshReadView();
     void refreshTags();
-    void rebuildTagPool();
     void refreshStars();
     void refreshFileInfo();
     void enterEditMode();
     void leaveEditMode();
     void saveChanges();
     void setFavoriteLevel(int level);
+    void toggleAddPanel();
+    void openAddPanel();
+    void closeAddPanel();
+    void rebuildAddPanel();
+    void setCustomTagRowVisible(bool visible);
     void togglePoolTag(const QString &name);
     bool addTagByName(const QString &name, const QString &kind);
     void addCustomTag();
     void removeTag(qint64 tagId);
     void revealInFolder();
     bool isTagAttached(const QString &name) const;
+    QStringList smallTagPool() const;
 
     Database *m_database = nullptr;
+    AppSettings *m_settings = nullptr;
     qint64 m_bookId = 0;
     std::optional<Book> m_book;
     QList<BookFile> m_files;
@@ -103,13 +112,18 @@ private:
     QLabel *m_infoAdded = nullptr;
     QLabel *m_infoPath = nullptr;
 
-    // 标签区：已选标签 + 现成标签池 + 自定义输入
+    // 标签区：默认只显示已选标签；点「添加」才展开常用小池面板
     QLabel *m_tagCountLabel = nullptr;
     QWidget *m_tagsHost = nullptr;
     QLayout *m_tagsLayout = nullptr;
+    QPushButton *m_addTagBtn = nullptr;          // 右上角「添加 / 收起」
+    QWidget *m_addPanel = nullptr;               // 折叠的添加面板
     QLabel *m_poolTitleLabel = nullptr;
-    QWidget *m_poolHost = nullptr;
-    QVBoxLayout *m_poolLayout = nullptr;
-    QLineEdit *m_tagEdit = nullptr;
-    QPushButton *m_addTagBtn = nullptr;
+    QWidget *m_poolHost = nullptr;               // 常用小池胶囊宿主
+    QLayout *m_poolLayout = nullptr;             // FlowLayout
+    QPushButton *m_customRevealBtn = nullptr;    // 「＋ 自定义标签…」
+    QWidget *m_customRow = nullptr;              // 点开后出现的自定义输入行
+    QLineEdit *m_customEdit = nullptr;
+    QPushButton *m_customAddBtn = nullptr;
+    QPushButton *m_customCancelBtn = nullptr;
 };

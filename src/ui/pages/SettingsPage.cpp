@@ -1,14 +1,19 @@
 #include "SettingsPage.h"
 
+#include "../FlowLayout.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
 #include "../TopBar.h"
 #include "../../app/AppSettings.h"
+#include "../../data/Models.h"
+#include "../../data/TagCatalog.h"
 
 #include <QButtonGroup>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLayout>
+#include <QList>
 #include <QPushButton>
 #include <QStringList>
 #include <QVBoxLayout>
@@ -16,6 +21,7 @@
 namespace {
 
 constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
+constexpr int kTagCategoryIndex = 3;   // 左侧分类：通用 / 外观与主题 / 阅读 / 标签 / ...
 
 QLabel *makeLabel(const QString &text, const QString &objectName, QWidget *parent)
 {
@@ -24,15 +30,26 @@ QLabel *makeLabel(const QString &text, const QString &objectName, QWidget *paren
     return l;
 }
 
-struct Category {
+void clearLayoutItems(QLayout *layout)
+{
+    while (QLayoutItem *item = layout->takeAt(0)) {
+        if (QWidget *w = item->widget()) {
+            w->hide();
+            w->deleteLater();
+        }
+        delete item;
+    }
+}
+
+struct SettingsCategory {
     const char *name;
     const char *desc;
     QStringList rows;
 };
 
-const QList<Category> &categories()
+const QList<SettingsCategory> &categories()
 {
-    static const QList<Category> list = {
+    static const QList<SettingsCategory> list = {
         { "通用", "启动、窗口与语言相关的基础选项。",
           { QStringLiteral("简介页打开方式"), QStringLiteral("启动时打开"),
             QStringLiteral("窗口位置与大小记忆"), QStringLiteral("界面语言") } },
@@ -41,6 +58,7 @@ const QList<Category> &categories()
         { "阅读", "漫画与小说共用的阅读偏好，小说排版也在这里。",
           { QStringLiteral("默认阅读模式（单页 / 双页 / 卷轴）"), QStringLiteral("小说字号与行距"),
             QStringLiteral("预加载页数与缓存上限") } },
+        { "标签", "从漫画 / 小说各自的标签大池里挑出固定小池；简介页点「添加」时只显示小池，后续按标签筛选也复用这套目录。", {} },
         { "书架与分类", "书架展示、分类与封面规则。",
           { QStringLiteral("封面提取规则"), QStringLiteral("默认排序方式"), QStringLiteral("网格 / 列表默认视图") } },
         { "导入", "本地文件导入与格式相关的设置。",
@@ -79,7 +97,7 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
     titleCol->addWidget(makeLabel(QStringLiteral("设置"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("先搭好分类与详情的结构，具体选项在第 12 步逐项接入"),
+    titleCol->addWidget(makeLabel(QStringLiteral("标签大池与固定小池已接入；其余选项在第 12 步逐项接入"),
                                   QStringLiteral("PageSub"), canvas));
     lay->addLayout(titleCol);
 
@@ -94,7 +112,7 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
     navLay->setContentsMargins(10, 12, 10, 12);
     navLay->setSpacing(3);
 
-    const QList<Category> &cats = categories();
+    const QList<SettingsCategory> &cats = categories();
     for (int i = 0; i < cats.size(); ++i) {
         auto *btn = new QPushButton(QString::fromUtf8(cats[i].name), navCard);
         btn->setObjectName(QStringLiteral("SettingsNav"));
@@ -139,7 +157,7 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
 
 void SettingsPage::showCategory(int index)
 {
-    const QList<Category> &cats = categories();
+    const QList<SettingsCategory> &cats = categories();
     if (index < 0 || index >= cats.size())
         return;
     m_current = index;
@@ -154,8 +172,18 @@ void SettingsPage::showCategory(int index)
         }
         delete item;
     }
+    // 旧标签页控件随 deleteLater 销毁，这里先把指针清掉，避免 refresh 时访问悬空对象
+    m_tagPoolButtons.clear();
+    m_smallPoolPreviewHost = nullptr;
+    m_smallPoolPreviewLayout = nullptr;
+    m_smallPoolCount = nullptr;
 
-    // 重新生成设置行：已接入的选项放真实控件，其余仍是“待接入”占位
+    if (index == kTagCategoryIndex) {
+        buildTagPoolSettings();
+        return;
+    }
+
+    // 重新生成普通设置行：已接入的选项放真实控件，其余仍是“待接入”占位
     for (int i = 0; i < cats[index].rows.size(); ++i) {
         const bool isDetailModeRow = (index == 0 && i == 0);
         auto *row = new QWidget;
@@ -230,6 +258,240 @@ void SettingsPage::showCategory(int index)
             line->setObjectName(QStringLiteral("SettingLine"));
             line->setFixedHeight(1);
             m_rowsLayout->addWidget(line);
+        }
+    }
+}
+
+// ======================= 标签：大池 + 固定小池配置 =======================
+
+void SettingsPage::buildTagPoolSettings()
+{
+    const bool novel = (m_tagPoolKind == QLatin1String("novel"));
+    const BookType type = novel ? BookType::Novel : BookType::Comic;
+
+    auto addLine = [this] {
+        auto *line = new QFrame;
+        line->setObjectName(QStringLiteral("SettingLine"));
+        line->setFixedHeight(1);
+        m_rowsLayout->addWidget(line);
+    };
+
+    // ---- 1. 漫画 / 小说 类型切换 ----
+    auto *typeRow = new QWidget;
+    auto *trl = new QHBoxLayout(typeRow);
+    trl->setContentsMargins(0, 2, 0, 14);
+    trl->setSpacing(12);
+
+    auto *typeLeft = new QVBoxLayout;
+    typeLeft->setContentsMargins(0, 0, 0, 0);
+    typeLeft->setSpacing(3);
+    typeLeft->addWidget(makeLabel(QStringLiteral("配置哪一类标签的小池"), QStringLiteral("RowTitle"), typeRow));
+    typeLeft->addWidget(makeLabel(QStringLiteral("漫画和小说各自维护一套固定小池，互不影响"),
+                                  QStringLiteral("RowMeta"), typeRow));
+    trl->addLayout(typeLeft, 1);
+
+    auto *typeChips = new QWidget(typeRow);
+    auto *tcl = new QHBoxLayout(typeChips);
+    tcl->setContentsMargins(0, 0, 0, 0);
+    tcl->setSpacing(4);
+    auto *typeGroup = new QButtonGroup(typeChips);
+    typeGroup->setExclusive(true);
+    struct KindDef { const char *value; const char *label; };
+    const KindDef kinds[] = { { "comic", "漫画标签" }, { "novel", "小说标签" } };
+    for (const KindDef &def : kinds) {
+        auto *chip = new QPushButton(QString::fromUtf8(def.label), typeChips);
+        chip->setObjectName(QStringLiteral("Chip"));
+        chip->setCheckable(true);
+        chip->setChecked(m_tagPoolKind == QLatin1String(def.value));
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setFocusPolicy(Qt::NoFocus);
+        chip->setFixedHeight(28);
+        typeGroup->addButton(chip);
+        tcl->addWidget(chip);
+        const QString value = QString::fromLatin1(def.value);
+        connect(chip, &QPushButton::clicked, this, [this, value] {
+            if (m_tagPoolKind == value)
+                return;
+            m_tagPoolKind = value;
+            showCategory(kTagCategoryIndex);   // 切换类型后整块重建（旧控件 deleteLater，安全）
+        });
+    }
+    trl->addWidget(typeChips, 0, Qt::AlignVCenter);
+    m_rowsLayout->addWidget(typeRow);
+    addLine();
+
+    // ---- 2. 固定小池摘要 + 预览 + 恢复默认 ----
+    auto *summary = new QWidget;
+    auto *sl = new QVBoxLayout(summary);
+    sl->setContentsMargins(0, 14, 0, 14);
+    sl->setSpacing(8);
+
+    auto *sumHead = new QHBoxLayout;
+    sumHead->setSpacing(8);
+    sumHead->addWidget(makeLabel(QStringLiteral("固定标签小池"), QStringLiteral("SectionTitle"), summary));
+    m_smallPoolCount = makeLabel(QStringLiteral("已选 0 个"), QStringLiteral("Pill"), summary);
+    m_smallPoolCount->setAlignment(Qt::AlignCenter);
+    m_smallPoolCount->setFixedHeight(22);
+    m_smallPoolCount->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    sumHead->addWidget(m_smallPoolCount);
+    sumHead->addStretch(1);
+    auto *resetBtn = new QPushButton(QStringLiteral("恢复默认"), summary);
+    resetBtn->setObjectName(QStringLiteral("GhostBtn"));
+    resetBtn->setCursor(Qt::PointingHandCursor);
+    resetBtn->setFocusPolicy(Qt::NoFocus);
+    resetBtn->setFixedHeight(28);
+    resetBtn->setToolTip(QStringLiteral("恢复成内置的常用标签小池"));
+    connect(resetBtn, &QPushButton::clicked, this, &SettingsPage::resetSmallPoolToDefault);
+    sumHead->addWidget(resetBtn);
+    sl->addLayout(sumHead);
+
+    auto *sumHint = makeLabel(QStringLiteral("简介页默认只显示这本书已有的标签；点「添加」时弹出的常用小池就是这里勾选的这些。"),
+                              QStringLiteral("RowMeta"), summary);
+    sumHint->setWordWrap(true);
+    sl->addWidget(sumHint);
+
+    m_smallPoolPreviewHost = new QWidget(summary);
+    m_smallPoolPreviewHost->setMinimumHeight(26);
+    m_smallPoolPreviewLayout = new FlowLayout(m_smallPoolPreviewHost, 6, 6);
+    m_smallPoolPreviewLayout->setContentsMargins(0, 0, 0, 0);
+    sl->addWidget(m_smallPoolPreviewHost);
+    m_rowsLayout->addWidget(summary);
+    addLine();
+
+    // ---- 3. 标签大池（按组展示，点选即可加入 / 移出固定小池） ----
+    auto *bigHead = new QWidget;
+    auto *bhl = new QVBoxLayout(bigHead);
+    bhl->setContentsMargins(0, 14, 0, 6);
+    bhl->setSpacing(3);
+    bhl->addWidget(makeLabel(QStringLiteral("标签大池"), QStringLiteral("SectionTitle"), bigHead));
+    auto *bigHint = makeLabel(QStringLiteral("点选即可加入或移出固定小池；大池只用于配置与后续筛选，不会在简介页全部显示"),
+                              QStringLiteral("RowMeta"), bigHead);
+    bigHint->setWordWrap(true);
+    bhl->addWidget(bigHint);
+    m_rowsLayout->addWidget(bigHead);
+
+    const QStringList selected = currentSmallPool();
+    const QList<TagCatalog::Group> groups = TagCatalog::groupsFor(type);
+    for (const TagCatalog::Group &group : groups) {
+        auto *row = new QWidget;
+        auto *rowLay = new QHBoxLayout(row);
+        rowLay->setContentsMargins(0, 5, 0, 5);
+        rowLay->setSpacing(10);
+
+        auto *groupLabel = makeLabel(group.title, QStringLiteral("GroupLabel"), row);
+        groupLabel->setFixedSize(76, 26);
+        groupLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        rowLay->addWidget(groupLabel, 0, Qt::AlignTop);
+
+        auto *chipsHost = new QWidget(row);
+        auto *flow = new FlowLayout(chipsHost, 6, 6);
+        flow->setContentsMargins(0, 0, 0, 0);
+        for (const QString &tagName : group.tags) {
+            auto *chip = new QPushButton(tagName, chipsHost);
+            chip->setObjectName(QStringLiteral("PoolChip"));
+            chip->setCheckable(true);
+            chip->setChecked(selected.contains(tagName));
+            chip->setCursor(Qt::PointingHandCursor);
+            chip->setFocusPolicy(Qt::NoFocus);
+            chip->setFixedHeight(26);
+            chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            const bool inPool = selected.contains(tagName);
+            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
+            connect(chip, &QPushButton::clicked, this, [this, tagName](bool checked) {
+                toggleSmallPoolTag(tagName, checked);
+            });
+            flow->addWidget(chip);
+            m_tagPoolButtons.insert(tagName, chip);
+        }
+        rowLay->addWidget(chipsHost, 1);
+        m_rowsLayout->addWidget(row);
+    }
+
+    refreshSmallPoolUi();
+}
+
+QStringList SettingsPage::currentSmallPool() const
+{
+    const bool novel = (m_tagPoolKind == QLatin1String("novel"));
+    if (m_settings)
+        return novel ? m_settings->novelTagPool() : m_settings->comicTagPool();
+    return TagCatalog::defaultSmallPool(novel ? BookType::Novel : BookType::Comic);
+}
+
+void SettingsPage::setCurrentSmallPool(const QStringList &tags)
+{
+    if (!m_settings)
+        return;
+    if (m_tagPoolKind == QLatin1String("novel"))
+        m_settings->setNovelTagPool(tags);
+    else
+        m_settings->setComicTagPool(tags);
+}
+
+void SettingsPage::toggleSmallPoolTag(const QString &name, bool checked)
+{
+    QStringList pool = currentSmallPool();
+    if (checked) {
+        if (!pool.contains(name))
+            pool.append(name);
+    } else {
+        pool.removeAll(name);
+    }
+    setCurrentSmallPool(pool);
+    refreshSmallPoolUi();
+}
+
+void SettingsPage::removeSmallPoolTag(const QString &name)
+{
+    QStringList pool = currentSmallPool();
+    if (pool.removeAll(name) <= 0)
+        return;
+    setCurrentSmallPool(pool);
+    refreshSmallPoolUi();
+}
+
+void SettingsPage::resetSmallPoolToDefault()
+{
+    const bool novel = (m_tagPoolKind == QLatin1String("novel"));
+    setCurrentSmallPool(TagCatalog::defaultSmallPool(novel ? BookType::Novel : BookType::Comic));
+    refreshSmallPoolUi();
+}
+
+void SettingsPage::refreshSmallPoolUi()
+{
+    const QStringList pool = currentSmallPool();
+    if (m_smallPoolCount)
+        m_smallPoolCount->setText(QStringLiteral("已选 %1 个").arg(pool.size()));
+
+    if (m_smallPoolPreviewLayout && m_smallPoolPreviewHost) {
+        clearLayoutItems(m_smallPoolPreviewLayout);
+        if (pool.isEmpty()) {
+            auto *empty = makeLabel(
+                    QStringLiteral("小池是空的：简介页点「添加」时只会看到自定义标签入口；从下面大池里选几个吧"),
+                    QStringLiteral("SectionHint"), m_smallPoolPreviewHost);
+            m_smallPoolPreviewLayout->addWidget(empty);
+        } else {
+            for (const QString &tagName : pool) {
+                auto *chip = new QPushButton(QStringLiteral("# %1   ×").arg(tagName), m_smallPoolPreviewHost);
+                chip->setObjectName(QStringLiteral("TagChip"));
+                chip->setCursor(Qt::PointingHandCursor);
+                chip->setFocusPolicy(Qt::NoFocus);
+                chip->setFixedHeight(26);
+                chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+                chip->setToolTip(QStringLiteral("点击移出固定小池"));
+                connect(chip, &QPushButton::clicked, this, [this, tagName] { removeSmallPoolTag(tagName); });
+                m_smallPoolPreviewLayout->addWidget(chip);
+            }
+        }
+        m_smallPoolPreviewHost->updateGeometry();
+    }
+
+    // 大池胶囊的选中态与当前小池保持一致
+    for (auto it = m_tagPoolButtons.constBegin(); it != m_tagPoolButtons.constEnd(); ++it) {
+        const bool inPool = pool.contains(it.key());
+        if (QPushButton *chip = it.value()) {
+            chip->setChecked(inPool);
+            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
         }
     }
 }

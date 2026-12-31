@@ -1,10 +1,12 @@
 #include "BookDetailPage.h"
 
 #include "../CoverPlaceholder.h"
+#include "../FlowLayout.h"
 #include "../Glyphs.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
 #include "../TopBar.h"
+#include "../../app/AppSettings.h"
 
 #include "data/BookDao.h"
 #include "data/ChapterDao.h"
@@ -37,88 +39,6 @@
 namespace {
 
 constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
-
-/** 简单的自动换行布局：标签胶囊一行放不下时折到下一行 */
-class FlowLayout : public QLayout
-{
-public:
-    explicit FlowLayout(QWidget *parent = nullptr, int hSpacing = 6, int vSpacing = 6)
-        : QLayout(parent)
-        , m_hSpace(hSpacing)
-        , m_vSpace(vSpacing)
-    {
-    }
-
-    ~FlowLayout() override
-    {
-        while (QLayoutItem *item = takeAt(0))
-            delete item;
-    }
-
-    void addItem(QLayoutItem *item) override { m_items.append(item); }
-    int horizontalSpacing() const { return m_hSpace; }
-    int verticalSpacing() const { return m_vSpace; }
-    Qt::Orientations expandingDirections() const override { return {}; }
-    bool hasHeightForWidth() const override { return true; }
-    int heightForWidth(int width) const override { return doLayout(QRect(0, 0, width, 0), true); }
-    bool isEmpty() const override { return m_items.isEmpty(); }
-    int count() const override { return m_items.size(); }
-    QLayoutItem *itemAt(int index) const override { return m_items.value(index); }
-
-    QLayoutItem *takeAt(int index) override
-    {
-        if (index >= 0 && index < m_items.size())
-            return m_items.takeAt(index);
-        return nullptr;
-    }
-
-    void setGeometry(const QRect &rect) override
-    {
-        QLayout::setGeometry(rect);
-        doLayout(rect, false);
-    }
-
-    QSize sizeHint() const override { return minimumSize(); }
-
-    QSize minimumSize() const override
-    {
-        QSize size;
-        for (QLayoutItem *item : m_items)
-            size = size.expandedTo(item->minimumSize());
-        const QMargins m = contentsMargins();
-        size += QSize(m.left() + m.right(), m.top() + m.bottom());
-        return size;
-    }
-
-private:
-    int doLayout(const QRect &rect, bool testOnly) const
-    {
-        const QMargins m = contentsMargins();
-        const QRect effective = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom());
-        int x = effective.x();
-        int y = effective.y();
-        int lineHeight = 0;
-        for (QLayoutItem *item : m_items) {
-            const QSize hint = item->sizeHint();
-            int nextX = x + hint.width() + m_hSpace;
-            if (nextX - m_hSpace > effective.right() && lineHeight > 0) {
-                x = effective.x();
-                y += lineHeight + m_vSpace;
-                nextX = x + hint.width() + m_hSpace;
-                lineHeight = 0;
-            }
-            if (!testOnly)
-                item->setGeometry(QRect(QPoint(x, y), hint));
-            x = nextX;
-            lineHeight = qMax(lineHeight, hint.height());
-        }
-        return y + lineHeight - rect.y() + m.bottom();
-    }
-
-    QList<QLayoutItem *> m_items;
-    int m_hSpace = 6;
-    int m_vSpace = 6;
-};
 
 QString typeText(BookType type)
 {
@@ -170,9 +90,10 @@ void clearLayoutItems(QLayout *layout)
 
 } // namespace
 
-BookDetailPage::BookDetailPage(Database *database, QWidget *parent)
+BookDetailPage::BookDetailPage(Database *database, AppSettings *settings, QWidget *parent)
     : QScrollArea(parent)
     , m_database(database)
+    , m_settings(settings)
 {
     setObjectName(QStringLiteral("PageScroll"));
     setFrameShape(QFrame::NoFrame);
@@ -448,7 +369,7 @@ void BookDetailPage::buildUi()
     body->addWidget(infoCard, 2, Qt::AlignTop);
     root->addLayout(body);
 
-    // ---------- 标签卡片（通栏）：已选标签 + 现成标签池 + 自定义 ----------
+    // ---------- 标签卡片（通栏）：默认只显示这本书已有的标签；点「添加」才展开常用小池 ----------
     auto *tagsCard = new QFrame(canvas);
     tagsCard->setObjectName(QStringLiteral("Card"));
     auto *tl = new QVBoxLayout(tagsCard);
@@ -464,58 +385,95 @@ void BookDetailPage::buildUi()
     m_tagCountLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     tagsHead->addWidget(m_tagCountLabel);
     tagsHead->addStretch(1);
+    m_addTagBtn = new QPushButton(QStringLiteral(" 添加"), tagsCard);
+    m_addTagBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::kInkSoft, 12));
+    m_addTagBtn->setIconSize(QSize(13, 13));
+    m_addTagBtn->setCursor(Qt::PointingHandCursor);
+    m_addTagBtn->setFocusPolicy(Qt::NoFocus);
+    m_addTagBtn->setFixedHeight(30);
+    m_addTagBtn->setToolTip(QStringLiteral("从常用标签小池里挑选，也可以添加自定义标签"));
+    connect(m_addTagBtn, &QPushButton::clicked, this, &BookDetailPage::toggleAddPanel);
+    tagsHead->addWidget(m_addTagBtn);
     tl->addLayout(tagsHead);
-    tl->addWidget(makeLabel(QStringLiteral("点击下方标签库即可添加或移除；已选标签也可以直接点 × 移除"),
+
+    tl->addWidget(makeLabel(QStringLiteral("只显示这本书已有的标签；点右上角「添加」从常用小池里挑选，已选标签可直接点 × 移除"),
                             QStringLiteral("SectionHint"), tagsCard));
     tl->addSpacing(2);
 
-    tl->addWidget(makeLabel(QStringLiteral("已选标签"), QStringLiteral("FieldLabel"), tagsCard));
     m_tagsHost = new QWidget(tagsCard);
     m_tagsHost->setMinimumHeight(26);   // 空状态 / 一行标签高度一致，加第一枚标签时下方不抖动
     m_tagsLayout = new FlowLayout(m_tagsHost, 6, 6);
     m_tagsLayout->setContentsMargins(0, 0, 0, 0);
     tl->addWidget(m_tagsHost);
 
-    tl->addSpacing(4);
-    auto *line = new QFrame(tagsCard);
-    line->setObjectName(QStringLiteral("SettingLine"));
-    line->setFixedHeight(1);
-    tl->addWidget(line);
-    tl->addSpacing(4);
+    // 添加面板：默认隐藏，点右上角「添加」才出现；里面只显示设置页配置的固定标签小池 + 自定义入口
+    m_addPanel = new QFrame(tagsCard);
+    m_addPanel->setObjectName(QStringLiteral("TagAddPanel"));
+    auto *pl = new QVBoxLayout(m_addPanel);
+    pl->setContentsMargins(16, 14, 16, 14);
+    pl->setSpacing(10);
 
     auto *poolHead = new QHBoxLayout;
     poolHead->setSpacing(8);
-    poolHead->addWidget(makeLabel(QStringLiteral("标签库"), QStringLiteral("FieldLabel"), tagsCard));
-    m_poolTitleLabel = makeLabel(QStringLiteral("漫画常用标签"), QStringLiteral("RowMeta"), tagsCard);
+    poolHead->addWidget(makeLabel(QStringLiteral("常用标签小池"), QStringLiteral("FieldLabel"), m_addPanel));
+    m_poolTitleLabel = makeLabel(QStringLiteral("漫画 · 可在「设置 → 标签」调整"),
+                                 QStringLiteral("RowMeta"), m_addPanel);
     poolHead->addWidget(m_poolTitleLabel);
     poolHead->addStretch(1);
-    tl->addLayout(poolHead);
+    pl->addLayout(poolHead);
 
-    m_poolHost = new QWidget(tagsCard);
-    m_poolLayout = new QVBoxLayout(m_poolHost);
+    m_poolHost = new QWidget(m_addPanel);
+    m_poolLayout = new FlowLayout(m_poolHost, 6, 6);
     m_poolLayout->setContentsMargins(0, 0, 0, 0);
-    m_poolLayout->setSpacing(8);
-    tl->addWidget(m_poolHost);
+    pl->addWidget(m_poolHost);
 
-    tl->addSpacing(4);
-    tl->addWidget(makeLabel(QStringLiteral("没有想要的？可以添加自定义标签："),
-                            QStringLiteral("SectionHint"), tagsCard));
-    auto *customRow = new QHBoxLayout;
-    customRow->setSpacing(8);
-    m_tagEdit = new QLineEdit(tagsCard);
-    m_tagEdit->setObjectName(QStringLiteral("Field"));
-    m_tagEdit->setPlaceholderText(QStringLiteral("输入自定义标签，例如：想重看、朋友推荐…"));
-    m_tagEdit->setFixedHeight(32);
-    m_addTagBtn = new QPushButton(QStringLiteral("添加"), tagsCard);
-    m_addTagBtn->setObjectName(QStringLiteral("GhostBtn"));
-    m_addTagBtn->setCursor(Qt::PointingHandCursor);
-    m_addTagBtn->setFocusPolicy(Qt::NoFocus);
-    m_addTagBtn->setFixedHeight(32);
-    customRow->addWidget(m_tagEdit, 1);
-    customRow->addWidget(m_addTagBtn);
-    tl->addLayout(customRow);
-    connect(m_tagEdit, &QLineEdit::returnPressed, this, &BookDetailPage::addCustomTag);
-    connect(m_addTagBtn, &QPushButton::clicked, this, &BookDetailPage::addCustomTag);
+    m_customRevealBtn = new QPushButton(QStringLiteral("＋ 自定义标签…"), m_addPanel);
+    m_customRevealBtn->setObjectName(QStringLiteral("CustomTagBtn"));
+    m_customRevealBtn->setCursor(Qt::PointingHandCursor);
+    m_customRevealBtn->setFocusPolicy(Qt::NoFocus);
+    m_customRevealBtn->setFixedHeight(26);
+    m_customRevealBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_customRevealBtn->setToolTip(QStringLiteral("临时给这本书加一个自定义标签，不会进固定小池"));
+    connect(m_customRevealBtn, &QPushButton::clicked, this, [this] { setCustomTagRowVisible(true); });
+    auto *revealRow = new QHBoxLayout;
+    revealRow->setContentsMargins(0, 0, 0, 0);
+    revealRow->setSpacing(0);
+    revealRow->addWidget(m_customRevealBtn, 0, Qt::AlignLeft);
+    revealRow->addStretch(1);
+    pl->addLayout(revealRow);
+
+    // 自定义标签输入行：平时隐藏，点「＋ 自定义标签…」才出现
+    m_customRow = new QWidget(m_addPanel);
+    auto *cr = new QHBoxLayout(m_customRow);
+    cr->setContentsMargins(0, 0, 0, 0);
+    cr->setSpacing(8);
+    m_customEdit = new QLineEdit(m_customRow);
+    m_customEdit->setObjectName(QStringLiteral("Field"));
+    m_customEdit->setPlaceholderText(QStringLiteral("输入自定义标签，例如：想重看、朋友推荐…"));
+    m_customEdit->setFixedHeight(32);
+    m_customAddBtn = new QPushButton(QStringLiteral("添加"), m_customRow);
+    m_customAddBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_customAddBtn->setCursor(Qt::PointingHandCursor);
+    m_customAddBtn->setFocusPolicy(Qt::NoFocus);
+    m_customAddBtn->setFixedHeight(32);
+    m_customCancelBtn = new QPushButton(QStringLiteral("取消"), m_customRow);
+    m_customCancelBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_customCancelBtn->setCursor(Qt::PointingHandCursor);
+    m_customCancelBtn->setFocusPolicy(Qt::NoFocus);
+    m_customCancelBtn->setFixedHeight(32);
+    cr->addWidget(m_customEdit, 1);
+    cr->addWidget(m_customAddBtn);
+    cr->addWidget(m_customCancelBtn);
+    connect(m_customEdit, &QLineEdit::returnPressed, this, &BookDetailPage::addCustomTag);
+    connect(m_customAddBtn, &QPushButton::clicked, this, &BookDetailPage::addCustomTag);
+    connect(m_customCancelBtn, &QPushButton::clicked, this, [this] { setCustomTagRowVisible(false); });
+    m_customRow->hide();
+    pl->addWidget(m_customRow);
+
+    m_addPanel->hide();
+    tl->addSpacing(2);
+    tl->addWidget(m_addPanel);
 
     root->addWidget(tagsCard);
     root->addStretch(1);
@@ -525,8 +483,9 @@ bool BookDetailPage::loadBook(qint64 bookId)
 {
     m_bookId = bookId;
     m_hoverStar = 0;
-    if (m_tagEdit)
-        m_tagEdit->clear();
+    if (m_customEdit)
+        m_customEdit->clear();
+    closeAddPanel();
     if (!m_database || !m_database->isOpen()) {
         emit messageRequested(QStringLiteral("书库数据库未打开"));
         return false;
@@ -714,7 +673,7 @@ void BookDetailPage::refreshTags()
         m_tagCountLabel->setText(QStringLiteral("已选 %1").arg(m_tags.size()));
 
     if (m_tags.isEmpty()) {
-        m_tagsLayout->addWidget(makeLabel(QStringLiteral("还没有标签，从下面的标签库挑几个吧"),
+        m_tagsLayout->addWidget(makeLabel(QStringLiteral("还没有标签，点击右上角「添加」挑选几个吧"),
                                           QStringLiteral("SectionHint"), m_tagsHost));
     } else {
         for (const Tag &tag : m_tags) {
@@ -731,38 +690,40 @@ void BookDetailPage::refreshTags()
         }
     }
     m_tagsHost->updateGeometry();
-    rebuildTagPool();
+    // 添加面板正展开时，同步刷新小池胶囊的选中态
+    if (m_addPanel && m_addPanel->isVisible())
+        rebuildAddPanel();
 }
 
-void BookDetailPage::rebuildTagPool()
+QStringList BookDetailPage::smallTagPool() const
 {
-    if (!m_poolLayout)
+    if (!m_book)
+        return {};
+    if (m_settings) {
+        return m_book->type == BookType::Novel ? m_settings->novelTagPool()
+                                               : m_settings->comicTagPool();
+    }
+    return TagCatalog::defaultSmallPool(m_book->type);
+}
+
+void BookDetailPage::rebuildAddPanel()
+{
+    if (!m_poolLayout || !m_book)
         return;
     clearLayoutItems(m_poolLayout);
-    if (!m_book)
-        return;
 
-    m_poolTitleLabel->setText(m_book->type == BookType::Novel
-                                      ? QStringLiteral("小说常用标签")
-                                      : QStringLiteral("漫画常用标签"));
+    const bool novel = (m_book->type == BookType::Novel);
+    m_poolTitleLabel->setText(QStringLiteral("%1 · 可在「设置 → 标签」调整")
+                                      .arg(novel ? QStringLiteral("小说") : QStringLiteral("漫画")));
 
-    const QList<TagCatalog::Group> groups = TagCatalog::groupsFor(m_book->type);
-    for (const TagCatalog::Group &group : groups) {
-        auto *row = new QWidget(m_poolHost);
-        auto *rowLay = new QHBoxLayout(row);
-        rowLay->setContentsMargins(0, 0, 0, 0);
-        rowLay->setSpacing(10);
-
-        auto *groupLabel = makeLabel(group.title, QStringLiteral("GroupLabel"), row);
-        groupLabel->setFixedSize(76, 26);
-        groupLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        rowLay->addWidget(groupLabel, 0, Qt::AlignTop);
-
-        auto *chipsHost = new QWidget(row);
-        auto *flow = new FlowLayout(chipsHost, 6, 6);
-        flow->setContentsMargins(0, 0, 0, 0);
-        for (const QString &tagName : group.tags) {
-            auto *chip = new QPushButton(tagName, chipsHost);
+    const QStringList pool = smallTagPool();
+    if (pool.isEmpty()) {
+        m_poolLayout->addWidget(makeLabel(
+                QStringLiteral("常用标签小池是空的，请到「设置 → 标签」里从大池挑选；也可以在下面添加自定义标签。"),
+                QStringLiteral("SectionHint"), m_poolHost));
+    } else {
+        for (const QString &tagName : pool) {
+            auto *chip = new QPushButton(tagName, m_poolHost);
             chip->setObjectName(QStringLiteral("PoolChip"));
             chip->setCheckable(true);
             const bool attached = isTagAttached(tagName);
@@ -774,14 +735,60 @@ void BookDetailPage::rebuildTagPool()
             chip->setToolTip(attached ? QStringLiteral("点击移除标签「%1」").arg(tagName)
                                       : QStringLiteral("点击添加标签「%1」").arg(tagName));
             connect(chip, &QPushButton::clicked, this, [this, tagName] { togglePoolTag(tagName); });
-            flow->addWidget(chip);
+            m_poolLayout->addWidget(chip);
         }
-        rowLay->addWidget(chipsHost, 1);
-        m_poolLayout->addWidget(row);
     }
     m_poolHost->updateGeometry();
+    m_addPanel->updateGeometry();
     if (widget())
         widget()->updateGeometry();
+}
+
+void BookDetailPage::toggleAddPanel()
+{
+    if (m_addPanel && m_addPanel->isVisible())
+        closeAddPanel();
+    else
+        openAddPanel();
+}
+
+void BookDetailPage::openAddPanel()
+{
+    if (!m_book || !m_addPanel)
+        return;
+    setCustomTagRowVisible(false);
+    rebuildAddPanel();
+    m_addPanel->show();
+    m_addTagBtn->setText(QStringLiteral("收起"));
+    m_addTagBtn->setIcon(QIcon());
+    m_addTagBtn->setToolTip(QStringLiteral("收起常用标签小池"));
+    if (widget())
+        widget()->updateGeometry();
+}
+
+void BookDetailPage::closeAddPanel()
+{
+    if (m_addPanel && m_addPanel->isVisible())
+        m_addPanel->hide();
+    if (m_addTagBtn) {
+        m_addTagBtn->setText(QStringLiteral(" 添加"));
+        m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::kInkSoft, 12));
+        m_addTagBtn->setToolTip(QStringLiteral("从常用标签小池里挑选，也可以添加自定义标签"));
+    }
+    setCustomTagRowVisible(false);
+}
+
+void BookDetailPage::setCustomTagRowVisible(bool visible)
+{
+    if (!m_customRow || !m_customRevealBtn)
+        return;
+    m_customRow->setVisible(visible);
+    m_customRevealBtn->setVisible(!visible);
+    if (visible) {
+        m_customEdit->setFocus(Qt::OtherFocusReason);
+    } else if (m_customEdit) {
+        m_customEdit->clear();
+    }
 }
 
 void BookDetailPage::enterEditMode()
@@ -919,20 +926,22 @@ void BookDetailPage::addCustomTag()
 {
     if (!m_book || !m_database || !m_database->isOpen())
         return;
-    const QString name = m_tagEdit->text().trimmed();
+    const QString name = m_customEdit->text().trimmed();
     if (name.isEmpty()) {
         emit messageRequested(QStringLiteral("请输入标签名"));
-        m_tagEdit->setFocus(Qt::OtherFocusReason);
+        m_customEdit->setFocus(Qt::OtherFocusReason);
         return;
     }
     if (isTagAttached(name)) {
         emit messageRequested(QStringLiteral("已经有这个标签了"));
-        m_tagEdit->selectAll();
-        m_tagEdit->setFocus(Qt::OtherFocusReason);
+        m_customEdit->selectAll();
+        m_customEdit->setFocus(Qt::OtherFocusReason);
         return;
     }
-    if (addTagByName(name, QStringLiteral("custom")))
-        m_tagEdit->clear();
+    if (addTagByName(name, QStringLiteral("custom"))) {
+        m_customEdit->clear();
+        m_customEdit->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void BookDetailPage::removeTag(qint64 tagId)

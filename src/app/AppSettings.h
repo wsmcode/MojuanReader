@@ -5,6 +5,7 @@
 #include <QRect>
 #include <QSettings>
 #include <QString>
+#include <QStringList>
 
 /**
  * 应用偏好设置（QSettings 封装）。
@@ -67,6 +68,14 @@ public:
     // 目前界面只实现了 page，另外两项先允许持久化，等后续步骤补上界面。
     QString bookDetailMode() const;
     void setBookDetailMode(const QString &mode);
+
+    // ---- 界面：简介页「添加」时显示的固定标签小池 ----
+    // 漫画 / 小说各一套，内容只能来自 TagCatalog 的标签大池；键不存在时使用 TagCatalog::defaultSmallPool()。
+    // 允许用户把小池清空（空列表会按已配置保存，与“还没配置过”区分）。
+    QStringList comicTagPool() const;
+    void setComicTagPool(const QStringList &tags);
+    QStringList novelTagPool() const;
+    void setNovelTagPool(const QStringList &tags);
 
     // ---- 阅读 ----
     QString readingMode() const;                 // 默认 "single"，可选 single / double 等

@@ -70,7 +70,7 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     m_reading = new ReadingPage(m_stack);
     m_shelf = new ShelfPage(m_database, m_libraryRoot, m_stack);
     m_settingsPage = new SettingsPage(m_settings, m_stack);
-    m_detail = new BookDetailPage(m_database, m_stack);
+    m_detail = new BookDetailPage(m_database, m_settings, m_stack);
     m_stack->addWidget(m_reading);
     m_stack->addWidget(m_shelf);
     m_stack->addWidget(m_settingsPage);
@@ -225,6 +225,26 @@ QPushButton#PoolChip:checked {
     font-weight: 600;
 }
 QPushButton#PoolChip:checked:hover { background: #ecdfcd; border-color: #d8bda0; }
+
+/* 简介页「添加」展开的常用小池面板 / 自定义标签入口 */
+QFrame#TagAddPanel {
+    background: #f7f4ee;
+    border: 1px solid #ebe5d8;
+    border-radius: 8px;
+}
+QPushButton#CustomTagBtn {
+    border: 1px dashed #c9c0af;
+    background: transparent;
+    color: #6b6458;
+    border-radius: 11px;
+    padding: 0 12px;
+    font-size: 11px;
+}
+QPushButton#CustomTagBtn:hover {
+    background: #efe9dd;
+    border-color: #a9987f;
+    color: #1c1a15;
+}
 
 /* ---------- 卡片 ---------- */
 QFrame#Card {

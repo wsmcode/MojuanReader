@@ -1,5 +1,7 @@
 #include "AppSettings.h"
 
+#include "../data/TagCatalog.h"
+
 #include <algorithm>
 
 namespace {
@@ -9,6 +11,8 @@ const QString kAccent = QStringLiteral("appearance/accent");
 const QString kUiFontSize = QStringLiteral("appearance/fontSize");
 const QString kStartupPage = QStringLiteral("startup/page");
 const QString kBookDetailMode = QStringLiteral("ui/bookDetailMode");
+const QString kComicTagPool = QStringLiteral("ui/tagPoolComic");
+const QString kNovelTagPool = QStringLiteral("ui/tagPoolNovel");
 const QString kReadingMode = QStringLiteral("reading/mode");
 const QString kNovelFontSize = QStringLiteral("reading/novelFontSize");
 const QString kNovelLineHeight = QStringLiteral("reading/novelLineHeight");
@@ -30,6 +34,15 @@ int clampInt(int value, int lo, int hi)
 double clampDouble(double value, double lo, double hi)
 {
     return std::max(lo, std::min(hi, value));
+}
+
+// 标签小池按换行分隔保存：键不存在 -> 默认小池；键存在但为空 -> 用户主动清空的小池
+QStringList readTagPool(const QSettings *settings, const QString &key, BookType type)
+{
+    if (!settings->contains(key))
+        return TagCatalog::defaultSmallPool(type);
+    const QStringList raw = settings->value(key).toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    return TagCatalog::normalizeSelected(raw, type);
 }
 
 } // namespace
@@ -166,6 +179,38 @@ void AppSettings::setBookDetailMode(const QString &mode)
         setRawIfChanged(kBookDetailMode, clean);
     else
         setRawIfChanged(kBookDetailMode, QStringLiteral("page"));
+}
+
+// ---- 界面：简介页固定标签小池 ----
+
+QStringList AppSettings::comicTagPool() const
+{
+    return readTagPool(m_settings, kComicTagPool, BookType::Comic);
+}
+
+void AppSettings::setComicTagPool(const QStringList &tags)
+{
+    const QStringList normalized = TagCatalog::normalizeSelected(tags, BookType::Comic);
+    if (!m_settings->contains(kComicTagPool)
+            && normalized == TagCatalog::defaultSmallPool(BookType::Comic)) {
+        return;   // 还没配置过、设置的又正好是默认值：不落盘
+    }
+    setRawIfChanged(kComicTagPool, normalized.join(QLatin1Char('\n')));
+}
+
+QStringList AppSettings::novelTagPool() const
+{
+    return readTagPool(m_settings, kNovelTagPool, BookType::Novel);
+}
+
+void AppSettings::setNovelTagPool(const QStringList &tags)
+{
+    const QStringList normalized = TagCatalog::normalizeSelected(tags, BookType::Novel);
+    if (!m_settings->contains(kNovelTagPool)
+            && normalized == TagCatalog::defaultSmallPool(BookType::Novel)) {
+        return;
+    }
+    setRawIfChanged(kNovelTagPool, normalized.join(QLatin1Char('\n')));
 }
 
 // ---- 阅读 ----
