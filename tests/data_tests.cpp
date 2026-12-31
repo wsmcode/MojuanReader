@@ -994,6 +994,7 @@ void DataTests::appSettingsDefaults()
     QCOMPARE(s.accentColor(), QColor(QStringLiteral("#9a5f2f")));
     QCOMPARE(s.uiFontSize(), 14);
     QCOMPARE(s.startupPage(), QStringLiteral("reading"));
+    QCOMPARE(s.bookDetailMode(), QStringLiteral("page"));
     QCOMPARE(s.readingMode(), QStringLiteral("single"));
     QCOMPARE(s.novelFontSize(), 18);
     QVERIFY(qFuzzyCompare(s.novelLineHeight(), 1.8));
@@ -1008,7 +1009,7 @@ void DataTests::appSettingsDefaults()
     QCOMPARE(s.windowMaximized(), false);
 
     // 读默认值不应该把默认值写进配置文件
-    for (const char *key : {"appearance/theme", "appearance/fontSize", "reading/historyLimit", "window/maximized"})
+    for (const char *key : {"appearance/theme", "appearance/fontSize", "reading/historyLimit", "ui/bookDetailMode", "window/maximized"})
         QVERIFY2(!s.contains(QString::fromLatin1(key)), key);
 }
 
@@ -1051,6 +1052,13 @@ void DataTests::appSettingsClampingAndSignals()
     // 非法枚举值走默认
     s.setStartupPage(QStringLiteral("nonsense"));
     QCOMPARE(s.startupPage(), QStringLiteral("reading"));
+    s.setBookDetailMode(QStringLiteral("nonsense"));
+    QCOMPARE(s.bookDetailMode(), QStringLiteral("page"));
+    s.setBookDetailMode(QStringLiteral("sidebar"));
+    QCOMPARE(s.bookDetailMode(), QStringLiteral("sidebar"));
+    s.setBookDetailMode(QStringLiteral("popup"));
+    QCOMPARE(s.bookDetailMode(), QStringLiteral("popup"));
+    s.setBookDetailMode(QStringLiteral("page"));
     s.setFileTransferRule(QStringLiteral("delete"));
     QCOMPARE(s.fileTransferRule(), QStringLiteral("copy"));
     s.setFileTransferRule(QStringLiteral("MOVE"));
@@ -1133,6 +1141,7 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
         s.setAccentColor(QColor(QStringLiteral("#336699")));
         s.setUiFontSize(16);
         s.setStartupPage(QStringLiteral("shelf"));
+        s.setBookDetailMode(QStringLiteral("popup"));
         s.setReadingMode(QStringLiteral("double"));
         s.setNovelFontSize(22);
         s.setNovelLineHeight(2.1);
@@ -1153,6 +1162,7 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
         QCOMPARE(s.accentColor(), QColor(QStringLiteral("#336699")));
         QCOMPARE(s.uiFontSize(), 16);
         QCOMPARE(s.startupPage(), QStringLiteral("shelf"));
+        QCOMPARE(s.bookDetailMode(), QStringLiteral("popup"));
         QCOMPARE(s.readingMode(), QStringLiteral("double"));
         QCOMPARE(s.novelFontSize(), 22);
         QVERIFY(qFuzzyCompare(s.novelLineHeight(), 2.1));
@@ -1172,6 +1182,7 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
     AppSettingsRawHelper(dirty, QStringLiteral("appearance/accent"), QStringLiteral("not-a-color"));
     AppSettingsRawHelper(dirty, QStringLiteral("appearance/fontSize"), QStringLiteral("abc"));
     AppSettingsRawHelper(dirty, QStringLiteral("startup/page"), QStringLiteral("weird"));
+    AppSettingsRawHelper(dirty, QStringLiteral("ui/bookDetailMode"), QStringLiteral("bogus"));
     AppSettingsRawHelper(dirty, QStringLiteral("reading/novelFontSize"), 999);
     AppSettingsRawHelper(dirty, QStringLiteral("reading/novelLineHeight"), 0.01);
     AppSettingsRawHelper(dirty, QStringLiteral("reading/preloadPages"), -5);
@@ -1183,6 +1194,7 @@ void DataTests::appSettingsPersistenceAndInvalidRawValues()
     QCOMPARE(s.accentColor(), QColor(QStringLiteral("#9a5f2f")));
     QCOMPARE(s.uiFontSize(), 14);
     QCOMPARE(s.startupPage(), QStringLiteral("reading"));
+    QCOMPARE(s.bookDetailMode(), QStringLiteral("page"));
     QCOMPARE(s.novelFontSize(), AppSettings::kMaxNovelFontSize);
     QVERIFY(qFuzzyCompare(s.novelLineHeight(), AppSettings::kMinLineHeight));
     QCOMPARE(s.preloadPages(), AppSettings::kMinPreloadPages);

@@ -28,6 +28,8 @@
 #include <QPainter>
 #include <QProcess>
 #include <QPushButton>
+#include <QScrollBar>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -206,7 +208,9 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, QWidget *pa
     setWidgetResizable(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    // 只让视口本身透明；裸 background 规则会级联到所有子控件，把主按钮 / 角标背景色盖掉
+    viewport()->setObjectName(QStringLiteral("PageViewport"));
+    viewport()->setStyleSheet(QStringLiteral("#PageViewport { background: transparent; }"));
 
     auto *canvas = new QWidget;
     canvas->setObjectName(QStringLiteral("PageCanvas"));
@@ -608,101 +612,18 @@ QWidget *ShelfPage::buildEmptyState(int totalBooks, bool failed, const QString &
     return card;
 }
 
+void ShelfPage::reloadKeepingScroll()
+{
+    const int pos = verticalScrollBar()->value();
+    reload();
+    // 等布局和滚动范围更新完，再把位置放回去（位置越界时 QScrollBar 会自动夹到最大值）
+    QTimer::singleShot(0, this, [this, pos] { verticalScrollBar()->setValue(pos); });
+}
+
 void ShelfPage::openInfo(qint64 bookId)
 {
-    const ShelfEntry *entry = findEntry(bookId);
-    if (!entry)
-        return;
-    const Book &book = entry->summary.book;
-
-    // 第 8 步先用一个简洁的简介弹窗占位；第 9 步会换成正式的简介页 + 标签 / 收藏
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("简介 · %1").arg(book.title));
-    dialog.setModal(true);
-    dialog.resize(600, 380);
-    dialog.setStyleSheet(QStringLiteral(R"QSS(
-        QDialog { background: #fbfaf6; }
-        QLabel#InfoTitle { color: #1c1a15; font-size: 20px; font-weight: 600; }
-        QLabel#InfoMeta  { color: #4a453b; font-size: 12px; }
-        QLabel#InfoHint  { color: #8c8578; font-size: 12px; }
-        QPushButton#InfoClose {
-            background: #9a5f2f; color: #fbfaf6; border: none; border-radius: 7px;
-            padding: 0 18px; font-size: 12px; font-weight: 600; min-height: 32px;
-        }
-        QPushButton#InfoClose:hover { background: #865127; }
-    )QSS"));
-
-    auto *root = new QHBoxLayout(&dialog);
-    root->setContentsMargins(26, 24, 26, 22);
-    root->setSpacing(22);
-
-    root->addWidget(makeCover(*entry, &dialog, QSize(148, 208)), 0, Qt::AlignTop);
-
-    auto *col = new QVBoxLayout;
-    col->setSpacing(10);
-
-    auto *title = new QLabel(book.title, &dialog);
-    title->setObjectName(QStringLiteral("InfoTitle"));
-    title->setWordWrap(true);
-    col->addWidget(title);
-
-    auto *badgeRow = new QHBoxLayout;
-    badgeRow->setSpacing(6);
-    auto *typeBadge = new QLabel(typeText(book.type), &dialog);
-    typeBadge->setObjectName(book.type == BookType::Novel ? QStringLiteral("TypeBadge")
-                                                           : QStringLiteral("TypeBadgeMuted"));
-    typeBadge->setAlignment(Qt::AlignCenter);
-    typeBadge->setFixedHeight(20);
-    typeBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    badgeRow->addWidget(typeBadge);
-    auto *kindBadge = new QLabel(kindText(entry->fileKind), &dialog);
-    kindBadge->setObjectName(QStringLiteral("TypeBadgeMuted"));
-    kindBadge->setAlignment(Qt::AlignCenter);
-    kindBadge->setFixedHeight(20);
-    kindBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    badgeRow->addWidget(kindBadge);
-    badgeRow->addStretch(1);
-    col->addLayout(badgeRow);
-
-    QStringList metaParts;
-    if (entry->pageCount > 0)
-        metaParts << (book.type == BookType::Novel ? QStringLiteral("%1 字").arg(entry->pageCount)
-                                                   : QStringLiteral("%1 页").arg(entry->pageCount));
-    if (!book.author.isEmpty())
-        metaParts << book.author;
-    if (!book.publishedOn.isEmpty())
-        metaParts << book.publishedOn;
-    metaParts << QStringLiteral("来源：本地");
-    auto *meta = new QLabel(metaParts.join(QStringLiteral(" · ")), &dialog);
-    meta->setObjectName(QStringLiteral("InfoMeta"));
-    meta->setWordWrap(true);
-    col->addWidget(meta);
-
-    auto *where = new QLabel(QDir::toNativeSeparators(entry->filePath), &dialog);
-    where->setObjectName(QStringLiteral("InfoHint"));
-    where->setWordWrap(true);
-    where->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    col->addWidget(where);
-
-    auto *desc = new QLabel(QStringLiteral("简介内容、标签、收藏与合集将在第 9 步接入；阅读窗口在第 10 / 11 步接入。"),
-                            &dialog);
-    desc->setObjectName(QStringLiteral("InfoHint"));
-    desc->setWordWrap(true);
-    col->addWidget(desc);
-    col->addStretch(1);
-
-    auto *btnRow = new QHBoxLayout;
-    btnRow->addStretch(1);
-    auto *closeBtn = new QPushButton(QStringLiteral("关闭"), &dialog);
-    closeBtn->setObjectName(QStringLiteral("InfoClose"));
-    closeBtn->setCursor(Qt::PointingHandCursor);
-    closeBtn->setFocusPolicy(Qt::NoFocus);
-    connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
-    btnRow->addWidget(closeBtn);
-    col->addLayout(btnRow);
-
-    root->addLayout(col, 1);
-    dialog.exec();
+    // 第 9 步起简介由 AppShell 切到 BookDetailPage“当前页”；ShelfPage 只负责发请求
+    emit bookOpenRequested(bookId);
 }
 
 void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)

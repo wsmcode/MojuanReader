@@ -38,6 +38,11 @@ QList<ToolDef> toolsForPage(int page)
             { Glyphs::Filter, QStringLiteral("筛选"), QStringLiteral("filter"), false },
         };
     }
+    if (page == 3) {   // 简介页（当前页模式）：只留“返回书架”
+        return {
+            { Glyphs::Back, QStringLiteral("返回书架"), QStringLiteral("detail_back"), false },
+        };
+    }
     return {};         // 设置页：暂时没有工具，只保留右侧搜索
 }
 
@@ -109,10 +114,32 @@ TopBar::TopBar(QWidget *parent)
 
 void TopBar::setPage(int page)
 {
+    const int oldPage = m_page;
     m_page = page;
     rebuildTools(page);
     m_searchEdit->setPlaceholderText(searchPlaceholderForPage(page));
-    // 换页时把搜索框收起来，避免上一个页面的搜索词带到下一个页面
+
+    // 简介页（3）只是书架的一个子页面：来回切换时保留搜索词和搜索框展开状态，
+    // 这样从简介返回书架后，原来的搜索结果和输入框都还在。
+    if (page == 3) {
+        m_searchAnim->stop();
+        m_savedSearchWidth = m_searchEdit->width();
+        m_searchEdit->setVisible(false);
+        m_searchBtn->setVisible(false);
+        update();
+        return;
+    }
+    m_searchBtn->setVisible(true);
+    if (oldPage == 3 && page == 1) {
+        if (m_savedSearchWidth > 0) {
+            m_searchEdit->setFixedWidth(m_savedSearchWidth);
+            m_searchEdit->setVisible(true);
+        }
+        update();
+        return;
+    }
+
+    // 其他页面切换时把搜索框收起来，避免书架搜索词带到阅读 / 设置页面
     if (m_searchEdit->width() > 0 || m_searchEdit->isVisible()) {
         m_searchAnim->stop();
         m_searchEdit->setFixedWidth(0);

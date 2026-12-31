@@ -62,6 +62,12 @@ public:
     QString startupPage() const;                 // 默认 "reading"，可选 reading / shelf / last
     void setStartupPage(const QString &page);
 
+    // ---- 界面：简介页展示方式 ----
+    // 默认 "page"（当前页），可选 page / popup / sidebar。
+    // 目前界面只实现了 page，另外两项先允许持久化，等后续步骤补上界面。
+    QString bookDetailMode() const;
+    void setBookDetailMode(const QString &mode);
+
     // ---- 阅读 ----
     QString readingMode() const;                 // 默认 "single"，可选 single / double 等
     void setReadingMode(const QString &mode);

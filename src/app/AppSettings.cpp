@@ -8,6 +8,7 @@ const QString kTheme = QStringLiteral("appearance/theme");
 const QString kAccent = QStringLiteral("appearance/accent");
 const QString kUiFontSize = QStringLiteral("appearance/fontSize");
 const QString kStartupPage = QStringLiteral("startup/page");
+const QString kBookDetailMode = QStringLiteral("ui/bookDetailMode");
 const QString kReadingMode = QStringLiteral("reading/mode");
 const QString kNovelFontSize = QStringLiteral("reading/novelFontSize");
 const QString kNovelLineHeight = QStringLiteral("reading/novelLineHeight");
@@ -146,6 +147,25 @@ void AppSettings::setStartupPage(const QString &page)
         setRawIfChanged(kStartupPage, clean);
     else
         setRawIfChanged(kStartupPage, QStringLiteral("reading"));
+}
+
+// ---- 界面：简介页展示方式 ----
+
+QString AppSettings::bookDetailMode() const
+{
+    const QString v = m_settings->value(kBookDetailMode, QStringLiteral("page")).toString().trimmed();
+    if (v == QLatin1String("page") || v == QLatin1String("popup") || v == QLatin1String("sidebar"))
+        return v;
+    return QStringLiteral("page");
+}
+
+void AppSettings::setBookDetailMode(const QString &mode)
+{
+    const QString clean = mode.trimmed();
+    if (clean == QLatin1String("page") || clean == QLatin1String("popup") || clean == QLatin1String("sidebar"))
+        setRawIfChanged(kBookDetailMode, clean);
+    else
+        setRawIfChanged(kBookDetailMode, QStringLiteral("page"));
 }
 
 // ---- 阅读 ----

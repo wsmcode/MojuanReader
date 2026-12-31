@@ -28,7 +28,7 @@ public:
 
     explicit TopBar(QWidget *parent = nullptr);
 
-    // 切换页面时更新左侧工具 & 搜索框占位文字：0 阅读 / 1 书架 / 2 设置
+    // 切换页面时更新左侧工具 & 搜索框占位文字：0 阅读 / 1 书架 / 2 设置 / 3 简介（当前页模式）
     void setPage(int page);
 
     // 页面内容正处在工具栏下方那一条的模糊快照
@@ -56,4 +56,5 @@ private:
     QVariantAnimation *m_searchAnim = nullptr;
     QImage m_backdrop;
     int m_page = 0;
+    int m_savedSearchWidth = 0;   // 进入简介页时暂存书架搜索框宽度，回到书架时恢复
 };

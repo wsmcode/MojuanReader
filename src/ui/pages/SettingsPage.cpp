@@ -3,7 +3,9 @@
 #include "../Theme.h"
 #include "../TitleBar.h"
 #include "../TopBar.h"
+#include "../../app/AppSettings.h"
 
+#include <QButtonGroup>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -32,7 +34,8 @@ const QList<Category> &categories()
 {
     static const QList<Category> list = {
         { "通用", "启动、窗口与语言相关的基础选项。",
-          { QStringLiteral("启动时打开"), QStringLiteral("窗口位置与大小记忆"), QStringLiteral("界面语言") } },
+          { QStringLiteral("简介页打开方式"), QStringLiteral("启动时打开"),
+            QStringLiteral("窗口位置与大小记忆"), QStringLiteral("界面语言") } },
         { "外观与主题", "纸白底色 + 赭石棕强调色的主题体系。",
           { QStringLiteral("主题模式"), QStringLiteral("强调色（赭石棕）"), QStringLiteral("界面字体与字号") } },
         { "阅读", "漫画与小说共用的阅读偏好，小说排版也在这里。",
@@ -51,15 +54,18 @@ const QList<Category> &categories()
 
 } // namespace
 
-SettingsPage::SettingsPage(QWidget *parent)
+SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
     : QScrollArea(parent)
+    , m_settings(settings)
 {
     setObjectName(QStringLiteral("PageScroll"));
     setFrameShape(QFrame::NoFrame);
     setWidgetResizable(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+    // 只让视口本身透明；裸 background 规则会级联到所有子控件，把胶囊等背景色盖掉
+    viewport()->setObjectName(QStringLiteral("PageViewport"));
+    viewport()->setStyleSheet(QStringLiteral("#PageViewport { background: transparent; }"));
 
     auto *canvas = new QWidget;
     canvas->setObjectName(QStringLiteral("PageCanvas"));
@@ -149,22 +155,73 @@ void SettingsPage::showCategory(int index)
         delete item;
     }
 
-    // 重新生成占位设置行：左边选项名，右边“待接入”小标签
+    // 重新生成设置行：已接入的选项放真实控件，其余仍是“待接入”占位
     for (int i = 0; i < cats[index].rows.size(); ++i) {
+        const bool isDetailModeRow = (index == 0 && i == 0);
         auto *row = new QWidget;
         row->setObjectName(QStringLiteral("SettingRow"));
         auto *rl = new QHBoxLayout(row);
         rl->setContentsMargins(0, 13, 0, 13);
         rl->setSpacing(12);
 
-        auto *name = makeLabel(cats[index].rows[i], QStringLiteral("RowTitle"), row);
-        rl->addWidget(name, 1);
+        if (isDetailModeRow) {
+            // 左侧：选项名 + 一句说明
+            auto *left = new QVBoxLayout;
+            left->setContentsMargins(0, 0, 0, 0);
+            left->setSpacing(3);
+            left->addWidget(makeLabel(cats[index].rows[i], QStringLiteral("RowTitle"), row));
+            left->addWidget(makeLabel(QStringLiteral("点击书籍卡片后，简介在哪里展示（先实现「当前页」）"),
+                                      QStringLiteral("RowMeta"), row));
+            rl->addLayout(left, 1);
 
-        auto *pill = makeLabel(QStringLiteral("待接入"), QStringLiteral("Pill"), row);
-        pill->setAlignment(Qt::AlignCenter);
-        pill->setFixedHeight(22);
-        pill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        rl->addWidget(pill, 0, Qt::AlignVCenter);
+            // 右侧：三选一胶囊。弹窗 / 侧栏 先禁用，等后续步骤实现
+            auto *chips = new QWidget(row);
+            auto *chipLay = new QHBoxLayout(chips);
+            chipLay->setContentsMargins(0, 0, 0, 0);
+            chipLay->setSpacing(4);
+            struct ModeDef { const char *value; const char *label; bool enabled; };
+            const ModeDef modes[] = {
+                { "page",    "当前页", true  },
+                { "popup",   "弹窗",   false },
+                { "sidebar", "侧栏",   false },
+            };
+            auto *group = new QButtonGroup(chips);
+            group->setExclusive(true);
+            const QString currentMode = m_settings ? m_settings->bookDetailMode()
+                                                   : QStringLiteral("page");
+            for (const ModeDef &def : modes) {
+                auto *chip = new QPushButton(QString::fromUtf8(def.label), chips);
+                chip->setObjectName(QStringLiteral("Chip"));
+                chip->setCheckable(true);
+                chip->setChecked(currentMode == QLatin1String(def.value));
+                chip->setCursor(def.enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
+                chip->setFocusPolicy(Qt::NoFocus);
+                chip->setFixedHeight(28);
+                if (!def.enabled) {
+                    chip->setEnabled(false);
+                    chip->setToolTip(QStringLiteral("后续步骤实现"));
+                } else {
+                    chip->setToolTip(QStringLiteral("点击卡片后在当前页面打开简介"));
+                }
+                group->addButton(chip);
+                chipLay->addWidget(chip);
+                const QString value = QString::fromLatin1(def.value);
+                connect(chip, &QPushButton::clicked, this, [this, value] {
+                    if (m_settings)
+                        m_settings->setBookDetailMode(value);
+                });
+            }
+            rl->addWidget(chips, 0, Qt::AlignVCenter);
+        } else {
+            auto *name = makeLabel(cats[index].rows[i], QStringLiteral("RowTitle"), row);
+            rl->addWidget(name, 1);
+
+            auto *pill = makeLabel(QStringLiteral("待接入"), QStringLiteral("Pill"), row);
+            pill->setAlignment(Qt::AlignCenter);
+            pill->setFixedHeight(22);
+            pill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            rl->addWidget(pill, 0, Qt::AlignVCenter);
+        }
 
         m_rowsLayout->addWidget(row);
 

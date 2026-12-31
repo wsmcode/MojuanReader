@@ -4,6 +4,7 @@
 #include "Theme.h"
 #include "TitleBar.h"
 #include "TopBar.h"
+#include "pages/BookDetailPage.h"
 #include "pages/ReadingPage.h"
 #include "pages/SettingsPage.h"
 #include "pages/ShelfPage.h"
@@ -68,10 +69,12 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     m_stack->setObjectName(QStringLiteral("PageStack"));
     m_reading = new ReadingPage(m_stack);
     m_shelf = new ShelfPage(m_database, m_libraryRoot, m_stack);
-    m_settingsPage = new SettingsPage(m_stack);
+    m_settingsPage = new SettingsPage(m_settings, m_stack);
+    m_detail = new BookDetailPage(m_database, m_stack);
     m_stack->addWidget(m_reading);
     m_stack->addWidget(m_shelf);
     m_stack->addWidget(m_settingsPage);
+    m_stack->addWidget(m_detail);
 
     m_topBar = new TopBar(this);
 
@@ -92,11 +95,15 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_shelf, &ShelfPage::contentChanged, this, &AppShell::contentScrolled);
     connect(m_shelf, &ShelfPage::messageRequested, this, [this](const QString &text) { showToast(text); });
     connect(m_shelf, &ShelfPage::importRequested, this, [this] { showImportMenu(QCursor::pos()); });
+    connect(m_shelf, &ShelfPage::bookOpenRequested, this, &AppShell::showBookDetail);
+    connect(m_detail, &BookDetailPage::backRequested, this, [this] { showPage(1); });
+    connect(m_detail, &BookDetailPage::messageRequested, this, [this](const QString &text) { showToast(text); });
 
-    // 三个页面滚动时都通知外壳刷新毛玻璃
+    // 页面滚动时都通知外壳刷新毛玻璃
     for (QScrollArea *page : { static_cast<QScrollArea *>(m_reading),
                                static_cast<QScrollArea *>(m_shelf),
-                               static_cast<QScrollArea *>(m_settingsPage) }) {
+                               static_cast<QScrollArea *>(m_settingsPage),
+                               static_cast<QScrollArea *>(m_detail) }) {
         connect(page->verticalScrollBar(), &QScrollBar::valueChanged, this, &AppShell::contentScrolled);
     }
 
@@ -127,6 +134,67 @@ QLabel#RowTitle     { color: #1c1a15; font-size: 12px; font-weight: 500; backgro
 QLabel#RowMeta      { color: #8c8578; font-size: 11px; background: transparent; }
 QLabel#ShelfTitle   { color: #1c1a15; font-size: 13px; font-weight: 600; background: transparent; }
 QLabel#DetailTitle  { color: #1c1a15; font-size: 16px; font-weight: 600; background: transparent; }
+
+/* ---------- 简介页（第 9 步） ---------- */
+QLabel#DetailHeroTitle { color: #1c1a15; font-size: 26px; font-weight: 600; background: transparent; }
+QLabel#DetailMeta      { color: #6b6458; font-size: 12px; background: transparent; }
+QLabel#FieldLabel      { color: #6b6458; font-size: 11px; font-weight: 600; background: transparent; }
+QLabel#InfoValue       { color: #1c1a15; font-size: 12px; background: transparent; }
+QLabel#PathValue       { color: #8c8578; font-size: 11px; background: transparent; }
+QLabel#FavoriteState   { color: #8c8578; font-size: 12px; background: transparent; }
+QLabel#FavoriteState[active="true"] { color: #865127; font-weight: 600; }
+
+QFrame#CoverFrame {
+    background: #f5f2ea;
+    border: 1px solid #e6e1d6;
+    border-radius: 8px;
+}
+
+QLineEdit#Field, QPlainTextEdit#DescEdit {
+    background: #fdfcf9;
+    border: 1px solid #e1dcd0;
+    border-radius: 6px;
+    padding: 0 10px;
+    color: #1c1a15;
+    font-size: 12px;
+    selection-background-color: #e6d6c2;
+    selection-color: #1c1a15;
+}
+QLineEdit#Field:focus, QPlainTextEdit#DescEdit:focus { border: 1px solid #c2a382; }
+QPlainTextEdit#DescEdit { padding: 8px 10px; }
+
+QPushButton#GhostBtn {
+    border: 1px solid #e1dcd0;
+    background: #fbfaf6;
+    color: #4a453b;
+    border-radius: 7px;
+    padding: 0 14px;
+    font-size: 12px;
+}
+QPushButton#GhostBtn:hover { background: #f1eee6; color: #1c1a15; }
+QPushButton#GhostBtn:pressed { background: #e9e4d8; }
+QPushButton#GhostBtn:disabled { color: #b3ab9c; border-color: #ece8dd; background: #fbfaf6; }
+QPushButton#PrimaryBtn:disabled { background: #d8cdbf; color: #fbfaf6; }
+
+QToolButton#StarBtn {
+    border: none;
+    background: transparent;
+    color: #d8d1c4;
+    font-family: "Segoe UI Symbol";
+    font-size: 20px;
+    padding: 0;
+}
+QToolButton#StarBtn[filled="true"] { color: #b07a2a; }
+
+QPushButton#TagChip {
+    border: 1px solid #e6e2d7;
+    background: #f1eee6;
+    color: #6b5a48;
+    border-radius: 11px;
+    padding: 0 9px;
+    font-size: 11px;
+}
+QPushButton#TagChip:hover { background: #efe6d9; border-color: #e7d3bc; color: #865127; }
 
 /* ---------- 卡片 ---------- */
 QFrame#Card {
@@ -177,6 +245,12 @@ QPushButton#Chip:checked {
     border-color: #e7d3bc;
     color: #865127;
     font-weight: 600;
+}
+QPushButton#Chip:disabled {
+    background: transparent;
+    border-color: transparent;
+    color: #c3bbac;
+    font-weight: 400;
 }
 
 /* ---------- 占位元素 ---------- */
@@ -311,22 +385,44 @@ QWidget *AppShell::pageStack() const
 
 void AppShell::showPage(int index)
 {
-    if (index < 0 || index >= m_stack->count())
+    if (index < 0 || index > 2)
         return;
+    const bool fromDetail = (m_detail && m_stack->currentWidget() == m_detail);
     m_currentPage = index;
     m_stack->setCurrentIndex(index);
     m_sideBar->setCurrentIndex(index);
     m_topBar->setPage(index);
     if (index == 1) {
-        // 每次切到书架都重查一次，保证命令行导入或别的连接写入后也能看到最新数据
-        m_shelf->reload();
+        // 每次切到书架都重查一次，保证命令行导入或别的连接写入后也能看到最新数据；
+        // 从简介页返回时保留进入简介前的滚动位置
+        if (fromDetail)
+            m_shelf->reloadKeepingScroll();
+        else
+            m_shelf->reload();
         syncShelfToolState();
     }
-    emit contentScrolled();   // 切页后毛玻璃快照要重抓
+    emit contentScrolled();   // 切页后毛玻璃快照要重新抓
+}
+
+void AppShell::showBookDetail(qint64 bookId)
+{
+    if (!m_detail)
+        return;
+    if (!m_detail->loadBook(bookId))
+        return;
+    m_currentPage = 3;   // 简介页是页面栈里的第 4 页，左侧导航仍高亮“书架”
+    m_stack->setCurrentWidget(m_detail);
+    m_sideBar->setCurrentIndex(1);
+    m_topBar->setPage(3);
+    emit contentScrolled();
 }
 
 void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
 {
+    if (id == QLatin1String("detail_back")) {
+        showPage(1);
+        return;
+    }
     if (id == QLatin1String("import")) {
         showImportMenu(globalPos);
         return;

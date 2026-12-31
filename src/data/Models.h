@@ -90,7 +90,7 @@ struct Book
     QString coverPath;          // 封面缓存图片的本地路径（空表示还没有封面）
     QString publishedOn;        // 出版时间，字符串（如 "2024-05"，允许只填到年月）
     QString sourceKey = QStringLiteral("local"); // 来源标识：local 本地；以后多平台用（预留）
-    int favoriteLevel = 0;      // 收藏级别：0 未收藏，1~3 星标等级
+    int favoriteLevel = 0;      // 收藏 / 评分：0 未收藏，1~5 星标等级
     qint64 createdAt = 0;
     qint64 updatedAt = 0;
 };

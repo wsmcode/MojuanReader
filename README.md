@@ -2,7 +2,7 @@
 
 > **开发说明：本项目为全 AI 开发**——从早期 HTML 原型、界面配色，到 Qt 6 无边框圆角窗口、毛玻璃吸顶、文档与测试，全部由 AI 生成与迭代，仅作个人学习参考。
 
-当前进度：**第 8 步 · 书架页 + 导入入口**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
+当前进度：**第 9 步 · 简介页 + 标签 / 收藏基础 + 简介页展示方式设置**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
 
 > 原先的 Qt 5.14 + qmake 工程已整体推翻，改用本机自带的 Qt 6.7.3（`E:\Programs\Qt\Qt6.7.3`）+ CMake + MinGW 11.2。
 
@@ -50,8 +50,9 @@ MojuanReader/
       ├─ AppShell.h/.cpp         # 主界面外壳：导航 + 工具栏 + 页面栈 + 导入菜单 / 队列 / Toast + 全局 QSS
       └─ pages/
          ├─ ReadingPage.h/.cpp   # 阅读页（启动页）占位骨架
-         ├─ ShelfPage.h/.cpp     # 书架页：真实书架数据（网格/列表、排序/筛选/搜索、右键菜单、简介弹窗占位）
-         └─ SettingsPage.h/.cpp  # 设置页占位骨架（分类 + 详情）
+         ├─ ShelfPage.h/.cpp     # 书架页：真实书架数据（网格/列表、排序/筛选/搜索、右键菜单）
+         ├─ BookDetailPage.h/.cpp# 简介页（当前页模式）：可编辑标题/作者/简介、1~5 星收藏评分、标签增删、文件信息
+         └─ SettingsPage.h/.cpp  # 设置页：分类 + 详情（第 9 步先接入“简介页打开方式”）
 ```
 
 ## 已经实现并验证的行为（本机 1920×1080 主屏、110 DPI、双屏）
@@ -79,6 +80,7 @@ MojuanReader/
 - [x] 溢出菜单：纸白主题样式，条目与快捷键先按需求文档列出来（目前是禁用占位）
 - [x] 配色集中到 `src/ui/Theme.h`，删除了演示用的 `DemoContent`
 - [x] **数据层（第 6 步）**：`src/data/` 15 张 SQLite 表 + 迁移（`PRAGMA user_version`）+ 5 组 DAO（Book / File / Chapter / Reading / Organization）+ `src/app/AppSettings`（QSettings 封装）
+- [x] 第 9 步给 `AppSettings` 增加了 `ui/bookDetailMode`（默认 `page`，允许 `page / popup / sidebar`，非法值回退 `page`），测试覆盖默认值不落盘 / 非法值回退 / 持久化
 - [x] 启动时创建并打开书库数据库：开发期默认 `F:\my\MojuanReader-data\mojuan.db`（仓库外，个人数据与软件分离）；书库只有一种，测试时走同一套目录和代码，只是导入的样本不同；首次启动位置选择弹窗之后再做，不再默认写 C 盘 AppData
 - [x] 自动化测试 `MojuanDataTests`：19 个用例覆盖迁移、各 DAO 的增删改查 / 过滤排序 / 事务回滚 / 级联删除、`AppSettings` 默认值 / 夹取 / 持久化 / 信号，全部通过（本机约 0.7 秒）
 - [x] 窗口位置 / 最大化状态改走 `AppSettings`（键名仍是 `window/geometry`、`window/maximized`，兼容旧配置）；无边框窗口拖拽回归脚本复测通过
@@ -91,11 +93,20 @@ MojuanReader/
   - 书架页接真实数据库（`BookDao / FileDao / ChapterDao`），读当前书库 17 本样本；真实封面铺满圆角卡片，没封面才回落到纸白淡出 + 居中宋体大字
   - 网格 / 列表两种视图；顶部工具「网格 / 列表」有选中态；返回网格时保持当前搜索/筛选/排序
   - 排序菜单（最近更新 / 最近添加 / 标题 A–Z / 最近阅读）、类型筛选（全部 / 漫画 / 小说，右上胶囊与工具栏「筛选」菜单同步）、顶部搜索框实时搜书名 / 作者 / 简介
-  - 空书库 / 无匹配 / 读取失败各有独立空状态；点击卡片弹出简介占位弹窗（第 9 步升级为正式简介页）
+  - 空书库 / 无匹配 / 读取失败各有独立空状态；点击卡片打开正式简介页（第 9 步，当前页模式）
   - 右键菜单：查看简介 / 开始阅读（第 11 步接入，当前 Toast 提示）/ 在文件夹中显示（Windows 用 Explorer `/select`）/ 从书库移除（二次确认，删库内副本和封面，link 引用的原文件不动）
   - 顶部「导入」按钮弹出菜单：压缩包（ZIP/CBZ 多选）与文件夹分开选择；走后台 `ImportQueue`，右下角 Toast 显示进度和批次汇总（新增 / 重复 / 不支持 / 失败），完成后自动刷新书架
   - 已实际验证：UI 导入新增 1 本（18 本）实时刷出；再次移除后数据库回到 17 books / 17 files / 17 chapters，covers 17 / files 子目录 17 同步清理
   - 修复两个 Qt 分层透明窗口细节：书架画布/卡片悬停改为铺满纸白底并让父容器联动重绘，消除 110% DPI 下悬停卡片右缘 1px 漏桌面缝隙
+- [x] **简介页 + 标签 / 收藏基础（第 9 步）**：
+  - 新增 `BookDetailPage`（当前页模式）：从 `BookDao / FileDao / ChapterDao / OrganizationDao` 读真实数据，展示封面、标题、作者、类型、格式、页数 / 章节、大小、导入时间、文件路径
+  - 标题 / 作者 / 简介可编辑：有改动才启用「保存修改 / 还原」，标题为空会拦截并提示；保存调用 `BookDao::update()`，返回书架后卡片标题同步刷新
+  - 收藏与评分：1~5 颗星写回 `books.favorite_level`（0 = 未收藏，1~5 = 星标等级），再次点击当前星级可清除；状态同步显示「已收藏 · N 星 / 未收藏」
+  - 标签：读取 `book_tags`，输入标签名回车或点「添加」调用 `OrganizationDao::ensureTag(name, "custom")` + `addTagToBook()`；点标签胶囊移除关联（`removeTagFromBook()`，不删除标签字典本身）
+  - 「开始阅读」暂为 Toast（第 10 / 11 步接入阅读窗口）；「在文件夹中显示」沿用书架 Explorer `/select` 逻辑
+  - 设置页「通用 → 简介页打开方式」三选一：`当前页 / 弹窗 / 侧栏`，目前只实现并启用「当前页」，另外两项禁用占位；选择值存 `AppSettings` 的 `ui/bookDetailMode`，后续补界面时直接读取
+  - 当前页模式返回书架时保留原有搜索 / 筛选 / 排序 / 视图和滚动位置；`TopBar` 在书架 ↔ 简介之间保留搜索框文字和展开状态
+  - 修复一个 QSS 级联坑：`QScrollArea::viewport()` 上直接写 `background: transparent` 会级联覆盖页面里所有子控件的背景（主按钮变成透明底白字），改为只匹配 `#PageViewport` 的 ID 选择器；书架 / 设置 / 简介三页一并修正
 
 ## 主界面骨架（第 5 步，配合源码看）
 
@@ -107,7 +118,8 @@ MojuanReader/
    ├─ pageStack   x=76..右，y=0..底（页面从卡片最顶部开始铺，内容才能从毛玻璃下面穿过）
    │  ├─ ReadingPage   独立 QScrollArea，内容顶部留 38+46+20 的空白
    │  ├─ ShelfPage     独立 QScrollArea，内部限宽 1000 居中
-   │  └─ SettingsPage  独立 QScrollArea
+   │  ├─ SettingsPage  独立 QScrollArea
+   │  └─ BookDetailPage 独立 QScrollArea（第 9 步，简介当前页模式；只能从书架进入）
    └─ TopBar      x=76..右，y=38..84，浮在 pageStack 上方（是 pageStack 的兄弟，不随页面滚动）
 ```
 
@@ -185,6 +197,7 @@ MojuanReader/
 | `appearance/accent` | `#9a5f2f` | 强调色（赭石棕），存 `#rrggbb`；读取到非法颜色回退默认 |
 | `appearance/fontSize` | `14` | 界面字号，夹取 10~28 |
 | `startup/page` | `reading` | 启动页：`reading / shelf / last`，非法值回退 `reading` |
+| `ui/bookDetailMode` | `page` | 简介页展示方式：`page`（当前页，已实现）/ `popup`（弹窗，待实现）/ `sidebar`（侧栏，待实现），非法值回退 `page` |
 | `reading/mode` | `single` | 默认阅读模式 |
 | `reading/novelFontSize` | `18` | 小说字号，夹取 12~36 |
 | `reading/novelLineHeight` | `1.8` | 小说行距，夹取 1.2~3.0（保留两位小数） |
@@ -248,8 +261,8 @@ main.cpp
 - **查询**：`queryEntries()` 组装 `ShelfQuery` → `BookDao::list()`；再对每条用 `ChapterDao::listByBook()` 取第一话 `wordCount`（漫画暂存页数）、`FileDao::listByBook()` 取文件类型与路径。
 - **卡片**：`BookCard` 继承 `QFrame`，左键单击发 `activated(bookId)`，右键发 `menuRequested(bookId, globalPos)`；内部 `ElidedLabel` 负责单行标题省略号 + tooltip。封面用 `CoverPlaceholder::setCoverPixmap()` 铺真实图，失败/无封面自动回落原纸白淡出字。
 - **空状态**：`buildEmptyState()` 区分「书库为空（带选择文件导入按钮）」/「筛选或搜索无结果」/「读取失败」。
-- **右键菜单**：查看简介（`openInfo` 轻量弹窗占位）、开始阅读（Toast：第 11 步接入）、在文件夹中显示（`QProcess::startDetached("explorer.exe", {"/select," + path})`）、从书库移除（`QMessageBox` 二次确认 → `BookDao::remove()` → 只删 `files/`、`covers/` 内的库内副本，`pathIsUnder()` 防止误删 link 的原文件）。
-- **刷新**：`reload()` 清掉旧卡片 host（`hide()` + `deleteLater()`，防止在卡片自己的信号里析构）后重建网格/列表，并 `emit contentChanged()` 让外壳重抓毛玻璃。
+- **右键菜单**：查看简介（`openInfo` 发 `bookOpenRequested(bookId)`，由 `AppShell` 切到 `BookDetailPage` 当前页）、开始阅读（Toast：第 11 步接入）、在文件夹中显示（`QProcess::startDetached("explorer.exe", {"/select," + path})`）、从书库移除（`QMessageBox` 二次确认 → `BookDao::remove()` → 只删 `files/`、`covers/` 内的库内副本，`pathIsUnder()` 防止误删 link 的原文件）。
+- **刷新**：`reload()` 清掉旧卡片 host（`hide()` + `deleteLater()`，防止在卡片自己的信号里析构）后重建网格/列表，并 `emit contentChanged()` 让外壳重抓毛玻璃；`reloadKeepingScroll()` 在重建前记住滚动条位置，重建后用 `QTimer::singleShot(0)` 放回，用于从简介页返回书架。
 
 ### 2. 顶部工具栏与 AppShell 的接线（`TopBar.*` / `AppShell.*`）
 
@@ -262,6 +275,52 @@ main.cpp
 
 - **封面铺图**：`CoverPlaceholder` 先按圆角 `clipPath` 裁剪，`KeepAspectRatioByExpanding` 居中铺满，再内缩 0.5px 画一圈 `kHairline` 描边；透明图先铺 `kPaper` 底。
 - **分层透明窗口的 1px 漏缝**：本机 110% 缩放下，`BookCard` 悬停重绘时局部脏区边缘可能漏出 1px 桌面。处理方式是 `BookCard::paintEvent` 先整块铺 `Theme::kPaper`，悬停圆角底自己 `drawRoundedRect`；进入/离开悬停时让父容器 `update()`；同时书架网格/列表宿主设 `WA_StyledBackground`、`#PageCanvas` 用纸白不透明底。
+
+## 简介页与标签 / 收藏基础（第 9 步，配合源码看）
+
+```
+ShelfPage::openInfo(bookId) --bookOpenRequested--> AppShell::showBookDetail(bookId)
+  └─ BookDetailPage::loadBook(bookId)
+       ├─ BookDao::findById          -> 封面 / 标题 / 作者 / 简介 / 出版信息 / favorite_level
+       ├─ FileDao::listByBook        -> 格式 / 文件大小 / 路径
+       ├─ ChapterDao::listByBook     -> 漫画页数（word_count）或小说章节数
+       └─ OrganizationDao::tagsForBook -> 标签胶囊
+返回：TopBar「返回书架」--detail_back--> AppShell::showPage(1)
+       ├─ ShelfPage::reloadKeepingScroll()  # 保留搜索 / 筛选 / 排序 / 视图 / 滚动位置
+       └─ TopBar::setPage(1)                # 恢复书架搜索框文字与展开状态
+```
+
+### 1. 当前页模式（`src/ui/pages/BookDetailPage.*`）
+
+- `AppShell` 的 `QStackedWidget` 在第 0 阅读 / 1 书架 / 2 设置之后，又加了第 3 页 `BookDetailPage`；进入简介时左侧导航仍高亮「书架」，`TopBar::setPage(3)` 只显示「返回书架」并隐藏搜索按钮。
+- `showPage(int index)` 只接受 0~2；简介页只能通过 `showBookDetail(bookId)`（书架卡片单击或右键「查看简介」）进入。返回时 `showPage(1)` 发现当前是简介页就调用 `reloadKeepingScroll()`，否则照旧 `reload()`。
+- **基本信息编辑**：`titleEdit / authorEdit / descEdit` 的 `textChanged` 都走 `updateDirtyState()`，只有与数据库内容不一致时才启用「保存修改 / 还原」并显示“有未保存的修改”。保存时标题 `trimmed()` 为空会拦截；`BookDao::update()` 成功后更新内存中的 `m_book`，刷新页头并 `emit bookChanged()`。
+- **收藏与评分**：5 个 `QToolButton#StarBtn`，悬停 `Enter / Leave` 事件用 `eventFilter` 做预览；点击第 N 颗写入 `favorite_level = N`，再次点击同一颗写回 0（未收藏）。QSS 用动态属性 `filled` + `unpolish/polish` 切换金色 / 灰褐色；`FavoriteState` 同样用 `active` 属性区分“已收藏 · N 星”和“未收藏”。
+- **标签**：`FlowLayout` 是 `BookDetailPage.cpp` 里的小型自动换行布局（一行放不下自动折行）；每个胶囊是 `QPushButton#TagChip`，整块可点，点击调用 `OrganizationDao::removeTagFromBook()` 只解除关联，`tags` 表里的标签保留给其他书复用。添加前会先对比当前 `m_tags`（忽略大小写）避免重复提示；`ensureTag(name, "custom")` 同名同 kind 会复用已有标签。
+- **文件信息**：格式取 `BookFile::kind`；页数沿用第 8 步约定——漫画取 `chapters.first().wordCount`（导入时暂存页数）；小说若以后接入则显示“N 章 · M 字”；文件大小累加 `BookFile::fileSize` 后格式化为 B / KB / MB / GB。
+
+### 2. 设置里的“简介页打开方式”
+
+- `AppSettings` 新增键 `ui/bookDetailMode`，默认 `"page"`，允许 `"page" / "popup" / "sidebar"`，读到非法值回退 `"page"`；读取默认值不会写入配置。
+- `SettingsPage` 构造时注入 `AppSettings*`（`SettingsPage(AppSettings *settings, QWidget *parent)`）；「通用」分类第一行是真实控件：`当前页`（选中且可点）/ `弹窗`（禁用 + tooltip「后续步骤实现」）/ `侧栏`（禁用 + tooltip）。使用 `QButtonGroup` 互斥，点击可用的胶囊调用 `setBookDetailMode()`。
+- 目前 `BookDetailPage` 只实现了当前页模式；弹窗 / 侧栏留到后续补界面时复用 `bookDetailMode()` 分流。
+
+### 3. 这一步的 UI 实测（本机 1467×909 窗口区域）
+
+- 数据层与导入自动化测试仍全部通过（`MojuanDataTests` 19 用例、`MojuanImportTests` 7 用例；新增 `bookDetailMode` 默认值 / 非法值 / 持久化断言）。
+- 简介页：封面 / 类型与格式角标 / 标题 / 未收藏 0 星 / 13 页 / 379.2 KB / 导入时间 / 两行完整路径显示正常；`开始阅读` 为赭石主按钮，`还原 / 保存修改` 在未修改时为禁用态。
+- 点第 4 颗星 → 界面显示“已收藏 · 4 星”，数据库 `books.favorite_level = 4`，Toast「已收藏并评分：4 星」。
+- 修改标题 / 作者 / 简介 → 出现“有未保存的修改”且保存可用 → 保存后 Toast「已保存修改」，数据库 `books` 对应字段更新，返回书架后第一张卡片标题立即变为新标题。
+- 标签：输入“热血”点添加、输入“长篇”回车添加 → 两个胶囊正常显示，`tags` 表新增两条 `custom`、`book_tags` 关联两条；点击第一个胶囊后 Toast「已移除标签「热血」」，只剩“长篇”关联（`book_tags` 1 条，标签字典仍保留）。
+- 返回保留：书架滚动到中下部后点卡片进简介再点「返回书架」，截图对比滚动位置一致；搜索 `Ubunchu` 筛出 5 本 → 进简介 → 返回，搜索框仍显示 `Ubunchu` 且结果仍是 5 本。
+- 设置页「通用 → 简介页打开方式」显示 `当前页` 选中胶囊，`弹窗 / 侧栏` 灰色禁用。
+- 测试用开发库 `F:\my\MojuanReader-data\mojuan.db` 在测试前用 SQLite backup 备份、测试后还原，书库仍是 17 本干净的测试样本。
+
+### 4. 踩过的 Qt 细节
+
+- **viewport 样式表会级联到所有子控件**：`QScrollArea` 原来写的是 `viewport()->setStyleSheet("background: transparent;")`，裸规则等价于给 viewport 及其所有后代设了透明背景，并且子控件继承的样式表优先级高于 `AppShell` 的全局 QSS —— 结果简介页的 `PrimaryBtn` 背景被盖成透明、白字几乎看不见。改成 `#PageViewport { background: transparent; }` 只命中 viewport 本身即可；三个滚动页（书架 / 设置 / 简介）统一改了。
+- **搜索框跨页保留**：`TopBar::setPage()` 原本换页就 `clear()` 搜索框；但简介页是书架的“子页面”，如果直接清空，返回后书架仍按旧关键词过滤、搜索框却空了。现在 `setPage(3)` 只隐藏搜索框并暂存展开宽度，`3 -> 1` 时恢复文字 / 宽度，其它换页仍照旧清空。
+- **路径字符串的换行高度**：`QLabel` 设了 `wordWrap(true)` 又设 `QSizePolicy::Ignored` 会丢掉 heightForWidth 标志，导致路径被裁掉；保持默认策略后完整折成两行显示。
 
 ## 圆角是怎么做的（为什么不用 SetWindowRgn / DWM 圆角）
 
@@ -327,7 +386,8 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `51b70bd` 第 5 步主界面骨架（左边栏 + 顶部工具栏 + 三页占位 + 双层毛玻璃）
 - `8c54bc5` 第 6 步数据层（SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 19 个自动化测试）
 - `67cd1cd` 书库路径改到 F 盘；`b39f73b` 修正书库模型为“只有一套书库”，隔离只指个人数据与软件/仓库分离
-- 最新提交：第 8 步书架页 + 导入入口（真实书架数据、网格/列表、排序/筛选/搜索、右键菜单、导入菜单与 ImportQueue 进度 Toast，UI 导入/移除实测通过）
+- `f691981` 第 8 步书架页 + 导入入口（真实书架数据、网格/列表、排序/筛选/搜索、右键菜单、导入菜单与 ImportQueue 进度 Toast，UI 导入/移除实测通过）
+- 最新提交：第 9 步简介页 + 标签 / 收藏基础 + 简介页展示方式设置（当前页简介页、编辑标题/作者/简介、1~5 星收藏评分、标签增删、设置页三选一占位、返回保留书架状态）
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
@@ -339,7 +399,9 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 
 ## 已知问题（待处理）
 
-- 暂无阻塞问题。第 8 步的书架页 + 导入入口已完成；简介弹窗目前是占位版本，真正的简介页 / 标签 / 收藏在第 9 步做；阅读窗口在第 10 / 11 步接入。
+- 第 9 步已完成：简介页当前页模式、标题/作者/简介编辑、1~5 星收藏评分、标签增删、设置里的简介页展示方式选项均已接入并实测。
+- 简介页的「弹窗 / 侧栏」两种展示方式目前只在设置里保留选项（禁用占位），界面等后续步骤补；导入弹窗统一 UI 提到靠后。
+- 阅读窗口（第 10 / 11 步）尚未接入；简介页「开始阅读」与书架的「开始阅读」暂时都是 Toast 占位。
 
 ## 下一步（一步一审批）
 
@@ -349,7 +411,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 2. ~~第 6 步 · 数据层~~（已完成：SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 测试）
 3. ~~第 7 步 · 导入链路~~（已完成：ZipArchive + ImportService + ImportQueue；`MojuanImportTests` 7 个用例 + 17 本真实样本 183 页回归）
 4. ~~第 8 步 · 书架页 + 导入入口~~（已完成：真实数据书架、网格/列表、排序/筛选/搜索、右键菜单、简介占位弹窗、顶部导入菜单 + ImportQueue 进度/汇总 Toast）
-5. 第 9 步 · 简介页 + 标签 / 收藏基础
+5. ~~第 9 步 · 简介页 + 标签 / 收藏基础~~（已完成：当前页简介页、标题/作者/简介编辑、1~5 星收藏评分、标签增删、`ui/bookDetailMode` 设置；弹窗/侧栏留待后续）
 6. 第 10 步 · 阅读页（启动页：待读清单 / 阅读历史 / 阅读统计，接真实数据）
 7. 第 11 步 · 独立阅读窗口：漫画（单页 / 双页 / 卷轴、翻页、缩放、进度）与小说（章节、字号 / 行距 / 主题、翻页、进度、快捷键）共用窗口与进度体系
 8. 第 12 步 · 设置页（先常用项，隐私 / 高级项后补）

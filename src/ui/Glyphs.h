@@ -26,6 +26,7 @@ inline const QString Grid      = QStringLiteral("\uE80A");   // 网格视图
 inline const QString List      = QStringLiteral("\uE8FD");   // 列表视图
 inline const QString Sort      = QStringLiteral("\uE8CB");   // 排序
 inline const QString Filter    = QStringLiteral("\uE71C");   // 筛选
+inline const QString Back      = QStringLiteral("\uE72B");   // 返回（左上箭头）
 
 /**
  * 把字体图标字符渲染成 QIcon。

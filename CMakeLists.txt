@@ -90,6 +90,8 @@ qt_add_executable(MojuanReader WIN32
     src/ui/pages/ReadingPage.cpp
     src/ui/pages/ShelfPage.h
     src/ui/pages/ShelfPage.cpp
+    src/ui/pages/BookDetailPage.h
+    src/ui/pages/BookDetailPage.cpp
     src/ui/pages/SettingsPage.h
     src/ui/pages/SettingsPage.cpp
     ${MOJUAN_DATA_SOURCES}

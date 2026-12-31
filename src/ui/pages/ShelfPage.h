@@ -50,11 +50,13 @@ public:
 
 public slots:
     void reload();
+    void reloadKeepingScroll();   // 重建卡片但保留当前滚动位置（从简介页返回时用）
     void setSearchText(const QString &text);
 
 signals:
     void importRequested();
     void messageRequested(const QString &text);
+    void bookOpenRequested(qint64 bookId);   // 点击卡片 / 右键“查看简介”时请求打开简介页
     void contentChanged();   // 卡片重建后通知外壳刷新毛玻璃
 
 private:

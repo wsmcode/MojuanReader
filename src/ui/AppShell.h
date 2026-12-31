@@ -6,6 +6,7 @@
 #include <QWidget>
 
 class AppSettings;
+class BookDetailPage;
 class Database;
 class ImportQueue;
 class QLabel;
@@ -51,7 +52,7 @@ public:
     TopBar *topBar() const { return m_topBar; }
     QWidget *pageStack() const;          // 供 FramelessWindow 抓工具栏下方的毛玻璃快照
 
-    // 页面切换：0 阅读 / 1 书架 / 2 设置
+    // 页面切换：0 阅读 / 1 书架 / 2 设置（简介页为堆栈里的第 4 页，只通过 showBookDetail 进入）
     void showPage(int index);
     int currentPageIndex() const { return m_currentPage; }
 
@@ -69,6 +70,7 @@ protected:
 private:
     void applyStyle();
     void showOverflowMenu(const QPoint &globalPos);
+    void showBookDetail(qint64 bookId);
     void onToolTriggered(const QString &id, const QPoint &globalPos);
     void showImportMenu(const QPoint &globalPos);
     void startImport(const QStringList &paths);
@@ -89,6 +91,7 @@ private:
     ReadingPage *m_reading = nullptr;
     ShelfPage *m_shelf = nullptr;
     SettingsPage *m_settingsPage = nullptr;
+    BookDetailPage *m_detail = nullptr;
     int m_currentPage = 0;
 
     ImportQueue *m_importQueue = nullptr;
