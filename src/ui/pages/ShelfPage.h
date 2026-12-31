@@ -81,8 +81,10 @@ public:
 
     // ---- 第 14 步 · 智能处理 / 批量编辑 ----
     int visibleEntryCount() const { return m_entries.size(); }   // 当前筛选 / 搜索后的列表数量
-    // 简繁转换：直接生效（不弹确认框），范围是当前筛选 / 搜索后的列表
+    // 简繁转换：直接生效（不弹确认框、不弹菜单），范围是当前筛选 / 搜索后的列表
+    // toggleScriptConversion：按一下自动判断当前列表以简/繁为主，直接切换成另一侧
     void convertVisibleTitles(bool toTraditional);
+    void toggleScriptConversion();
     // 批量编辑模式：进入后点击卡片改为勾选，可对选中的书批量转繁 / 转简
     bool batchMode() const { return m_batchMode; }
     void setBatchMode(bool enabled);
@@ -137,7 +139,7 @@ private:
     AppSettings *m_settings = nullptr;
 
     ViewMode m_viewMode = ViewMode::Grid;
-    std::optional<BookType> m_typeFilter;
+    std::optional<BookType> m_typeFilter = BookType::Comic;   // 漫画 / 小说分开：始终命中其中一栏，没有“全部”
     ShelfQuery::Sort m_sortMode = ShelfQuery::Sort::CreatedDesc;
     QString m_searchText;
 

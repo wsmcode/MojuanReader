@@ -27,6 +27,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGraphicsDropShadowEffect>
 #include <QLabel>
 #include <QMenu>
 #include <QMimeData>
@@ -136,8 +137,15 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     m_toast = new QLabel(this);
     m_toast->setObjectName(QStringLiteral("Toast"));
     m_toast->setAlignment(Qt::AlignCenter);
+    m_toast->setTextFormat(Qt::RichText);
+    m_toast->setWordWrap(true);
     m_toast->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    m_toast->setMaximumWidth(520);
+    m_toast->setMaximumWidth(480);
+    auto *toastShadow = new QGraphicsDropShadowEffect(m_toast);
+    toastShadow->setBlurRadius(28);
+    toastShadow->setOffset(0, 6);
+    toastShadow->setColor(QColor(24, 20, 14, 92));
+    m_toast->setGraphicsEffect(toastShadow);
     m_toast->hide();
     m_toastTimer = new QTimer(this);
     m_toastTimer->setSingleShot(true);
@@ -146,16 +154,13 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_sideBar, &SideBar::pageRequested, this, &AppShell::showPage);
     connect(m_sideBar, &SideBar::menuRequested, this, &AppShell::showOverflowMenu);
     connect(m_topBar, &TopBar::toolTriggered, this, &AppShell::onToolTriggered);
-    // 第 14 步 · 简繁转换快捷键：Ctrl+T 打开方向菜单，选定后直接转换（不弹确认框）
+    // 第 14 步 · 简繁切换快捷键：Ctrl+T 与工具栏「简繁」按钮一致，直接按一下切换，不弹菜单 / 弹窗
     auto *smartShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+T")), this);
     smartShortcut->setContext(Qt::WindowShortcut);
     connect(smartShortcut, &QShortcut::activated, this, [this] {
-        if (m_currentPage != 1 || !m_topBar)
+        if (m_currentPage != 1 || !m_shelf)
             return;
-        QPoint anchor = m_topBar->toolAnchor(QStringLiteral("convert_script"));
-        if (anchor.isNull())
-            anchor = m_topBar->mapToGlobal(QPoint(260, TopBar::kHeight));
-        showConvertScriptMenu(anchor);
+        m_shelf->toggleScriptConversion();
     });
     connect(m_topBar, &TopBar::searchTextChanged, m_shelf, &ShelfPage::setSearchText);
     connect(m_reading, &ReadingPage::bookOpenRequested, this, &AppShell::showBookDetail);
@@ -185,6 +190,8 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_shelf, &ShelfPage::bookOpenRequested, this, &AppShell::showBookDetail);
     connect(m_detail, &BookDetailPage::backRequested, this, [this] { showPage(1); });
     connect(m_detail, &BookDetailPage::messageRequested, this, [this](const QString &text) { showToast(text); });
+    // 简介页改了标题 / 作者 / 评分 / 标签等才把书架标记为需要重查，普通返回不重建卡片
+    connect(m_detail, &BookDetailPage::bookChanged, this, [this](qint64) { m_shelfDirty = true; });
     // 第 11 步：三处入口统一走独立阅读窗口
     connect(m_reading, &ReadingPage::readRequested, this, &AppShell::openReader);
     connect(m_shelf, &ShelfPage::readRequested, this, &AppShell::openReader);
@@ -315,6 +322,8 @@ void AppShell::onReaderClosed(qint64 bookId)
         m_reading->reloadKeepingScroll();
     else if (m_currentPage == 1)
         m_shelf->reloadKeepingScroll();
+    else
+        m_shelfDirty = true;
 }
 
 void AppShell::applyStyle()
@@ -601,11 +610,12 @@ QPushButton#PrimaryBtn:hover { background: #865127; }
 QPushButton#PrimaryBtn:pressed { background: #74441f; }
 
 QLabel#Toast {
-    background: #fbfaf6;
-    border: 1px solid #e1dcd0;
-    border-radius: 8px;
-    padding: 9px 14px;
-    color: #1c1a15;
+    background: #2b261f;
+    border: 1px solid rgba(217, 185, 140, 0.36);
+    border-radius: 14px;
+    padding: 9px 18px;
+    color: #f6f1e6;
+    font-family: "Microsoft YaHei UI";
     font-size: 12px;
 }
 
@@ -714,12 +724,11 @@ void AppShell::showPage(int index)
             m_reading->reload();
     }
     if (index == 1) {
-        // 每次切到书架都重查一次，保证命令行导入或别的连接写入后也能看到最新数据；
-        // 从简介页返回时保留进入简介前的滚动位置
-        if (fromDetail)
+        // 切回书架不无条件重建卡片（避免每次切页都闪一下）；只有简介页 / 阅读窗口 / 导入真的改过数据才重查
+        if (m_shelfDirty) {
             m_shelf->reloadKeepingScroll();
-        else
-            m_shelf->reload();
+            m_shelfDirty = false;
+        }
         syncShelfToolState();
     }
     emit contentScrolled();   // 切页后毛玻璃快照要重新抓
@@ -771,7 +780,7 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
         return;
     }
     if (id == QLatin1String("convert_script")) {
-        showConvertScriptMenu(globalPos);
+        m_shelf->toggleScriptConversion();
         return;
     }
     if (id == QLatin1String("batch_edit")) {
@@ -788,30 +797,6 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
         showWantReadMenu(globalPos);
         return;
     }
-}
-
-void AppShell::showConvertScriptMenu(const QPoint &globalPos)
-{
-    if (!m_shelf)
-        return;
-    const int n = m_shelf->visibleEntryCount();
-    QMenu menu(this);
-    Theme::polishMenu(&menu);
-    QAction *scopeAct = menu.addAction(QStringLiteral("转换当前列表（%1 本）").arg(n));
-    scopeAct->setEnabled(false);
-    menu.addSeparator();
-    QAction *toTradAct = menu.addAction(QStringLiteral("转为繁体"));
-    QAction *toSimpAct = menu.addAction(QStringLiteral("转为简体"));
-    toTradAct->setEnabled(n > 0);
-    toSimpAct->setEnabled(n > 0);
-    QAction *chosen = menu.exec(globalPos);
-    if (!chosen)
-        return;
-    // 选定方向后直接生效，只弹底部 Toast 结果，不再弹确认框
-    if (chosen == toTradAct)
-        m_shelf->convertVisibleTitles(true);
-    else if (chosen == toSimpAct)
-        m_shelf->convertVisibleTitles(false);
 }
 
 void AppShell::syncShelfToolState()
@@ -893,6 +878,7 @@ void AppShell::startImport(const QStringList &paths)
     });
     connect(m_importQueue, &ImportQueue::batchFinished, this,
             [this](const ImportSummary &summary) {
+        m_shelfDirty = false;
         m_shelf->reload();
         QString msg = QStringLiteral("导入完成：新增 %1，重复 %2，不支持 %3，失败 %4")
                 .arg(summary.imported()).arg(summary.duplicates())
@@ -965,29 +951,6 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
         a->setEnabled(false);
     };
 
-    // ---- 类型 ----
-    addSection(QStringLiteral("类型"));
-    {
-        auto *group = new QActionGroup(&menu);
-        group->setExclusive(true);
-        struct FilterDef { QString label; std::optional<BookType> type; };
-        const QList<FilterDef> defs = {
-            { QStringLiteral("全部"), std::nullopt },
-            { QStringLiteral("漫画"), BookType::Comic },
-            { QStringLiteral("小说"), BookType::Novel },
-        };
-        const std::optional<BookType> current = m_shelf->typeFilter();
-        for (const FilterDef &def : defs) {
-            QAction *act = menu.addAction(def.label);
-            act->setCheckable(true);
-            act->setChecked(current == def.type);
-            group->addAction(act);
-            const std::optional<BookType> type = def.type;
-            connect(act, &QAction::triggered, this, [this, type] { m_shelf->setTypeFilter(type); });
-        }
-    }
-    menu.addSeparator();
-
     // ---- 阅读状态 ----
     addSection(QStringLiteral("阅读状态"));
     {
@@ -995,7 +958,7 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
         group->setExclusive(true);
         struct StateDef { QString label; ShelfQuery::ReadState state; };
         const QList<StateDef> defs = {
-            { QStringLiteral("全部"), ShelfQuery::ReadState::Any },
+            { QStringLiteral("不限"), ShelfQuery::ReadState::Any },
             { QStringLiteral("未读"), ShelfQuery::ReadState::Unread },
             { QStringLiteral("在读"), ShelfQuery::ReadState::Reading },
             { QStringLiteral("已读完"), ShelfQuery::ReadState::Finished },
@@ -1132,11 +1095,10 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     }
 
     menu.addSeparator();
-    QAction *clearAll = menu.addAction(QStringLiteral("清除全部筛选条件"));
-    clearAll->setEnabled(m_shelf->hasExtraFilters() || m_shelf->typeFilter().has_value());
+    QAction *clearAll = menu.addAction(QStringLiteral("清除其他筛选条件"));
+    clearAll->setEnabled(m_shelf->hasExtraFilters());
     connect(clearAll, &QAction::triggered, this, [this] {
         m_shelf->clearExtraFilters();
-        m_shelf->setTypeFilter(std::nullopt);
     });
 
     menu.exec(globalPos);
@@ -1207,8 +1169,15 @@ void AppShell::showToast(const QString &text, int durationMs)
     if (!m_toast)
         return;
     m_toastTimer->stop();
-    m_toast->setText(text);
-    m_toast->adjustSize();
+    m_toastPlain = text;
+    // 墨色圆角 Toast：左侧一枚赭石小圆点 + 中文正文；多行用 <br> 分隔
+    QStringList escapedLines;
+    const QStringList rawLines = text.split(QLatin1Char('\n'));
+    for (const QString &line : rawLines)
+        escapedLines.append(line.toHtmlEscaped());
+    m_toast->setText(QStringLiteral(
+        "<span style=\"color:#d9b98c;\">●</span>&nbsp;&nbsp;%1")
+        .arg(escapedLines.join(QStringLiteral("<br>"))));
     positionToast();
     m_toast->show();
     m_toast->raise();
@@ -1220,10 +1189,26 @@ void AppShell::positionToast()
 {
     if (!m_toast)
         return;
-    m_toast->setFixedWidth(qMin(m_toast->sizeHint().width(), 520));
-    m_toast->adjustSize();
-    const int x = qMax(12, width() - m_toast->width() - 24);
-    const int y = qMax(12, height() - m_toast->height() - 24);
+    constexpr int kMaxW = 480;
+    constexpr int kPadX = 18;
+    constexpr int kBulletW = 24;
+    const QFontMetrics fm(m_toast->font());
+    const QStringList lines = m_toastPlain.split(QLatin1Char('\n'));
+    int maxLineW = 0;
+    for (const QString &line : lines)
+        maxLineW = qMax(maxLineW, fm.horizontalAdvance(line));
+    const int wantW = maxLineW + kPadX * 2 + kBulletW + 2;
+    const int w = qBound(120, wantW, kMaxW);
+    const int textAreaW = qMax(40, w - kPadX * 2 - kBulletW);
+    int lineCount = 0;
+    for (const QString &line : lines) {
+        const int lw = fm.horizontalAdvance(line);
+        lineCount += qMax(1, int((lw + textAreaW - 1) / textAreaW));
+    }
+    const int h = qMax(40, lineCount * fm.lineSpacing() + 22);
+    m_toast->setFixedSize(w, h);
+    const int x = qMax(12, width() - w - 26);
+    const int y = qMax(12, height() - h - 26);
     m_toast->move(x, y);
 }
 

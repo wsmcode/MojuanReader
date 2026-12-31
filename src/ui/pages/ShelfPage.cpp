@@ -525,9 +525,8 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     auto *chipLay = new QHBoxLayout(chips);
     chipLay->setContentsMargins(0, 0, 0, 0);
     chipLay->setSpacing(2);
-    struct ChipDef { QString label; std::optional<BookType> type; };
+    struct ChipDef { QString label; BookType type; };
     const QList<ChipDef> chipDefs = {
-        { QStringLiteral("全部"), std::nullopt },
         { QStringLiteral("漫画"), BookType::Comic },
         { QStringLiteral("小说"), BookType::Novel },
     };
@@ -536,10 +535,10 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
         chip->setObjectName(QStringLiteral("Chip"));
         chip->setCheckable(true);
         chip->setAutoExclusive(true);
-        chip->setChecked(!def.type.has_value());
+        chip->setChecked(m_typeFilter.has_value() && *m_typeFilter == def.type);
         chip->setCursor(Qt::PointingHandCursor);
         chip->setFocusPolicy(Qt::NoFocus);
-        const std::optional<BookType> type = def.type;
+        const BookType type = def.type;
         connect(chip, &QPushButton::clicked, this, [this, type] { setTypeFilter(type); });
         chipLay->addWidget(chip);
         m_filterChips.append(chip);
@@ -710,12 +709,14 @@ void ShelfPage::setViewMode(ViewMode mode)
 
 void ShelfPage::setTypeFilter(std::optional<BookType> type)
 {
-    m_typeFilter = type;
+    // 漫画 / 小说分开放：没有“全部”，空值一律按漫画处理
+    const BookType effective = type.value_or(BookType::Comic);
+    if (m_typeFilter.has_value() && *m_typeFilter == effective)
+        return;
+    m_typeFilter = effective;
     for (int i = 0; i < m_filterChips.size(); ++i) {
-        const std::optional<BookType> chipType = (i == 0) ? std::optional<BookType>()
-                                                          : (i == 1 ? std::optional<BookType>(BookType::Comic)
-                                                                    : std::optional<BookType>(BookType::Novel));
-        m_filterChips.at(i)->setChecked(chipType == type);
+        const BookType chipType = (i == 0) ? BookType::Comic : BookType::Novel;
+        m_filterChips.at(i)->setChecked(chipType == effective);
     }
     reload();
 }
@@ -961,7 +962,7 @@ void ShelfPage::refreshCollapsedBar()
     m_collapsedLayout->addWidget(top, 0, Qt::AlignHCenter);
 
     const bool noPlace = !m_favoriteOnly && m_favoriteFolderFilter == 0 && m_categoryFilter == 0;
-    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("全"), QStringLiteral("全部书籍"), noPlace && m_readState == ShelfQuery::ReadState::Any, [this] {
+    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("默"), QStringLiteral("默认浏览（清除收藏夹 / 分类 / 阅读状态筛选）"), noPlace && m_readState == ShelfQuery::ReadState::Any, [this] {
         m_favoriteOnly = false;
         m_favoriteFolderFilter = 0;
         m_categoryFilter = 0;
@@ -1086,9 +1087,9 @@ void ShelfPage::refreshSidebar()
     auto quick = makeSection(m_sidebarExpanded);
     addHeader(quick.first, quick.second, QStringLiteral("浏览"), QString(), nullptr);
     {
-        auto *allBtn = makeItem(quick.first, QStringLiteral("全部书籍"),
+        auto *allBtn = makeItem(quick.first, QStringLiteral("默认浏览"),
                                 noPlaceFilter && m_readState == ShelfQuery::ReadState::Any,
-                                QStringLiteral("不按收藏夹 / 分类 / 阅读状态筛选"));
+                                QStringLiteral("清除收藏夹 / 分类 / 阅读状态筛选（当前漫画 / 小说分栏不变）"));
         connect(allBtn, &QPushButton::clicked, this, [this] {
             m_favoriteOnly = false;
             m_favoriteFolderFilter = 0;
@@ -1130,28 +1131,10 @@ void ShelfPage::refreshSidebar()
         }
     }
 
-    // ---- 2.5 动态分类：按类型 / 收藏级别 / 书籍实际使用的标签自动归类 ----
+    // ---- 2.5 动态分类：按收藏级别 / 书籍实际使用的标签自动归类（类型改由页头「漫画 / 小说」分栏） ----
     auto dynSec = makeSection(m_sidebarExpanded);
     addHeader(dynSec.first, dynSec.second, QStringLiteral("动态分类"), QString(), nullptr);
     {
-        auto *comicBtn = makeItem(dynSec.first, QStringLiteral("类型 · 漫画"),
-                                  m_typeFilter.has_value() && *m_typeFilter == BookType::Comic,
-                                  QStringLiteral("只看漫画（再点一次取消）"));
-        connect(comicBtn, &QPushButton::clicked, this, [this] {
-            const bool active = m_typeFilter.has_value() && *m_typeFilter == BookType::Comic;
-            setTypeFilter(active ? std::nullopt : std::optional<BookType>(BookType::Comic));
-        });
-        dynSec.second->addWidget(comicBtn);
-
-        auto *novelBtn = makeItem(dynSec.first, QStringLiteral("类型 · 小说"),
-                                  m_typeFilter.has_value() && *m_typeFilter == BookType::Novel,
-                                  QStringLiteral("只看小说（再点一次取消）"));
-        connect(novelBtn, &QPushButton::clicked, this, [this] {
-            const bool active = m_typeFilter.has_value() && *m_typeFilter == BookType::Novel;
-            setTypeFilter(active ? std::nullopt : std::optional<BookType>(BookType::Novel));
-        });
-        dynSec.second->addWidget(novelBtn);
-
         struct FavDef { QString label; int level; };
         const QList<FavDef> favDefs = {
             { QStringLiteral("★5 收藏"), 5 },
@@ -1468,27 +1451,33 @@ void ShelfPage::reload()
         return;
     }
 
-    // 书库总数（不带筛选条件），用于副标题展示
+    // 书库总数（不带筛选条件），用于页头分栏计数与副标题展示
     ShelfQuery allQuery;
     ShelfQuery comicQuery;
     comicQuery.type = BookType::Comic;
+    ShelfQuery novelQuery;
+    novelQuery.type = BookType::Novel;
     QString countError;
     const int total = BookDao(*m_database).count(allQuery, &countError);
     const int comics = countError.isEmpty() ? BookDao(*m_database).count(comicQuery, nullptr) : 0;
-    const int novels = qMax(0, total - comics);
+    const int novels = countError.isEmpty() ? BookDao(*m_database).count(novelQuery, nullptr)
+                                            : qMax(0, total - comics);
+    if (m_filterChips.size() >= 2) {
+        m_filterChips.at(0)->setText(QStringLiteral("漫画 %1").arg(comics));
+        m_filterChips.at(1)->setText(QStringLiteral("小说 %1").arg(novels));
+    }
     if (total < 0) {
         m_subLabel->setText(QStringLiteral("读取书库失败"));
         m_cardsLayout->addWidget(buildEmptyState(0, true, countError, m_cardsHost));
         emit contentChanged();
         return;
     }
-    if (hasExtraFilters()) {
-        m_subLabel->setText(QStringLiteral("本地漫画与小说 · 共 %1 本（漫画 %2 · 小说 %3） · 已筛选")
-                                    .arg(total).arg(comics).arg(novels));
-    } else {
-        m_subLabel->setText(QStringLiteral("本地漫画与小说 · 共 %1 本（漫画 %2 · 小说 %3）")
-                                    .arg(total).arg(comics).arg(novels));
-    }
+    const bool novelTab = m_typeFilter.has_value() && *m_typeFilter == BookType::Novel;
+    const QString tabName = novelTab ? QStringLiteral("小说") : QStringLiteral("漫画");
+    const int tabCount = novelTab ? novels : comics;
+    m_subLabel->setText(QStringLiteral("%1 · 共 %2 本%3")
+                        .arg(tabName).arg(tabCount)
+                        .arg(hasExtraFilters() ? QStringLiteral(" · 已筛选") : QString()));
 
     QString queryError;
     m_entries = queryEntries(&queryError);
@@ -1699,7 +1688,7 @@ QWidget *ShelfPage::buildEmptyState(int totalBooks, bool failed, const QString &
         hint = QStringLiteral("点击右上角「导入」，选择 ZIP / CBZ / RAR / CBR / 7Z 漫画包、TXT 小说或漫画文件夹，也可以直接拖进窗口");
     } else {
         title = QStringLiteral("没有找到符合条件的书");
-        hint = QStringLiteral("换个搜索词，或者切换「全部 / 漫画 / 小说」筛选试试");
+        hint = QStringLiteral("换个搜索词，或者切换上方「漫画 / 小说」分栏、取消侧栏筛选试试");
     }
 
     auto *titleLabel = new QLabel(title, card);
@@ -1957,6 +1946,30 @@ void ShelfPage::convertVisibleTitles(bool toTraditional)
     for (const ShelfEntry &entry : m_entries)
         ids.append(entry.summary.book.id);
     convertBooks(ids, toTraditional);
+}
+
+void ShelfPage::toggleScriptConversion()
+{
+    // “按一下切换一下”：统计当前列表（标题 + 作者）转繁 / 转简分别会改动多少处，
+    // 哪边改动多说明当前以另一侧为主，就直接切换过去；无需菜单、无需确认
+    int tradChanges = 0;
+    int simpChanges = 0;
+    for (const ShelfEntry &entry : m_entries) {
+        const Book &book = entry.summary.book;
+        const QString combined = book.title + QLatin1Char('\n') + book.author;
+        if (MetadataTools::toTraditional(combined) != combined)
+            ++tradChanges;
+        if (MetadataTools::toSimplified(combined) != combined)
+            ++simpChanges;
+    }
+    bool toTraditional = true;
+    if (tradChanges == 0 && simpChanges == 0) {
+        emit messageRequested(QStringLiteral("当前列表没有可转换的汉字"));
+        return;
+    }
+    if (simpChanges > tradChanges)
+        toTraditional = false;
+    convertVisibleTitles(toTraditional);
 }
 
 void ShelfPage::convertSelectedTitles(bool toTraditional)

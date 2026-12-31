@@ -87,7 +87,6 @@ private:
     void startImport(const QStringList &paths);
     void showSortMenu(const QPoint &globalPos);
     void showFilterMenu(const QPoint &globalPos);
-    void showConvertScriptMenu(const QPoint &globalPos);   // 书架「简繁」：选繁体 / 简体后直接转换，不弹确认框
     void showWantReadMenu(const QPoint &globalPos);
     void syncShelfToolState();
     void showToast(const QString &text, int durationMs = 4200);
@@ -108,6 +107,7 @@ private:
     SettingsPage *m_settingsPage = nullptr;
     BookDetailPage *m_detail = nullptr;
     int m_currentPage = 0;
+    bool m_shelfDirty = false;   // 简介页 / 阅读窗口改过书库数据才在切回书架时重查，避免每次切页重建卡片闪烁
 
     ImportQueue *m_importQueue = nullptr;
     bool m_importRunning = false;
@@ -116,4 +116,5 @@ private:
 
     QLabel *m_toast = nullptr;
     QTimer *m_toastTimer = nullptr;
+    QString m_toastPlain;   // Toast 的纯文本（用于按字体宽度精确计算气泡大小）
 };
