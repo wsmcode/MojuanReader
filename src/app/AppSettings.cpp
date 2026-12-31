@@ -10,6 +10,7 @@ const QString kTheme = QStringLiteral("appearance/theme");
 const QString kAccent = QStringLiteral("appearance/accent");
 const QString kUiFontSize = QStringLiteral("appearance/fontSize");
 const QString kStartupPage = QStringLiteral("startup/page");
+const QString kLastPage = QStringLiteral("ui/lastPage");
 const QString kBookDetailMode = QStringLiteral("ui/bookDetailMode");
 const QString kComicTagPool = QStringLiteral("ui/tagPoolComic");
 const QString kNovelTagPool = QStringLiteral("ui/tagPoolNovel");
@@ -176,6 +177,30 @@ void AppSettings::setStartupPage(const QString &page)
 }
 
 // ---- 界面：简介页展示方式 ----
+
+QString AppSettings::lastPage() const
+{
+    const QString v = m_settings->value(kLastPage, QStringLiteral("reading")).toString().trimmed();
+    if (v == QLatin1String("reading") || v == QLatin1String("shelf") || v == QLatin1String("settings"))
+        return v;
+    return QStringLiteral("reading");
+}
+
+void AppSettings::setLastPage(const QString &page)
+{
+    const QString clean = page.trimmed();
+    if (clean == QLatin1String("reading") || clean == QLatin1String("shelf") || clean == QLatin1String("settings"))
+        setRawIfChanged(kLastPage, clean);
+    else
+        setRawIfChanged(kLastPage, QStringLiteral("reading"));
+}
+
+void AppSettings::resetAll()
+{
+    m_settings->clear();
+    m_settings->sync();
+    emit changed(QString());
+}
 
 QString AppSettings::bookDetailMode() const
 {

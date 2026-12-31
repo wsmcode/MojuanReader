@@ -132,7 +132,18 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     // 右上角对齐：
     // 页面栈铺满整个右侧（从卡片最顶部开始，内容从毛玻璃下面穿过）
     // 工具栏浮在页面栈上方，顶部贴着标题栏下沿
-    showPage(0);
+    // 启动页按「设置 → 通用 → 启动时打开」决定：reading / shelf / last（上次停留的主页面）
+    int startPage = 0;
+    if (m_settings) {
+        const QString sp = m_settings->startupPage();
+        if (sp == QLatin1String("shelf")) {
+            startPage = 1;
+        } else if (sp == QLatin1String("last")) {
+            const QString last = m_settings->lastPage();
+            startPage = last == QLatin1String("shelf") ? 1 : last == QLatin1String("settings") ? 2 : 0;
+        }
+    }
+    showPage(startPage);
 }
 
 AppShell::~AppShell()
@@ -574,6 +585,16 @@ QPushButton#SettingsNav:checked {
     font-weight: 600;
 }
 QFrame#SettingLine { background: #eeeae0; border: none; }
+QPushButton#DangerBtn {
+    border: 1px solid #e5c4bd;
+    background: #fbfaf6;
+    color: #a8443a;
+    border-radius: 7px;
+    padding: 0 14px;
+    font-size: 12px;
+}
+QPushButton#DangerBtn:hover { background: #f7e9e6; color: #8e352c; }
+QPushButton#DangerBtn:pressed { background: #f0dcd8; }
 
 /* ---------- 溢出菜单 ---------- */
 QMenu {
@@ -605,6 +626,12 @@ void AppShell::showPage(int index)
     m_stack->setCurrentIndex(index);
     m_sideBar->setCurrentIndex(index);
     m_topBar->setPage(index);
+    if (m_settings) {
+        // 记住上次停留的主页面，给「启动时打开 = 上次停留的页面」用（简介页不算）
+        m_settings->setLastPage(index == 1 ? QStringLiteral("shelf")
+                                           : index == 2 ? QStringLiteral("settings")
+                                                        : QStringLiteral("reading"));
+    }
     if (index == 0) {
         // 阅读页每次切回来都重查真实进度 / 待读 / 历史 / 统计；从简介返回时保留滚动位置
         if (fromDetail)

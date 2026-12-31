@@ -54,6 +54,7 @@ public:
     QVariant rawValue(const QString &key, const QVariant &defaultValue = QVariant()) const;
     void remove(const QString &key);
     void sync();
+    void resetAll();                             // 测试用：清空全部应用设置并回到默认（不动书库里的书 / 进度 / 历史）
 
     // ---- 外观 ----
     QString theme() const;                       // 默认 "paper"
@@ -66,6 +67,8 @@ public:
     // ---- 启动 ----
     QString startupPage() const;                 // 默认 "reading"，可选 reading / shelf / last
     void setStartupPage(const QString &page);
+    QString lastPage() const;                    // 上次停留的主页面：reading / shelf / settings（启动时打开 = "last" 时用）
+    void setLastPage(const QString &page);
 
     // ---- 界面：简介页展示方式 ----
     // 默认 "page"（当前页），可选 page / popup / sidebar。
