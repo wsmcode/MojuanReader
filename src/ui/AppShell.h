@@ -87,7 +87,7 @@ private:
     void startImport(const QStringList &paths);
     void showSortMenu(const QPoint &globalPos);
     void showFilterMenu(const QPoint &globalPos);
-    void showSmartToolsMenu(const QPoint &globalPos);   // 书架“整理”：简繁转换 / 自动补全元数据
+    void showConvertScriptMenu(const QPoint &globalPos);   // 书架「简繁」：选繁体 / 简体后直接转换，不弹确认框
     void showWantReadMenu(const QPoint &globalPos);
     void syncShelfToolState();
     void showToast(const QString &text, int durationMs = 4200);

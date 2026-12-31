@@ -70,6 +70,9 @@ private:
     void leaveEditMode();
     void saveChanges();
     void changeCover();
+    void autofillMetadataFromFilename();   // 按原始文件名补全标题 / 作者 / 出版年份（只补空字段）
+    void useRawFilename();                 // 编辑态：把标题输入框换成完整原始文件名，供手动改回
+    QString rawFilenameStem() const;       // 当前书文件记录的原始文件名（不带扩展名）
     void setFavoriteLevel(int level);
     void toggleReadingList();
     void toggleAddPanel();
@@ -111,9 +114,12 @@ private:
 
     // 简介卡片：只读视图 / 编辑视图
     QPushButton *m_editBtn = nullptr;
+    QPushButton *m_autofillMetaBtn = nullptr;   // 按文件名补全元数据（直接生效，不弹窗）
     QWidget *m_readView = nullptr;
     QLabel *m_descDisplay = nullptr;
     QWidget *m_editView = nullptr;
+    QLabel *m_rawNameHint = nullptr;            // 编辑态：显示原始文件名
+    QPushButton *m_useRawNameBtn = nullptr;     // 编辑态：把原始文件名填进标题框
     QLineEdit *m_titleEdit = nullptr;
     QLineEdit *m_authorEdit = nullptr;
     QLineEdit *m_publishedEdit = nullptr;
@@ -127,6 +133,7 @@ private:
     QLabel *m_infoCount = nullptr;
     QLabel *m_infoSize = nullptr;
     QLabel *m_infoAdded = nullptr;
+    QLabel *m_infoRawName = nullptr;
     QLabel *m_infoPath = nullptr;
 
     // 标签区：默认只显示已选标签；点「添加」才展开常用小池面板

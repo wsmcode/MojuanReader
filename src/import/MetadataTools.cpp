@@ -1,5 +1,6 @@
 #include "MetadataTools.h"
 
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QStringList>
 
@@ -223,6 +224,16 @@ QString toTraditional(const QString &text)
 #else
     return text;
 #endif
+}
+
+QString rawStemFromPath(const QString &path, bool treatAsFolder)
+{
+    const QString clean = path.trimmed();
+    if (clean.isEmpty())
+        return QString();
+    const QFileInfo info(clean);
+    const QString name = (treatAsFolder || info.isDir()) ? info.fileName() : info.completeBaseName();
+    return normalizeSpaces(name);
 }
 
 FilenameInfo parseFilenameStem(const QString &stem)

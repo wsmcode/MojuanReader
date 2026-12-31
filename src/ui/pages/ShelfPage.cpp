@@ -311,7 +311,7 @@ protected:
     }
 };
 
-/** 可点击 / 可右键的卡片容器（网格与列表共用） */
+/** 可点击 / 可右键的卡片容器（网格与列表共用）；批量编辑模式下右上角出现勾选圆点 */
 class BookCard : public QFrame
 {
     Q_OBJECT
@@ -322,13 +322,50 @@ public:
         setObjectName(QStringLiteral("ShelfCard"));
         setAttribute(Qt::WA_Hover, true);
         setCursor(Qt::PointingHandCursor);
+        m_checkDot = new QLabel(this);
+        m_checkDot->setAlignment(Qt::AlignCenter);
+        m_checkDot->setFixedSize(22, 22);
+        m_checkDot->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        m_checkDot->hide();
     }
+
+    qint64 bookId() const { return m_bookId; }
+
+    void setCheckable(bool on)
+    {
+        m_checkable = on;
+        m_checkDot->setVisible(on);
+        if (on) {
+            m_checkDot->raise();
+            positionCheckDot();
+        }
+        updateCheckDot();
+        update();
+    }
+
+    void setChecked(bool on)
+    {
+        if (m_checked == on)
+            return;
+        m_checked = on;
+        updateCheckDot();
+        update();
+    }
+
+    bool isChecked() const { return m_checked; }
 
 signals:
     void activated(qint64 bookId);
+    void toggled(qint64 bookId);
     void menuRequested(qint64 bookId, const QPoint &globalPos);
 
 protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QFrame::resizeEvent(event);
+        positionCheckDot();
+    }
+
     void enterEvent(QEnterEvent *event) override
     {
         m_hovered = true;
@@ -356,30 +393,71 @@ protected:
         // 子控件留透明洞时局部重绘会把桌面漏出来（悬停时卡片右缘会出现 1px 黑线）。
         QPainter p(this);
         p.fillRect(rect(), Theme::kPaper);
-        if (!m_hovered)
+        if (!m_hovered && !(m_checkable && m_checked))
             return;
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(28, 26, 21, 10));
-        p.drawRoundedRect(rect(), 8, 8);
+        if (m_checkable && m_checked) {
+            // 选中态：淡赭石底 + 描边，和主题的菜单选中色一致
+            p.setPen(QPen(QColor(0x9a, 0x5f, 0x2f, 150), 1));
+            p.setBrush(QColor(0x9a, 0x5f, 0x2f, 22));
+            p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+        } else {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(28, 26, 21, 10));
+            p.drawRoundedRect(rect(), 8, 8);
+        }
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
-        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
-            emit activated(m_bookId);
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint())) {
+            if (m_checkable)
+                emit toggled(m_bookId);
+            else
+                emit activated(m_bookId);
+        }
         QFrame::mouseReleaseEvent(event);
     }
 
     void contextMenuEvent(QContextMenuEvent *event) override
     {
+        if (m_checkable) {
+            event->accept();
+            return;
+        }
         emit menuRequested(m_bookId, event->globalPos());
         event->accept();
     }
 
 private:
+    void positionCheckDot()
+    {
+        if (m_checkDot)
+            m_checkDot->move(10, 10);
+    }
+
+    void updateCheckDot()
+    {
+        if (!m_checkDot)
+            return;
+        if (m_checked) {
+            m_checkDot->setText(QStringLiteral("✓"));
+            m_checkDot->setStyleSheet(QStringLiteral(
+                "QLabel { background: #9a5f2f; color: #fbfaf6; border: 1px solid #9a5f2f;"
+                "border-radius: 11px; font-size: 13px; font-weight: 700; }"));
+        } else {
+            m_checkDot->setText(QString());
+            m_checkDot->setStyleSheet(QStringLiteral(
+                "QLabel { background: rgba(251,250,246,0.94); color: #fbfaf6; border: 1px solid #b9ad9c;"
+                "border-radius: 11px; font-size: 13px; font-weight: 700; }"));
+        }
+    }
+
     qint64 m_bookId = 0;
     bool m_hovered = false;
+    bool m_checkable = false;
+    bool m_checked = false;
+    QLabel *m_checkDot = nullptr;
 };
 
 void makeMouseTransparent(QWidget *w)
@@ -469,6 +547,10 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     header->addWidget(chips, 0, Qt::AlignVCenter);
     lay->addLayout(header);
 
+    // 批量编辑操作栏（默认隐藏，点工具栏「批量编辑」后出现在标题下方）
+    buildBatchBar(inner);
+    lay->addWidget(m_batchBar);
+
     // 卡片区 + 书架导航侧栏（支持左 / 右 / 下停靠，可收起成竖条）
     m_bodyLayout = new QBoxLayout(QBoxLayout::LeftToRight);
     m_bodyLayout->setSpacing(18);
@@ -491,6 +573,122 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     applySidebarLayout();   // 卡片在左、侧栏固定在右侧
 
     reload();
+}
+
+void ShelfPage::buildBatchBar(QWidget *parent)
+{
+    m_batchBar = new QFrame(parent);
+    m_batchBar->setObjectName(QStringLiteral("Card"));
+    auto *bl = new QHBoxLayout(m_batchBar);
+    bl->setContentsMargins(14, 8, 14, 8);
+    bl->setSpacing(8);
+
+    m_batchCountLabel = new QLabel(QStringLiteral("已选 0 本"), m_batchBar);
+    m_batchCountLabel->setStyleSheet(QStringLiteral("color: #865127; font-size: 12px; font-weight: 600;"));
+    bl->addWidget(m_batchCountLabel);
+    auto *hint = new QLabel(QStringLiteral("点卡片勾选，可多选"), m_batchBar);
+    hint->setObjectName(QStringLiteral("SectionHint"));
+    bl->addWidget(hint);
+    bl->addStretch(1);
+
+    auto makeBtn = [this, bl](const QString &text, const QString &tip) {
+        auto *btn = new QPushButton(text, m_batchBar);
+        btn->setObjectName(QStringLiteral("GhostBtn"));
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setFixedHeight(28);
+        btn->setToolTip(tip);
+        bl->addWidget(btn);
+        return btn;
+    };
+
+    QPushButton *selectAllBtn = makeBtn(QStringLiteral("全选"), QStringLiteral("勾选当前列表里的全部书"));
+    QPushButton *clearBtn = makeBtn(QStringLiteral("清空"), QStringLiteral("取消全部勾选"));
+    connect(selectAllBtn, &QPushButton::clicked, this, &ShelfPage::selectAllBatch);
+    connect(clearBtn, &QPushButton::clicked, this, &ShelfPage::clearBatchSelection);
+    m_batchSelectButtons = { selectAllBtn, clearBtn };
+
+    QPushButton *toTradBtn = makeBtn(QStringLiteral("转为繁体"), QStringLiteral("把勾选书的标题与作者转为繁体"));
+    QPushButton *toSimpBtn = makeBtn(QStringLiteral("转为简体"), QStringLiteral("把勾选书的标题与作者转为简体"));
+    connect(toTradBtn, &QPushButton::clicked, this, [this] { convertSelectedTitles(true); });
+    connect(toSimpBtn, &QPushButton::clicked, this, [this] { convertSelectedTitles(false); });
+    m_batchSelectionButtons = { toTradBtn, toSimpBtn };
+
+    QPushButton *doneBtn = makeBtn(QStringLiteral("完成"), QStringLiteral("退出批量编辑"));
+    doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
+    connect(doneBtn, &QPushButton::clicked, this, [this] { setBatchMode(false); });
+
+    m_batchBar->hide();
+    refreshBatchBar();
+}
+
+void ShelfPage::setBatchMode(bool enabled)
+{
+    if (m_batchMode == enabled)
+        return;
+    m_batchMode = enabled;
+    if (!enabled)
+        m_batchSelected.clear();
+    if (m_batchBar)
+        m_batchBar->setVisible(enabled);
+    refreshBatchBar();
+    refreshCardsBatchState();
+    emit batchModeChanged(enabled);
+}
+
+void ShelfPage::toggleBatchSelection(qint64 bookId)
+{
+    if (!m_batchMode)
+        return;
+    if (m_batchSelected.contains(bookId))
+        m_batchSelected.remove(bookId);
+    else
+        m_batchSelected.insert(bookId);
+    refreshBatchBar();
+    refreshCardsBatchState();
+}
+
+void ShelfPage::selectAllBatch()
+{
+    if (!m_batchMode)
+        return;
+    for (const ShelfEntry &entry : m_entries)
+        m_batchSelected.insert(entry.summary.book.id);
+    refreshBatchBar();
+    refreshCardsBatchState();
+}
+
+void ShelfPage::clearBatchSelection()
+{
+    if (!m_batchMode)
+        return;
+    m_batchSelected.clear();
+    refreshBatchBar();
+    refreshCardsBatchState();
+}
+
+void ShelfPage::refreshBatchBar()
+{
+    if (!m_batchBar || !m_batchCountLabel)
+        return;
+    m_batchCountLabel->setText(QStringLiteral("已选 %1 本").arg(m_batchSelected.size()));
+    const bool hasSelection = !m_batchSelected.isEmpty();
+    for (QPushButton *btn : m_batchSelectionButtons)
+        btn->setEnabled(hasSelection);
+    for (QPushButton *btn : m_batchSelectButtons)
+        btn->setEnabled(!m_entries.isEmpty());
+    m_batchBar->adjustSize();
+}
+
+void ShelfPage::refreshCardsBatchState()
+{
+    if (!m_cardsHost)
+        return;
+    const QList<BookCard *> cards = m_cardsHost->findChildren<BookCard *>();
+    for (BookCard *card : cards) {
+        card->setCheckable(m_batchMode);
+        card->setChecked(m_batchMode && m_batchSelected.contains(card->bookId()));
+    }
 }
 
 const ShelfPage::ShelfEntry *ShelfPage::findEntry(qint64 bookId) const
@@ -1260,6 +1458,8 @@ void ShelfPage::reload()
         delete item;
     }
     m_entries.clear();
+    m_batchSelected.clear();
+    refreshBatchBar();
 
     if (!m_database || !m_database->isOpen()) {
         m_subLabel->setText(QStringLiteral("书库未打开"));
@@ -1403,7 +1603,12 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
         cl->addWidget(meta);
 
         connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
+        connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
         connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+        if (m_batchMode) {
+            card->setCheckable(true);
+            card->setChecked(m_batchSelected.contains(book.id));
+        }
         grid->addWidget(card, i / kGridColumns, i % kGridColumns);
     }
     return host;
@@ -1463,7 +1668,12 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
         row->addWidget(badge, 0, Qt::AlignVCenter);
 
         connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
+        connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
         connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+        if (m_batchMode) {
+            card->setCheckable(true);
+            card->setChecked(m_batchSelected.contains(book.id));
+        }
         list->addWidget(card);
     }
     return host;
@@ -1742,12 +1952,38 @@ void ShelfPage::revealInFolder(qint64 bookId)
 
 void ShelfPage::convertVisibleTitles(bool toTraditional)
 {
+    QList<qint64> ids;
+    ids.reserve(m_entries.size());
+    for (const ShelfEntry &entry : m_entries)
+        ids.append(entry.summary.book.id);
+    convertBooks(ids, toTraditional);
+}
+
+void ShelfPage::convertSelectedTitles(bool toTraditional)
+{
+    if (m_batchSelected.isEmpty()) {
+        emit messageRequested(QStringLiteral("先点卡片勾选要转换的书"));
+        return;
+    }
+    convertBooks(m_batchSelected.values(), toTraditional);
+}
+
+void ShelfPage::convertBooks(const QList<qint64> &bookIds, bool toTraditional)
+{
     if (!m_database || !m_database->isOpen())
         return;
+    if (bookIds.isEmpty()) {
+        emit messageRequested(QStringLiteral("当前列表没有可转换的书"));
+        return;
+    }
+    const QString target = toTraditional ? QStringLiteral("繁体") : QStringLiteral("简体");
     BookDao dao(*m_database);
-    QList<Book> pending;
-    for (const ShelfEntry &entry : m_entries) {
-        const std::optional<Book> found = dao.findById(entry.summary.book.id);
+    int changed = 0;
+    int failed = 0;
+    bool wroteAny = false;
+    QString firstError;
+    for (qint64 id : bookIds) {
+        const std::optional<Book> found = dao.findById(id);
         if (!found)
             continue;
         Book book = *found;
@@ -1755,152 +1991,29 @@ void ShelfPage::convertVisibleTitles(bool toTraditional)
                                                : MetadataTools::toSimplified(book.title);
         const QString newAuthor = toTraditional ? MetadataTools::toTraditional(book.author)
                                                 : MetadataTools::toSimplified(book.author);
-        if (newTitle != book.title || newAuthor != book.author) {
-            book.title = newTitle;
-            book.author = newAuthor;
-            pending.append(book);
-        }
-    }
-    if (pending.isEmpty()) {
-        emit messageRequested(QStringLiteral("当前列表没有需要转换的书名或作者"));
-        return;
-    }
-
-    const QString target = toTraditional ? QStringLiteral("繁体") : QStringLiteral("简体");
-    QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("简繁转换"));
-    box.setIcon(QMessageBox::Question);
-    box.setText(QStringLiteral("把当前列表的 %1 本书转为%2？").arg(pending.size()).arg(target));
-    box.setInformativeText(QStringLiteral("会转换这些书的标题和作者，原有内容可随时再转回来；简介、标签不受影响。"));
-    QPushButton *okBtn = box.addButton(QStringLiteral("转为%1").arg(target), QMessageBox::AcceptRole);
-    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-    box.setDefaultButton(cancelBtn);
-    box.setStyleSheet(QStringLiteral(R"QSS(
-        QMessageBox { background: #fbfaf6; }
-        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
-        QMessageBox QPushButton {
-            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
-            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
-        }
-        QMessageBox QPushButton:hover { background: #f1eee6; }
-    )QSS"));
-    box.exec();
-    if (box.clickedButton() != okBtn)
-        return;
-
-    int done = 0;
-    QString firstError;
-    for (Book &book : pending) {
+        if (newTitle == book.title && newAuthor == book.author)
+            continue;
+        book.title = newTitle;
+        book.author = newAuthor;
         QString error;
-        if (dao.update(book, &error))
-            ++done;
-        else if (firstError.isEmpty())
-            firstError = error;
-    }
-    reloadKeepingScroll();
-    if (done == pending.size())
-        emit messageRequested(QStringLiteral("已把 %1 本书转为%2").arg(done).arg(target));
-    else
-        emit messageRequested(QStringLiteral("只转换了 %1 / %2 本：%3").arg(done).arg(pending.size()).arg(firstError));
-}
-
-void ShelfPage::autofillVisibleMetadata()
-{
-    if (!m_database || !m_database->isOpen())
-        return;
-    BookDao dao(*m_database);
-
-    struct PendingMeta
-    {
-        Book book;
-        bool author = false;
-        bool publishedOn = false;
-        bool title = false;
-    };
-    QList<PendingMeta> pending;
-    for (const ShelfEntry &entry : m_entries) {
-        if (entry.filePath.trimmed().isEmpty())
-            continue;
-        const QFileInfo fileInfo(entry.filePath);
-        const QString stem = fileInfo.isDir() ? fileInfo.fileName() : fileInfo.completeBaseName();
-        if (stem.trimmed().isEmpty())
-            continue;
-        const MetadataTools::FilenameInfo parsed = MetadataTools::parseFilenameStem(stem);
-        if (parsed.title.trimmed().isEmpty() && parsed.author.isEmpty() && parsed.publishedOn.isEmpty())
-            continue;
-        const std::optional<Book> found = dao.findById(entry.summary.book.id);
-        if (!found)
-            continue;
-        Book book = *found;
-        PendingMeta item;
-        item.book = book;
-        // 只补空字段，不覆盖用户已经填过的作者 / 出版时间
-        if (!parsed.author.isEmpty() && book.author.trimmed().isEmpty()) {
-            item.book.author = parsed.author;
-            item.author = true;
-        }
-        if (!parsed.publishedOn.isEmpty() && book.publishedOn.trimmed().isEmpty()) {
-            item.book.publishedOn = parsed.publishedOn;
-            item.publishedOn = true;
-        }
-        // 标题只在“还是原始文件名”时才清理，避免把用户改过的书名误伤
-        const bool rawTitle = (book.title == stem || book.title == fileInfo.fileName()
-                               || book.title == fileInfo.completeBaseName());
-        if (!parsed.title.isEmpty() && parsed.title != stem && book.title != parsed.title && rawTitle) {
-            item.book.title = parsed.title;
-            item.title = true;
-        }
-        if (item.author || item.publishedOn || item.title)
-            pending.append(item);
-    }
-    if (pending.isEmpty()) {
-        emit messageRequested(QStringLiteral("当前列表没有可按文件名补全的内容（已有元数据不会覆盖）"));
-        return;
-    }
-
-    QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("自动补全元数据"));
-    box.setIcon(QMessageBox::Question);
-    box.setText(QStringLiteral("按文件名整理当前列表的 %1 本书？").arg(pending.size()));
-    box.setInformativeText(QStringLiteral("会从文件名识别作者、出版年份，并清理标题里的作者 / 年份 / [完结] / 卷号等；只补空字段，不覆盖已填内容，也不会改动文件。"));
-    QPushButton *okBtn = box.addButton(QStringLiteral("开始整理"), QMessageBox::AcceptRole);
-    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-    box.setDefaultButton(cancelBtn);
-    box.setStyleSheet(QStringLiteral(R"QSS(
-        QMessageBox { background: #fbfaf6; }
-        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
-        QMessageBox QPushButton {
-            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
-            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
-        }
-        QMessageBox QPushButton:hover { background: #f1eee6; }
-    )QSS"));
-    box.exec();
-    if (box.clickedButton() != okBtn)
-        return;
-
-    int done = 0, authorCount = 0, yearCount = 0, titleCount = 0, failed = 0;
-    QString firstError;
-    for (const PendingMeta &item : pending) {
-        QString error;
-        if (!dao.update(item.book, &error)) {
+        if (dao.update(book, &error)) {
+            ++changed;
+            wroteAny = true;
+        } else {
             ++failed;
             if (firstError.isEmpty())
                 firstError = error;
-            continue;
         }
-        ++done;
-        if (item.author) ++authorCount;
-        if (item.publishedOn) ++yearCount;
-        if (item.title) ++titleCount;
     }
-    reloadKeepingScroll();
-    if (failed == 0) {
-        emit messageRequested(QStringLiteral("已整理 %1 本：补全作者 %2、出版年份 %3、清理标题 %4")
-                              .arg(done).arg(authorCount).arg(yearCount).arg(titleCount));
+    if (wroteAny)
+        reloadKeepingScroll();
+    if (failed > 0) {
+        emit messageRequested(QStringLiteral("转换了 %1 本，%2 本写入失败：%3")
+                              .arg(changed).arg(failed).arg(firstError));
+    } else if (changed == 0) {
+        emit messageRequested(QStringLiteral("已经是%1，无需转换").arg(target));
     } else {
-        emit messageRequested(QStringLiteral("整理了 %1 本，%2 本写入失败：%3")
-                              .arg(done).arg(failed).arg(firstError));
+        emit messageRequested(QStringLiteral("已把 %1 本书转为%2").arg(changed).arg(target));
     }
 }
 

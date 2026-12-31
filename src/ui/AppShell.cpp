@@ -146,16 +146,16 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_sideBar, &SideBar::pageRequested, this, &AppShell::showPage);
     connect(m_sideBar, &SideBar::menuRequested, this, &AppShell::showOverflowMenu);
     connect(m_topBar, &TopBar::toolTriggered, this, &AppShell::onToolTriggered);
-    // 第 14 步 · 智能处理快捷键：Ctrl+T 在书架页打开“整理”菜单（简繁转换 / 自动补全元数据）
+    // 第 14 步 · 简繁转换快捷键：Ctrl+T 打开方向菜单，选定后直接转换（不弹确认框）
     auto *smartShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+T")), this);
     smartShortcut->setContext(Qt::WindowShortcut);
     connect(smartShortcut, &QShortcut::activated, this, [this] {
         if (m_currentPage != 1 || !m_topBar)
             return;
-        QPoint anchor = m_topBar->toolAnchor(QStringLiteral("smart_tools"));
+        QPoint anchor = m_topBar->toolAnchor(QStringLiteral("convert_script"));
         if (anchor.isNull())
             anchor = m_topBar->mapToGlobal(QPoint(260, TopBar::kHeight));
-        showSmartToolsMenu(anchor);
+        showConvertScriptMenu(anchor);
     });
     connect(m_topBar, &TopBar::searchTextChanged, m_shelf, &ShelfPage::setSearchText);
     connect(m_reading, &ReadingPage::bookOpenRequested, this, &AppShell::showBookDetail);
@@ -180,6 +180,7 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
         });
     }
     connect(m_shelf, &ShelfPage::messageRequested, this, [this](const QString &text) { showToast(text); });
+    connect(m_shelf, &ShelfPage::batchModeChanged, this, [this](bool) { syncShelfToolState(); });
     connect(m_shelf, &ShelfPage::importRequested, this, [this] { showImportMenu(QCursor::pos()); });
     connect(m_shelf, &ShelfPage::bookOpenRequested, this, &AppShell::showBookDetail);
     connect(m_detail, &BookDetailPage::backRequested, this, [this] { showPage(1); });
@@ -769,8 +770,13 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
         showFilterMenu(globalPos);
         return;
     }
-    if (id == QLatin1String("smart_tools")) {
-        showSmartToolsMenu(globalPos);
+    if (id == QLatin1String("convert_script")) {
+        showConvertScriptMenu(globalPos);
+        return;
+    }
+    if (id == QLatin1String("batch_edit")) {
+        m_shelf->setBatchMode(!m_shelf->batchMode());
+        syncShelfToolState();
         return;
     }
     if (id == QLatin1String("continue")) {
@@ -784,32 +790,28 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
     }
 }
 
-void AppShell::showSmartToolsMenu(const QPoint &globalPos)
+void AppShell::showConvertScriptMenu(const QPoint &globalPos)
 {
     if (!m_shelf)
         return;
     const int n = m_shelf->visibleEntryCount();
     QMenu menu(this);
     Theme::polishMenu(&menu);
-    QAction *scopeAct = menu.addAction(QStringLiteral("整理当前列表（%1 本）").arg(n));
+    QAction *scopeAct = menu.addAction(QStringLiteral("转换当前列表（%1 本）").arg(n));
     scopeAct->setEnabled(false);
     menu.addSeparator();
-    QAction *toTradAct = menu.addAction(QStringLiteral("标题与作者转为繁体"));
-    QAction *toSimpAct = menu.addAction(QStringLiteral("标题与作者转为简体"));
-    menu.addSeparator();
-    QAction *autofillAct = menu.addAction(QStringLiteral("按文件名自动补全元数据…"));
+    QAction *toTradAct = menu.addAction(QStringLiteral("转为繁体"));
+    QAction *toSimpAct = menu.addAction(QStringLiteral("转为简体"));
     toTradAct->setEnabled(n > 0);
     toSimpAct->setEnabled(n > 0);
-    autofillAct->setEnabled(n > 0);
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
         return;
+    // 选定方向后直接生效，只弹底部 Toast 结果，不再弹确认框
     if (chosen == toTradAct)
         m_shelf->convertVisibleTitles(true);
     else if (chosen == toSimpAct)
         m_shelf->convertVisibleTitles(false);
-    else if (chosen == autofillAct)
-        m_shelf->autofillVisibleMetadata();
 }
 
 void AppShell::syncShelfToolState()
@@ -819,6 +821,7 @@ void AppShell::syncShelfToolState()
     const bool isGrid = m_shelf->viewMode() == ShelfPage::ViewMode::Grid;
     m_topBar->setToolChecked(QStringLiteral("view_grid"), isGrid);
     m_topBar->setToolChecked(QStringLiteral("view_list"), !isGrid);
+    m_topBar->setToolChecked(QStringLiteral("batch_edit"), m_shelf->batchMode());
 }
 
 void AppShell::showImportMenu(const QPoint &globalPos)

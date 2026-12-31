@@ -5,6 +5,7 @@
 #include <QList>
 #include <QPoint>
 #include <QScrollArea>
+#include <QSet>
 #include <QString>
 
 #include <optional>
@@ -78,10 +79,14 @@ public:
     bool hasExtraFilters() const;
     void clearExtraFilters();
 
-    // ---- 第 14 步 · 智能处理 ----
-    int visibleEntryCount() const { return m_entries.size(); }
-    void convertVisibleTitles(bool toTraditional);   // 当前列表标题 + 作者 简繁转换（Ctrl+T 菜单）
-    void autofillVisibleMetadata();                  // 当前列表按文件名自动补全标题 / 作者 / 出版年份
+    // ---- 第 14 步 · 智能处理 / 批量编辑 ----
+    int visibleEntryCount() const { return m_entries.size(); }   // 当前筛选 / 搜索后的列表数量
+    // 简繁转换：直接生效（不弹确认框），范围是当前筛选 / 搜索后的列表
+    void convertVisibleTitles(bool toTraditional);
+    // 批量编辑模式：进入后点击卡片改为勾选，可对选中的书批量转繁 / 转简
+    bool batchMode() const { return m_batchMode; }
+    void setBatchMode(bool enabled);
+    void convertSelectedTitles(bool toTraditional);
 
 public slots:
     void reload();
@@ -98,6 +103,7 @@ signals:
     void bookOpenRequested(qint64 bookId);   // 点击卡片 / 右键“查看简介”时请求打开简介页
     void readRequested(qint64 bookId);       // 右键“开始阅读”时请求打开独立阅读窗口（第 11 步）
     void contentChanged();   // 卡片重建后通知外壳刷新毛玻璃
+    void batchModeChanged(bool enabled);
 
 private:
     QList<ShelfEntry> queryEntries(QString *error) const;
@@ -118,6 +124,13 @@ private:
     void applySidebarGeometry();         // 按收起状态设置侧栏宽度
     void refreshCollapsedBar();          // 收起时的一段竖条快捷按钮
     void updateCoverHeights();           // 按当前列宽统一重算网格封面高度（保持默认封面比例）
+    void convertBooks(const QList<qint64> &bookIds, bool toTraditional);   // 批量简繁核心（直接写库）
+    void toggleBatchSelection(qint64 bookId);
+    void selectAllBatch();
+    void clearBatchSelection();
+    void refreshBatchBar();
+    void refreshCardsBatchState();
+    void buildBatchBar(QWidget *parent);
 
     Database *m_database = nullptr;
     QString m_libraryRoot;
@@ -152,4 +165,12 @@ private:
     QBoxLayout *m_collapsedLayout = nullptr;
     QList<QPushButton *> m_filterChips;
     QList<ShelfEntry> m_entries;
+
+    // 批量编辑（工具栏「批量编辑」按钮进入）
+    bool m_batchMode = false;
+    QSet<qint64> m_batchSelected;
+    QFrame *m_batchBar = nullptr;
+    QLabel *m_batchCountLabel = nullptr;
+    QList<QPushButton *> m_batchSelectionButtons;   // 依赖“已勾选数量”的按钮
+    QList<QPushButton *> m_batchSelectButtons;      // 依赖“列表是否为空”的按钮
 };

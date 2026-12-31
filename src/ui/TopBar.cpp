@@ -34,9 +34,10 @@ QList<ToolDef> toolsForPage(int page)
             { Glyphs::Import, QStringLiteral("导入"), QStringLiteral("import"), true  },
             { Glyphs::Grid,   QStringLiteral("网格"), QStringLiteral("view_grid"), false },
             { Glyphs::List,   QStringLiteral("列表"), QStringLiteral("view_list"), false },
-            { Glyphs::Sort,   QStringLiteral("排序"), QStringLiteral("sort"), false },
-            { Glyphs::Filter, QStringLiteral("筛选"), QStringLiteral("filter"), false },
-            { Glyphs::Edit,   QStringLiteral("整理"), QStringLiteral("smart_tools"), false },
+            { Glyphs::Sort,     QStringLiteral("排序"),     QStringLiteral("sort"), false },
+            { Glyphs::Filter,   QStringLiteral("筛选"),     QStringLiteral("filter"), false },
+            { Glyphs::Language, QStringLiteral("简繁"),     QStringLiteral("convert_script"), false },
+            { Glyphs::Edit,     QStringLiteral("批量编辑"), QStringLiteral("batch_edit"), false },
         };
     }
     if (page == 3) {   // 简介页（当前页模式）：只留“返回书架”
@@ -178,7 +179,8 @@ void TopBar::rebuildTools(int page)
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setFixedHeight(30);
         const QString id = def.id;
-        if (id == QLatin1String("view_grid") || id == QLatin1String("view_list")) {
+        if (id == QLatin1String("view_grid") || id == QLatin1String("view_list")
+                || id == QLatin1String("batch_edit")) {
             btn->setCheckable(true);
         }
         m_toolButtons.insert(id, btn);

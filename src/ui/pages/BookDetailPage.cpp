@@ -16,6 +16,7 @@
 #include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
 #include "data/TagCatalog.h"
+#include "import/MetadataTools.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -476,6 +477,14 @@ void BookDetailPage::buildUi()
     introHead->setSpacing(8);
     introHead->addWidget(makeLabel(QStringLiteral("简介"), QStringLiteral("SectionTitle"), introCard));
     introHead->addStretch(1);
+    m_autofillMetaBtn = new QPushButton(QStringLiteral("按文件名补全"), introCard);
+    m_autofillMetaBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_autofillMetaBtn->setCursor(Qt::PointingHandCursor);
+    m_autofillMetaBtn->setFocusPolicy(Qt::NoFocus);
+    m_autofillMetaBtn->setFixedHeight(30);
+    m_autofillMetaBtn->setToolTip(QStringLiteral("从原始文件名识别作者 / 出版年份，并清理标题里的作者、年份、[完结]、卷号等噪声；只补空字段，可随时用原始文件名改回"));
+    connect(m_autofillMetaBtn, &QPushButton::clicked, this, &BookDetailPage::autofillMetadataFromFilename);
+    introHead->addWidget(m_autofillMetaBtn);
     m_editBtn = new QPushButton(QStringLiteral(" 编辑"), introCard);
     m_editBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_editBtn->setIcon(Glyphs::makeIcon(Glyphs::Edit, Theme::kInkSoft, 12));
@@ -509,6 +518,22 @@ void BookDetailPage::buildUi()
     fl->addWidget(makeLabel(QStringLiteral("正在编辑：修改后点「保存修改」，点「取消」放弃本次改动"),
                             QStringLiteral("SectionHint"), m_editView));
     fl->addSpacing(2);
+
+    // 原始文件名：补全有误或被部分清理时，可一键填回标题框再手动改完整
+    auto *rawRow = new QHBoxLayout;
+    rawRow->setSpacing(8);
+    m_rawNameHint = makeLabel(QString(), QStringLiteral("SectionHint"), m_editView);
+    m_rawNameHint->setWordWrap(true);
+    m_rawNameHint->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    rawRow->addWidget(m_rawNameHint, 1);
+    m_useRawNameBtn = new QPushButton(QStringLiteral("用原始文件名"), m_editView);
+    m_useRawNameBtn->setObjectName(QStringLiteral("TextLinkBtn"));
+    m_useRawNameBtn->setCursor(Qt::PointingHandCursor);
+    m_useRawNameBtn->setFocusPolicy(Qt::NoFocus);
+    m_useRawNameBtn->setToolTip(QStringLiteral("把完整原始文件名填进标题框，可继续手动修改后保存"));
+    connect(m_useRawNameBtn, &QPushButton::clicked, this, &BookDetailPage::useRawFilename);
+    rawRow->addWidget(m_useRawNameBtn, 0, Qt::AlignVCenter);
+    fl->addLayout(rawRow);
 
     fl->addWidget(makeLabel(QStringLiteral("标题"), QStringLiteral("FieldLabel"), m_editView));
     m_titleEdit = new QLineEdit(m_editView);
@@ -595,13 +620,15 @@ void BookDetailPage::buildUi()
     m_infoCount = makeLabel(QString(), QStringLiteral("InfoValue"), infoCard);
     m_infoSize = makeLabel(QString(), QStringLiteral("InfoValue"), infoCard);
     m_infoAdded = makeLabel(QString(), QStringLiteral("InfoValue"), infoCard);
+    m_infoRawName = makeLabel(QString(), QStringLiteral("InfoValue"), infoCard);
     m_infoPath = makeLabel(QString(), QStringLiteral("PathValue"), infoCard);
     addInfoRow(0, QStringLiteral("类型"), m_infoType);
     addInfoRow(1, QStringLiteral("格式"), m_infoFormat);
     addInfoRow(2, QStringLiteral("页数 / 章节"), m_infoCount);
     addInfoRow(3, QStringLiteral("大小"), m_infoSize);
     addInfoRow(4, QStringLiteral("导入时间"), m_infoAdded);
-    addInfoRow(5, QStringLiteral("文件路径"), m_infoPath);
+    addInfoRow(5, QStringLiteral("原始文件名"), m_infoRawName);
+    addInfoRow(6, QStringLiteral("文件路径"), m_infoPath);
     il->addLayout(grid);
     il->addStretch(1);
 
@@ -845,6 +872,7 @@ void BookDetailPage::refreshFileInfo()
 
     if (m_files.isEmpty()) {
         m_infoFormat->setText(QStringLiteral("—"));
+        m_infoRawName->setText(QStringLiteral("—"));
         m_infoPath->setText(QStringLiteral("—"));
         m_infoPath->setToolTip(QString());
     } else {
@@ -852,10 +880,15 @@ void BookDetailPage::refreshFileInfo()
         if (m_files.size() > 1)
             fmt += QStringLiteral("（共 %1 个文件）").arg(m_files.size());
         m_infoFormat->setText(fmt);
+        const QString rawName = rawFilenameStem();
+        m_infoRawName->setText(rawName.isEmpty() ? QStringLiteral("—") : rawName);
+        m_infoRawName->setToolTip(rawName);
         const QString native = QDir::toNativeSeparators(m_files.first().path);
         m_infoPath->setText(native);
         m_infoPath->setToolTip(native);
     }
+    if (m_autofillMetaBtn)
+        m_autofillMetaBtn->setVisible(!rawFilenameStem().isEmpty());
 
     const QList<Chapter> chapters = m_database ? ChapterDao(*m_database).listByBook(m_bookId)
                                                : QList<Chapter>();
@@ -1099,9 +1132,75 @@ void BookDetailPage::enterEditMode()
     }
     m_readView->hide();
     m_editBtn->hide();
+    const QString raw = rawFilenameStem();
+    if (m_rawNameHint)
+        m_rawNameHint->setText(raw.isEmpty() ? QStringLiteral("没有可用的原始文件名")
+                                             : QStringLiteral("原始文件名：%1").arg(raw));
+    if (m_useRawNameBtn)
+        m_useRawNameBtn->setVisible(!raw.isEmpty());
     m_editView->show();
     m_titleEdit->setFocus(Qt::OtherFocusReason);
     m_titleEdit->selectAll();
+}
+
+QString BookDetailPage::rawFilenameStem() const
+{
+    if (m_files.isEmpty())
+        return QString();
+    const BookFile &file = m_files.first();
+    return MetadataTools::rawStemFromPath(file.path, file.kind == FileKind::Folder);
+}
+
+void BookDetailPage::useRawFilename()
+{
+    const QString raw = rawFilenameStem();
+    if (raw.isEmpty() || !m_titleEdit)
+        return;
+    m_titleEdit->setText(raw);
+    m_titleEdit->setFocus(Qt::OtherFocusReason);
+    m_titleEdit->setCursorPosition(raw.size());
+}
+
+void BookDetailPage::autofillMetadataFromFilename()
+{
+    if (!m_book || m_bookId <= 0 || !m_database || !m_database->isOpen())
+        return;
+    const QString raw = rawFilenameStem();
+    if (raw.isEmpty()) {
+        emit messageRequested(QStringLiteral("没有可用的原始文件名，无法补全"));
+        return;
+    }
+    const MetadataTools::FilenameInfo parsed = MetadataTools::parseFilenameStem(raw);
+    Book updated = *m_book;
+    bool changed = false;
+    // 只补空字段，不覆盖用户已经填过的作者 / 出版时间
+    if (!parsed.author.isEmpty() && updated.author.trimmed().isEmpty()) {
+        updated.author = parsed.author;
+        changed = true;
+    }
+    if (!parsed.publishedOn.isEmpty() && updated.publishedOn.trimmed().isEmpty()) {
+        updated.publishedOn = parsed.publishedOn;
+        changed = true;
+    }
+    // 标题仍是原始文件名（或已是解析后的标题）时才采用解析结果；用户改过的标题不动
+    const QString curTitle = updated.title.trimmed();
+    if (!parsed.title.isEmpty() && parsed.title != raw && curTitle == raw) {
+        updated.title = parsed.title;
+        changed = true;
+    }
+    if (!changed) {
+        emit messageRequested(QStringLiteral("没有可补全的字段（已填内容不会覆盖）"));
+        return;
+    }
+    QString error;
+    if (!BookDao(*m_database).update(updated, &error)) {
+        emit messageRequested(QStringLiteral("补全失败：%1").arg(error));
+        return;
+    }
+    *m_book = updated;
+    refreshHeader();
+    emit bookChanged(m_bookId);
+    emit messageRequested(QStringLiteral("已按文件名补全元数据（可用「编辑 → 用原始文件名」改回）"));
 }
 
 void BookDetailPage::leaveEditMode()

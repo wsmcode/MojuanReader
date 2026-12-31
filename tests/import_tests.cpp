@@ -330,6 +330,14 @@ void ImportTests::metadataToolsAndImportAutofill()
              QStringLiteral("海贼王 进击的巨人"));
 #endif
 
+    // 原始文件名提取（简介页改回 / 补全用）
+    QCOMPARE(MetadataTools::rawStemFromPath(QStringLiteral("C:/lib/files/abc/[谏山创] 进击的巨人 (2013).cbz")),
+             QStringLiteral("[谏山创] 进击的巨人 (2013)"));
+    QCOMPARE(MetadataTools::rawStemFromPath(QStringLiteral("C:/lib/files/abc/[谏山创] 进击的巨人 (2013)"), true),
+             QStringLiteral("[谏山创] 进击的巨人 (2013)"));
+    QCOMPARE(MetadataTools::rawStemFromPath(QStringLiteral("C:/lib/files/abc/某小说 [作者：张三].txt")),
+             QStringLiteral("某小说 [作者：张三]"));
+
     // 文件名解析
     {
         const MetadataTools::FilenameInfo a = MetadataTools::parseFilenameStem(
