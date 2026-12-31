@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QColor>
+#include <QMenu>
+#include <QString>
 
 /**
  * 全局配色（纸白 + 墨色 + 赭石棕）：
@@ -26,5 +28,60 @@ inline const QColor kAccentDeep(0x86, 0x51, 0x27);   // 赭石棕加深（hover 
 inline const QColor kAccentSoft(0xf0, 0xe4, 0xd5);   // 淡赭石（选中底、标签底）
 
 inline const QColor kGlassTint(0xf1, 0xef, 0xe8, 165); // 毛玻璃蒙层：纸白 + 约 65% 不透明度
+
+/**
+ * 所有弹出菜单（工具栏 / 右键 / 设置页下拉）共用这一套纸白圆角样式。
+ * QMenu 是独立顶层 Popup 窗口，不继承主窗口 QSS；要真正裁出圆角还必须：
+ *  - FramelessWindowHint + NoDropShadowWindowHint
+ *  - WA_TranslucentBackground（圆角外的区域变透明，而不是露出黑色方角）
+ * 统一走 polishMenu()，避免每个页面各写一份慢慢跑偏。
+ */
+inline QString menuStyle()
+{
+    return QStringLiteral(R"QSS(
+        QMenu {
+            background-color: #fbfaf6;
+            border: 1px solid #ded7c8;
+            border-radius: 10px;
+            padding: 6px;
+            color: #2a2721;
+            font-family: "Microsoft YaHei UI";
+            font-size: 12px;
+        }
+        QMenu::item {
+            padding: 8px 30px 8px 12px;
+            margin: 1px 3px;
+            border-radius: 6px;
+            background: transparent;
+        }
+        QMenu::item:selected {
+            background-color: #f0e4d5;
+            color: #6f4724;
+        }
+        QMenu::item:disabled {
+            color: #a39b8c;
+            background: transparent;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #ebe6da;
+            margin: 6px 9px;
+        }
+        QMenu::right-arrow {
+            image: none;
+            width: 0px;
+            height: 0px;
+        }
+    )QSS");
+}
+
+inline void polishMenu(QMenu *menu)
+{
+    if (!menu)
+        return;
+    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    menu->setAttribute(Qt::WA_TranslucentBackground, true);
+    menu->setStyleSheet(menuStyle());
+}
 
 } // namespace Theme

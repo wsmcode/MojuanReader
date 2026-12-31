@@ -471,6 +471,11 @@ QFrame#Card {
     border: 1px solid #e1dcd0;
     border-radius: 8px;
 }
+QFrame#ShelfSidebar {
+    background: #f7f4ee;
+    border: 1px solid #ebe5d8;
+    border-radius: 10px;
+}
 
 /* ---------- 类型角标：小说用淡赭石强调，漫画用中性纸色 ---------- */
 QLabel#TypeBadge {
@@ -780,7 +785,7 @@ void AppShell::showImportMenu(const QPoint &globalPos)
     }
 
     QMenu menu(this);
-    menu.setStyleSheet(paperMenuStyle());
+    Theme::polishMenu(&menu);
     QAction *filesAct = menu.addAction(QStringLiteral("导入文件（漫画 CBZ / CBR / ZIP / RAR / 7Z、小说 TXT）…"));
     QAction *folderAct = menu.addAction(QStringLiteral("导入文件夹…"));
     QAction *chosen = menu.exec(globalPos);
@@ -867,7 +872,7 @@ void AppShell::showSortMenu(const QPoint &globalPos)
     if (!m_shelf)
         return;
     QMenu menu(this);
-    menu.setStyleSheet(paperMenuStyle());
+    Theme::polishMenu(&menu);
     auto *group = new QActionGroup(&menu);
     group->setExclusive(true);
 
@@ -902,7 +907,7 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     if (!m_shelf)
         return;
     QMenu menu(this);
-    menu.setStyleSheet(paperMenuStyle());
+    Theme::polishMenu(&menu);
     menu.setMinimumWidth(250);
 
     auto addSection = [&menu](const QString &text) {
@@ -957,8 +962,9 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     menu.addSeparator();
 
     // ---- 标签（多选 + AND/OR） ----
-    QMenu *tagMenu = menu.addMenu(QStringLiteral("标签筛选"));
-    tagMenu->setStyleSheet(paperMenuStyle());
+    QMenu *tagMenu = menu.addMenu(QStringLiteral("标签筛选  ›"));
+    tagMenu->setStyleSheet(Theme::menuStyle());
+    Theme::polishMenu(tagMenu);
     if (m_database && m_database->isOpen()) {
         OrganizationDao org(*m_database);
         const QList<Tag> tags = org.listTags();
@@ -999,8 +1005,9 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     }
 
     // ---- 手动分类（树） ----
-    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类"));
-    catMenu->setStyleSheet(paperMenuStyle());
+    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类  ›"));
+    catMenu->setStyleSheet(Theme::menuStyle());
+    Theme::polishMenu(catMenu);
     if (m_database && m_database->isOpen()) {
         OrganizationDao org(*m_database);
         const QList<Category> cats = org.listCategories();
@@ -1033,8 +1040,9 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     }
 
     // ---- 收藏夹（树） ----
-    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹"));
-    favMenu->setStyleSheet(paperMenuStyle());
+    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹  ›"));
+    favMenu->setStyleSheet(Theme::menuStyle());
+    Theme::polishMenu(favMenu);
     if (m_database && m_database->isOpen()) {
         OrganizationDao org(*m_database);
         const QList<FavoriteFolder> folders = org.listFavoriteFolders();
@@ -1105,7 +1113,7 @@ void AppShell::showWantReadMenu(const QPoint &globalPos)
     }
 
     QMenu menu(this);
-    menu.setStyleSheet(paperMenuStyle());
+    Theme::polishMenu(&menu);
     menu.setMinimumWidth(260);
 
     constexpr int kMaxMenuBooks = 20;
@@ -1181,21 +1189,7 @@ void AppShell::showOverflowMenu(const QPoint &globalPos)
 {
     // 溢出菜单：第 5 步只占位，条目与快捷键按需求文档先列出来，具体动作后续接
     QMenu menu(this);
-    // QMenu 是独立的弹出顶层窗口，父控件的样式表不会作用到它，这里单独给它套纸白主题
-    menu.setStyleSheet(QStringLiteral(R"QSS(
-        QMenu {
-            background: #fbfaf6;
-            border: 1px solid #e1dcd0;
-            padding: 6px;
-            color: #1c1a15;
-            font-family: "Microsoft YaHei UI";
-            font-size: 12px;
-        }
-        QMenu::item { padding: 7px 26px 7px 12px; border-radius: 4px; }
-        QMenu::item:selected { background: #efe6d9; }
-        QMenu::item:disabled { color: #a39b8c; }
-        QMenu::separator { height: 1px; background: #e9e5da; margin: 5px 8px; }
-    )QSS"));
+    Theme::polishMenu(&menu);
     menu.setMinimumWidth(236);
     struct Item { const char *text; const char *shortcut; bool enabled; };
     const Item items[] = {

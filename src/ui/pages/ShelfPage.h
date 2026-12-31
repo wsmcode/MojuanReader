@@ -10,6 +10,7 @@
 #include <optional>
 
 class Database;
+class QFrame;
 class QLabel;
 class QPushButton;
 class QSize;
@@ -70,6 +71,8 @@ public:
     bool hasExtraFilters() const;
     void clearExtraFilters();
 
+    void refreshSidebar();   // 重建书架左侧「我的收藏夹 / 手动分类 / 阅读状态」导航
+
 public slots:
     void reload();
     void reloadKeepingScroll();   // 重建卡片但保留当前滚动位置（从简介页返回时用）
@@ -114,6 +117,8 @@ private:
     QLabel *m_subLabel = nullptr;
     QWidget *m_cardsHost = nullptr;
     QVBoxLayout *m_cardsLayout = nullptr;
+    QFrame *m_sidebar = nullptr;
+    QVBoxLayout *m_sidebarLayout = nullptr;
     QList<QPushButton *> m_filterChips;
     QList<ShelfEntry> m_entries;
 };

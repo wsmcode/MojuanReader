@@ -61,6 +61,10 @@ private:
     void refreshStars();
     void scheduleStarRowHeal();
     void refreshReadingListButton();
+    void refreshOrgSection();   // 简介页「阅读整理」：阅读状态 + 收藏夹
+    void applyReadingState(ShelfQuery::ReadState state);
+    void toggleBookFolder(qint64 folderId, bool inside);
+    void createFolderAndAdd();
     void refreshFileInfo();
     void enterEditMode();
     void leaveEditMode();
@@ -136,4 +140,9 @@ private:
     QLineEdit *m_customEdit = nullptr;
     QPushButton *m_customAddBtn = nullptr;
     QPushButton *m_customCancelBtn = nullptr;
+
+    // 阅读整理区：阅读状态胶囊 + 收藏夹胶囊
+    QList<QPushButton *> m_stateButtons;   // 未读 / 在读 / 已读完
+    QWidget *m_folderHost = nullptr;
+    QLayout *m_folderLayout = nullptr;
 };

@@ -18,12 +18,14 @@
 
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDialog>
 #include <QDir>
 #include <QEvent>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -91,6 +93,32 @@ void clearLayoutItems(QLayout *layout)
     }
 }
 
+QString promptText(QWidget *parent, const QString &title, const QString &label, bool *okOut = nullptr)
+{
+    QInputDialog dialog(parent);
+    dialog.setWindowTitle(title);
+    dialog.setStyleSheet(QStringLiteral(R"QSS(
+        QDialog, QInputDialog { background: #fbfaf6; }
+        QLabel { color: #1c1a15; font-size: 12px; }
+        QLineEdit {
+            border: 1px solid #e1dcd0; background: #fffdf8; color: #1c1a15;
+            border-radius: 6px; padding: 4px 8px; font-size: 12px; min-height: 20px;
+        }
+        QPushButton {
+            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
+            border-radius: 7px; padding: 5px 16px; font-size: 12px; min-width: 64px;
+        }
+        QPushButton:hover { background: #f1eee6; }
+    )QSS"));
+    dialog.setLabelText(label);
+    dialog.setOkButtonText(QStringLiteral("确定"));
+    dialog.setCancelButtonText(QStringLiteral("取消"));
+    const bool ok = dialog.exec() == QDialog::Accepted;
+    if (okOut)
+        *okOut = ok;
+    return ok ? dialog.textValue().trimmed() : QString();
+}
+
 } // namespace
 
 BookDetailPage::BookDetailPage(Database *database, AppSettings *settings, QWidget *parent)
@@ -125,7 +153,7 @@ void BookDetailPage::buildUi()
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
     titleCol->addWidget(makeLabel(QStringLiteral("简介"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("查看书籍信息，整理简介、标签与评分；默认只读，点「编辑」才可修改"),
+    titleCol->addWidget(makeLabel(QStringLiteral("查看书籍信息，整理简介、标签、评分、阅读状态与收藏夹；简介默认只读，点「编辑」才可修改"),
                                   QStringLiteral("PageSub"), canvas));
     root->addLayout(titleCol);
 
@@ -324,6 +352,62 @@ void BookDetailPage::buildUi()
     m_addPanel->hide();
     tl->addWidget(m_addPanel);
     col->addWidget(tagsCard);
+
+    // ---------- 阅读整理区：阅读状态 + 收藏夹（默认只读态直接点选，不需要先进编辑模式） ----------
+    auto *orgCard = new QFrame(hero);
+    orgCard->setObjectName(QStringLiteral("TagSection"));
+    auto *ol = new QVBoxLayout(orgCard);
+    ol->setContentsMargins(16, 12, 16, 12);
+    ol->setSpacing(8);
+
+    auto *orgHead = new QHBoxLayout;
+    orgHead->setSpacing(8);
+    orgHead->addWidget(makeLabel(QStringLiteral("阅读整理"), QStringLiteral("SectionTitle"), orgCard));
+    orgHead->addStretch(1);
+    ol->addLayout(orgHead);
+
+    auto *stateRow = new QHBoxLayout;
+    stateRow->setSpacing(4);
+    auto *stateLabel = makeLabel(QStringLiteral("阅读状态"), QStringLiteral("FieldLabel"), orgCard);
+    stateLabel->setFixedWidth(56);
+    stateRow->addWidget(stateLabel);
+    const QStringList stateNames = { QStringLiteral("未读"), QStringLiteral("在读"), QStringLiteral("已读完") };
+    for (int i = 0; i < stateNames.size(); ++i) {
+        auto *chip = new QPushButton(stateNames.at(i), orgCard);
+        chip->setObjectName(QStringLiteral("Chip"));
+        chip->setCheckable(true);
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setFocusPolicy(Qt::NoFocus);
+        chip->setFixedHeight(26);
+        chip->setToolTip(QStringLiteral("点击切换整本书的阅读状态"));
+        m_stateButtons.append(chip);
+        stateRow->addWidget(chip);
+        connect(chip, &QPushButton::clicked, this, [this, i] {
+            const ShelfQuery::ReadState target = (i == 0) ? ShelfQuery::ReadState::Unread
+                                                           : (i == 1 ? ShelfQuery::ReadState::Reading
+                                                                     : ShelfQuery::ReadState::Finished);
+            applyReadingState(target);
+        });
+    }
+    stateRow->addStretch(1);
+    ol->addLayout(stateRow);
+
+    auto *folderRow = new QHBoxLayout;
+    folderRow->setSpacing(4);
+    auto *folderLabel = makeLabel(QStringLiteral("收藏夹"), QStringLiteral("FieldLabel"), orgCard);
+    folderLabel->setFixedWidth(56);
+    folderRow->addWidget(folderLabel, 0, Qt::AlignTop);
+    m_folderHost = new QWidget(orgCard);
+    m_folderLayout = new FlowLayout(m_folderHost, 6, 6);
+    m_folderLayout->setContentsMargins(0, 0, 0, 0);
+    folderRow->addWidget(m_folderHost, 1);
+    ol->addLayout(folderRow);
+
+    auto *orgHint = makeLabel(QStringLiteral("阅读状态可随时改回未读；收藏夹可多选，点击胶囊加入或移出"),
+                              QStringLiteral("SectionHint"), orgCard);
+    orgHint->setWordWrap(true);
+    ol->addWidget(orgHint);
+    col->addWidget(orgCard);
 
     col->addStretch(1);
 
@@ -535,8 +619,136 @@ bool BookDetailPage::loadBook(qint64 bookId)
     refreshHeader();
     refreshReadingListButton();
     refreshTags();
+    refreshOrgSection();
     verticalScrollBar()->setValue(0);
     return true;
+}
+
+void BookDetailPage::refreshOrgSection()
+{
+    if (!m_folderLayout || !m_database || !m_database->isOpen() || !m_book)
+        return;
+
+    // ---- 阅读状态 ----
+    ShelfQuery::ReadState state = ShelfQuery::ReadState::Unread;
+    const std::optional<ReadingProgress> progress = ReadingDao(*m_database).progressFor(m_bookId);
+    if (progress.has_value()) {
+        if (progress->finished)
+            state = ShelfQuery::ReadState::Finished;
+        else if (progress->percent > 0.0)
+            state = ShelfQuery::ReadState::Reading;
+    }
+    const int activeIndex = (state == ShelfQuery::ReadState::Unread) ? 0
+                           : (state == ShelfQuery::ReadState::Reading ? 1
+                           : (state == ShelfQuery::ReadState::Finished ? 2 : -1));
+    for (int i = 0; i < m_stateButtons.size(); ++i)
+        m_stateButtons.at(i)->setChecked(i == activeIndex);
+
+    // ---- 收藏夹胶囊 ----
+    clearLayoutItems(m_folderLayout);
+    OrganizationDao org(*m_database);
+    const QList<FavoriteFolder> folders = org.listFavoriteFolders();
+    if (folders.isEmpty()) {
+        auto *empty = makeLabel(QStringLiteral("还没有收藏夹"), QStringLiteral("RowMeta"), m_folderHost);
+        m_folderLayout->addWidget(empty);
+    }
+    for (const FavoriteFolder &f : folders) {
+        const bool inside = org.booksInFavoriteFolder(f.id).contains(m_bookId);
+        auto *chip = new QPushButton((inside ? QStringLiteral("✓ ") : QString()) + f.name, m_folderHost);
+        chip->setObjectName(QStringLiteral("PoolChip"));
+        chip->setCheckable(true);
+        chip->setChecked(inside);
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setFocusPolicy(Qt::NoFocus);
+        chip->setFixedHeight(24);
+        chip->setToolTip(inside ? QStringLiteral("点击从该收藏夹移出") : QStringLiteral("点击加入该收藏夹"));
+        connect(chip, &QPushButton::clicked, this, [this, id = f.id](bool checked) {
+            toggleBookFolder(id, checked);
+        });
+        m_folderLayout->addWidget(chip);
+    }
+    auto *newBtn = new QPushButton(QStringLiteral("＋ 新建收藏夹"), m_folderHost);
+    newBtn->setObjectName(QStringLiteral("CustomTagBtn"));
+    newBtn->setCursor(Qt::PointingHandCursor);
+    newBtn->setFocusPolicy(Qt::NoFocus);
+    newBtn->setFixedHeight(24);
+    newBtn->setToolTip(QStringLiteral("新建一个收藏夹并把这本书放进去"));
+    connect(newBtn, &QPushButton::clicked, this, &BookDetailPage::createFolderAndAdd);
+    m_folderLayout->addWidget(newBtn);
+}
+
+void BookDetailPage::applyReadingState(ShelfQuery::ReadState state)
+{
+    if (!m_database || !m_database->isOpen() || m_bookId <= 0)
+        return;
+    ReadingDao reading(*m_database);
+    QString error;
+    bool ok = true;
+    if (state == ShelfQuery::ReadState::Unread) {
+        ok = reading.clearProgress(m_bookId, &error);
+    } else {
+        ReadingProgress prog = reading.progressFor(m_bookId).value_or(ReadingProgress());
+        prog.bookId = m_bookId;
+        if (state == ShelfQuery::ReadState::Finished) {
+            prog.percent = 100.0;
+            prog.finished = true;
+        } else {
+            prog.finished = false;
+            if (prog.percent <= 0.0)
+                prog.percent = 1.0;
+            else if (prog.percent >= 100.0)
+                prog.percent = 50.0;
+        }
+        prog.updatedAt = QDateTime::currentSecsSinceEpoch();
+        ok = reading.saveProgress(prog, &error);
+    }
+    if (!ok) {
+        emit messageRequested(QStringLiteral("更新阅读状态失败：%1").arg(error));
+        return;
+    }
+    refreshOrgSection();
+    emit bookChanged(m_bookId);
+}
+
+void BookDetailPage::toggleBookFolder(qint64 folderId, bool inside)
+{
+    if (!m_database || !m_database->isOpen() || m_bookId <= 0)
+        return;
+    OrganizationDao org(*m_database);
+    QString error;
+    const bool ok = inside ? org.addBookToFavoriteFolder(folderId, m_bookId, &error)
+                           : org.removeBookFromFavoriteFolder(folderId, m_bookId, &error);
+    if (!ok) {
+        emit messageRequested(QStringLiteral("更新收藏夹失败：%1").arg(error));
+        refreshOrgSection();
+        return;
+    }
+    refreshOrgSection();
+    emit bookChanged(m_bookId);
+}
+
+void BookDetailPage::createFolderAndAdd()
+{
+    if (!m_database || !m_database->isOpen() || m_bookId <= 0)
+        return;
+    bool ok = false;
+    const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    OrganizationDao org(*m_database);
+    QString error;
+    const qint64 id = org.createFavoriteFolder(name.trimmed(), 0, 0, &error);
+    if (id <= 0) {
+        emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+        return;
+    }
+    if (!org.addBookToFavoriteFolder(id, m_bookId, &error)) {
+        emit messageRequested(QStringLiteral("加入收藏夹失败：%1").arg(error));
+        return;
+    }
+    emit messageRequested(QStringLiteral("已新建收藏夹「%1」并加入本书").arg(name.trimmed()));
+    refreshOrgSection();
+    emit bookChanged(m_bookId);
 }
 
 void BookDetailPage::refreshHeader()

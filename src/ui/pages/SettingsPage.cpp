@@ -85,14 +85,12 @@ QWidget *makeChips(QWidget *parent, const QList<QPair<QString, QString>> &option
     return box;
 }
 
-/** 纸白风格的下拉选择按钮（QToolButton + QMenu），用于选项较多的设置行 */
+/** 纸白风格的按钮式下拉菜单（QPushButton#GhostBtn + 纸白圆角 QMenu），外观与同页其他按钮一致 */
 QWidget *makeMenuSelect(QWidget *parent, const QList<QPair<QString, QString>> &options, const QString &current,
                         const std::function<void(const QString &)> &onPick)
 {
-    auto *btn = new QToolButton(parent);
+    auto *btn = new QPushButton(parent);
     btn->setObjectName(QStringLiteral("GhostBtn"));
-    btn->setPopupMode(QToolButton::InstantPopup);
-    btn->setToolButtonStyle(Qt::ToolButtonTextOnly);
     btn->setCursor(Qt::PointingHandCursor);
     btn->setFocusPolicy(Qt::NoFocus);
     btn->setFixedHeight(28);
@@ -105,14 +103,7 @@ QWidget *makeMenuSelect(QWidget *parent, const QList<QPair<QString, QString>> &o
     btn->setText(initial + QStringLiteral("  ▾"));
 
     auto *menu = new QMenu(btn);
-    menu->setStyleSheet(QStringLiteral(R"QSS(
-        QMenu {
-            background: #fbfaf6; border: 1px solid #e1dcd0; padding: 6px;
-            color: #1c1a15; font-family: "Microsoft YaHei UI"; font-size: 12px;
-        }
-        QMenu::item { padding: 7px 26px 7px 12px; border-radius: 4px; }
-        QMenu::item:selected { background: #efe6d9; }
-    )QSS"));
+    Theme::polishMenu(menu);
     for (const auto &op : options) {
         QAction *act = menu->addAction(op.second);
         act->setCheckable(true);
@@ -124,7 +115,9 @@ QWidget *makeMenuSelect(QWidget *parent, const QList<QPair<QString, QString>> &o
             onPick(value);
         });
     }
-    btn->setMenu(menu);
+    QObject::connect(btn, &QPushButton::clicked, btn, [btn, menu] {
+        menu->exec(btn->mapToGlobal(QPoint(0, btn->height() + 4)));
+    });
     return btn;
 }
 

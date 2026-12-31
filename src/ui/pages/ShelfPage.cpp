@@ -46,8 +46,9 @@ namespace {
 void makeMouseTransparent(QWidget *w);
 
 constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
-constexpr int kMaxContentWidth = 1000;
-constexpr int kGridColumns = 5;
+constexpr int kMaxContentWidth = 1120;
+constexpr int kGridColumns = 4;
+constexpr int kSidebarWidth = 188;
 
 QString paperMenuStyle()
 {
@@ -234,6 +235,31 @@ int promptChoice(QWidget *parent, const QString &title, const QString &label, co
     return items.indexOf(dialog.textValue());
 }
 
+/** 纸白风格的确认弹窗；返回用户是否点了危险操作按钮 */
+bool confirmPaper(QWidget *parent, const QString &title, const QString &text,
+                  const QString &informative, const QString &okText)
+{
+    QMessageBox box(parent);
+    box.setWindowTitle(title);
+    box.setIcon(QMessageBox::Question);
+    box.setText(text);
+    box.setInformativeText(informative);
+    QPushButton *okBtn = box.addButton(okText, QMessageBox::DestructiveRole);
+    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancelBtn);
+    box.setStyleSheet(QStringLiteral(R"QSS(
+        QMessageBox { background: #fbfaf6; }
+        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
+        QMessageBox QPushButton {
+            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
+            border-radius: 7px; padding: 5px 16px; font-size: 12px; min-width: 64px;
+        }
+        QMessageBox QPushButton:hover { background: #f1eee6; }
+    )QSS"));
+    box.exec();
+    return box.clickedButton() == okBtn;
+}
+
 /** 单行标题：自动在右侧加省略号（标题很长时不会硬截断），完整文字放到 tooltip */
 class ElidedLabel : public QLabel
 {
@@ -410,13 +436,29 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, QWidget *pa
     header->addWidget(chips, 0, Qt::AlignVCenter);
     lay->addLayout(header);
 
-    // 卡片区（reload() 时整体重建）
+    // 卡片区 + 左侧导航（我的收藏夹 / 手动分类 / 阅读状态）
+    auto *body = new QHBoxLayout;
+    body->setSpacing(18);
+    body->setContentsMargins(0, 0, 0, 0);
+
+    m_sidebar = new QFrame(inner);
+    m_sidebar->setObjectName(QStringLiteral("ShelfSidebar"));
+    m_sidebar->setFixedWidth(kSidebarWidth);
+    m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    m_sidebarLayout = new QVBoxLayout(m_sidebar);
+    m_sidebarLayout->setContentsMargins(10, 12, 10, 12);
+    m_sidebarLayout->setSpacing(3);
+    body->addWidget(m_sidebar, 0);
+
     m_cardsHost = new QWidget(inner);
     m_cardsHost->setObjectName(QStringLiteral("PageCanvas"));
+    m_cardsHost->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_cardsLayout = new QVBoxLayout(m_cardsHost);
     m_cardsLayout->setContentsMargins(0, 0, 0, 0);
     m_cardsLayout->setSpacing(0);
-    lay->addWidget(m_cardsHost);
+    body->addWidget(m_cardsHost, 1);
+
+    lay->addLayout(body);
     lay->addStretch(1);
 
     reload();
@@ -537,6 +579,308 @@ void ShelfPage::clearExtraFilters()
     reloadKeepingScroll();
 }
 
+void ShelfPage::refreshSidebar()
+{
+    if (!m_sidebar || !m_sidebarLayout)
+        return;
+    std::function<void(QLayoutItem *)> clearItem = [&clearItem](QLayoutItem *item) {
+        if (!item)
+            return;
+        if (QWidget *w = item->widget()) {
+            w->hide();
+            w->deleteLater();
+        } else if (QLayout *child = item->layout()) {
+            while (QLayoutItem *sub = child->takeAt(0))
+                clearItem(sub);
+        }
+        delete item;
+    };
+    while (QLayoutItem *item = m_sidebarLayout->takeAt(0))
+        clearItem(item);
+
+    const QString style = QStringLiteral(
+        "QPushButton#ShelfNavItem { border: none; background: transparent; color: #4a453b;"
+        " font-size: 12px; text-align: left; padding: 0 10px; border-radius: 7px; }"
+        "QPushButton#ShelfNavItem:hover { background: rgba(28, 26, 21, 0.05); color: #1c1a15; }"
+        "QPushButton#ShelfNavItem:checked { background: #f0e4d5; color: #865127; font-weight: 600; }");
+    auto makeItem = [this, &style](const QString &text, bool checked, const QString &tip) {
+        auto *btn = new QPushButton(text, m_sidebar);
+        btn->setObjectName(QStringLiteral("ShelfNavItem"));
+        btn->setCheckable(true);
+        btn->setChecked(checked);
+        btn->setFixedHeight(28);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setToolTip(tip);
+        btn->setStyleSheet(style);
+        return btn;
+    };
+    auto addLine = [this] {
+        auto *line = new QFrame(m_sidebar);
+        line->setObjectName(QStringLiteral("ShelfNavLine"));
+        line->setFixedHeight(1);
+        line->setStyleSheet(QStringLiteral("QFrame#ShelfNavLine { background: #ebe6da; border: none; }"));
+        m_sidebarLayout->addSpacing(4);
+        m_sidebarLayout->addWidget(line);
+        m_sidebarLayout->addSpacing(4);
+    };
+    auto addSection = [this](const QString &title, const QString &addTip, const std::function<void()> &onAdd) {
+        // 整行包在一个子 QWidget 里：刷新侧栏时按 widget 统一隐藏 / 销毁，不会留下旧控件
+        auto *host = new QWidget(m_sidebar);
+        auto *row = new QHBoxLayout(host);
+        row->setContentsMargins(4, 2, 2, 2);
+        row->setSpacing(4);
+        auto *label = new QLabel(title, host);
+        label->setStyleSheet(QStringLiteral(
+            "color: #9a9284; font-size: 11px; font-weight: 600; background: transparent;"));
+        row->addWidget(label);
+        row->addStretch(1);
+        if (onAdd) {
+            auto *add = new QPushButton(QStringLiteral("＋"), host);
+            add->setObjectName(QStringLiteral("ShelfNavAdd"));
+            add->setFixedSize(22, 22);
+            add->setCursor(Qt::PointingHandCursor);
+            add->setFocusPolicy(Qt::NoFocus);
+            add->setToolTip(addTip);
+            add->setStyleSheet(QStringLiteral(
+                "QPushButton#ShelfNavAdd { border: 1px solid #e1dcd0; background: #fbfaf6;"
+                " color: #6b6458; border-radius: 6px; font-size: 12px; padding: 0; }"
+                "QPushButton#ShelfNavAdd:hover { background: #f0e4d5; border-color: #e0c9ae; color: #865127; }"));
+            connect(add, &QPushButton::clicked, this, onAdd);
+            row->addWidget(add);
+        }
+        m_sidebarLayout->addWidget(host);
+    };
+
+    const bool dbOpen = m_database && m_database->isOpen();
+    const bool noPlaceFilter = !m_favoriteOnly && m_favoriteFolderFilter == 0 && m_categoryFilter == 0;
+
+    // ---- 快速入口 ----
+    addSection(QStringLiteral("浏览"), QString(), nullptr);
+    {
+        auto *allBtn = makeItem(QStringLiteral("全部书籍"), noPlaceFilter && m_readState == ShelfQuery::ReadState::Any,
+                                QStringLiteral("不按收藏夹 / 分类 / 阅读状态筛选"));
+        connect(allBtn, &QPushButton::clicked, this, [this] {
+            m_favoriteOnly = false;
+            m_favoriteFolderFilter = 0;
+            m_categoryFilter = 0;
+            m_readState = ShelfQuery::ReadState::Any;
+            reloadKeepingScroll();
+        });
+        m_sidebarLayout->addWidget(allBtn);
+
+        auto *favAll = makeItem(QStringLiteral("★  只看收藏"), m_favoriteOnly && noPlaceFilter,
+                                QStringLiteral("评分 > 0 或已加入任意收藏夹的书"));
+        connect(favAll, &QPushButton::clicked, this, [this] {
+            m_favoriteOnly = !(m_favoriteOnly && m_favoriteFolderFilter == 0 && m_categoryFilter == 0);
+            m_favoriteFolderFilter = 0;
+            m_categoryFilter = 0;
+            reloadKeepingScroll();
+        });
+        m_sidebarLayout->addWidget(favAll);
+    }
+
+    // ---- 阅读状态 ----
+    addLine();
+    addSection(QStringLiteral("阅读状态"), QString(), nullptr);
+    {
+        struct StateDef { QString label; ShelfQuery::ReadState state; };
+        const QList<StateDef> states = {
+            { QStringLiteral("未读"), ShelfQuery::ReadState::Unread },
+            { QStringLiteral("在读"), ShelfQuery::ReadState::Reading },
+            { QStringLiteral("已读完"), ShelfQuery::ReadState::Finished },
+        };
+        for (const StateDef &def : states) {
+            QPushButton *btn = makeItem(def.label, m_readState == def.state,
+                                        QStringLiteral("按阅读状态筛选（再点一次取消）"));
+            connect(btn, &QPushButton::clicked, this, [this, state = def.state] {
+                m_readState = (m_readState == state) ? ShelfQuery::ReadState::Any : state;
+                reloadKeepingScroll();
+            });
+            m_sidebarLayout->addWidget(btn);
+        }
+    }
+
+    // ---- 收藏夹 ----
+    addLine();
+    addSection(QStringLiteral("收藏夹"), QStringLiteral("新建顶层收藏夹"), [this] {
+        if (!m_database || !m_database->isOpen())
+            return;
+        bool ok = false;
+        const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        QString error;
+        const qint64 id = OrganizationDao(*m_database).createFavoriteFolder(name.trimmed(), 0, 0, &error);
+        if (id <= 0) {
+            emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+            return;
+        }
+        emit messageRequested(QStringLiteral("已新建收藏夹「%1」").arg(name.trimmed()));
+        refreshSidebar();
+    });
+    if (dbOpen) {
+        OrganizationDao org(*m_database);
+        const QList<FavoriteFolder> folders = org.listFavoriteFolders();
+        if (folders.isEmpty()) {
+            auto *hint = new QLabel(QStringLiteral("还没有收藏夹，点右上角 ＋ 新建"), m_sidebar);
+            hint->setWordWrap(true);
+            hint->setStyleSheet(QStringLiteral(
+                "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
+            m_sidebarLayout->addWidget(hint);
+        } else {
+            std::function<void(qint64, int)> addFolderTree = [&](qint64 parentId, int depth) {
+                for (const FavoriteFolder &f : folders) {
+                    if (f.parentId != parentId)
+                        continue;
+                    QPushButton *btn = makeItem(QString(depth * 2, QChar(0x3000)) + f.name,
+                                                m_favoriteFolderFilter == f.id,
+                                                QStringLiteral("左键筛选该收藏夹；右键可新建子收藏夹或删除"));
+                    connect(btn, &QPushButton::clicked, this, [this, id = f.id] {
+                        m_favoriteFolderFilter = (m_favoriteFolderFilter == id) ? 0 : id;
+                        m_favoriteOnly = false;
+                        m_categoryFilter = 0;
+                        reloadKeepingScroll();
+                    });
+                    btn->setContextMenuPolicy(Qt::CustomContextMenu);
+                    connect(btn, &QWidget::customContextMenuRequested, this, [this, f, btn](const QPoint &pos) {
+                        if (!m_database || !m_database->isOpen())
+                            return;
+                        QMenu menu(this);
+                        Theme::polishMenu(&menu);
+                        QAction *newSub = menu.addAction(QStringLiteral("新建子收藏夹…"));
+                        QAction *del = menu.addAction(QStringLiteral("删除收藏夹…"));
+                        QAction *chosen = menu.exec(btn->mapToGlobal(pos));
+                        OrganizationDao dao(*m_database);
+                        if (chosen == newSub) {
+                            bool ok = false;
+                            const QString name = promptText(this, QStringLiteral("新建子收藏夹"),
+                                                            QStringLiteral("在「%1」下新建子收藏夹：").arg(f.name), &ok);
+                            if (!ok || name.trimmed().isEmpty())
+                                return;
+                            QString error;
+                            if (dao.createFavoriteFolder(name.trimmed(), f.id, 0, &error) <= 0) {
+                                emit messageRequested(QStringLiteral("新建子收藏夹失败：%1").arg(error));
+                                return;
+                            }
+                            emit messageRequested(QStringLiteral("已新建子收藏夹「%1」").arg(name.trimmed()));
+                            refreshSidebar();
+                        } else if (chosen == del) {
+                            if (!confirmPaper(this, QStringLiteral("删除收藏夹"),
+                                              QStringLiteral("要删除收藏夹「%1」吗？").arg(f.name),
+                                              QStringLiteral("收藏夹里的书不会被删除，只是不再属于这个收藏夹；子收藏夹会一起删除。"),
+                                              QStringLiteral("删除")))
+                                return;
+                            QString error;
+                            if (!dao.deleteFavoriteFolder(f.id, &error)) {
+                                emit messageRequested(QStringLiteral("删除收藏夹失败：%1").arg(error));
+                                return;
+                            }
+                            if (m_favoriteFolderFilter == f.id)
+                                m_favoriteFolderFilter = 0;
+                            emit messageRequested(QStringLiteral("已删除收藏夹「%1」").arg(f.name));
+                            reloadKeepingScroll();
+                        }
+                    });
+                    m_sidebarLayout->addWidget(btn);
+                    addFolderTree(f.id, depth + 1);
+                }
+            };
+            addFolderTree(0, 0);
+        }
+    }
+
+    // ---- 手动分类 ----
+    addLine();
+    addSection(QStringLiteral("手动分类"), QStringLiteral("新建顶层分类"), [this] {
+        if (!m_database || !m_database->isOpen())
+            return;
+        bool ok = false;
+        const QString name = promptText(this, QStringLiteral("新建分类"), QStringLiteral("分类名称："), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        QString error;
+        const qint64 id = OrganizationDao(*m_database).createCategory(name.trimmed(), 0, 0, &error);
+        if (id <= 0) {
+            emit messageRequested(QStringLiteral("新建分类失败：%1").arg(error));
+            return;
+        }
+        emit messageRequested(QStringLiteral("已新建分类「%1」").arg(name.trimmed()));
+        refreshSidebar();
+    });
+    if (dbOpen) {
+        OrganizationDao org(*m_database);
+        const QList<Category> cats = org.listCategories();
+        if (cats.isEmpty()) {
+            auto *hint = new QLabel(QStringLiteral("还没有分类，点右上角 ＋ 新建"), m_sidebar);
+            hint->setWordWrap(true);
+            hint->setStyleSheet(QStringLiteral(
+                "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
+            m_sidebarLayout->addWidget(hint);
+        } else {
+            std::function<void(qint64, int)> addCatTree = [&](qint64 parentId, int depth) {
+                for (const Category &c : cats) {
+                    if (c.parentId != parentId)
+                        continue;
+                    QPushButton *btn = makeItem(QString(depth * 2, QChar(0x3000)) + c.name,
+                                                m_categoryFilter == c.id,
+                                                QStringLiteral("左键筛选该分类；右键可新建子分类或删除"));
+                    connect(btn, &QPushButton::clicked, this, [this, id = c.id] {
+                        m_categoryFilter = (m_categoryFilter == id) ? 0 : id;
+                        m_favoriteOnly = false;
+                        m_favoriteFolderFilter = 0;
+                        reloadKeepingScroll();
+                    });
+                    btn->setContextMenuPolicy(Qt::CustomContextMenu);
+                    connect(btn, &QWidget::customContextMenuRequested, this, [this, c, btn](const QPoint &pos) {
+                        if (!m_database || !m_database->isOpen())
+                            return;
+                        QMenu menu(this);
+                        Theme::polishMenu(&menu);
+                        QAction *newSub = menu.addAction(QStringLiteral("新建子分类…"));
+                        QAction *del = menu.addAction(QStringLiteral("删除分类…"));
+                        QAction *chosen = menu.exec(btn->mapToGlobal(pos));
+                        OrganizationDao dao(*m_database);
+                        if (chosen == newSub) {
+                            bool ok = false;
+                            const QString name = promptText(this, QStringLiteral("新建子分类"),
+                                                            QStringLiteral("在「%1」下新建子分类：").arg(c.name), &ok);
+                            if (!ok || name.trimmed().isEmpty())
+                                return;
+                            QString error;
+                            if (dao.createCategory(name.trimmed(), c.id, 0, &error) <= 0) {
+                                emit messageRequested(QStringLiteral("新建子分类失败：%1").arg(error));
+                                return;
+                            }
+                            emit messageRequested(QStringLiteral("已新建子分类「%1」").arg(name.trimmed()));
+                            refreshSidebar();
+                        } else if (chosen == del) {
+                            if (!confirmPaper(this, QStringLiteral("删除分类"),
+                                              QStringLiteral("要删除分类「%1」吗？").arg(c.name),
+                                              QStringLiteral("分类里的书不会被删除，只是不再属于这个分类；子分类会一起删除。"),
+                                              QStringLiteral("删除")))
+                                return;
+                            QString error;
+                            if (!dao.deleteCategory(c.id, &error)) {
+                                emit messageRequested(QStringLiteral("删除分类失败：%1").arg(error));
+                                return;
+                            }
+                            if (m_categoryFilter == c.id)
+                                m_categoryFilter = 0;
+                            emit messageRequested(QStringLiteral("已删除分类「%1」").arg(c.name));
+                            reloadKeepingScroll();
+                        }
+                    });
+                    m_sidebarLayout->addWidget(btn);
+                    addCatTree(c.id, depth + 1);
+                }
+            };
+            addCatTree(0, 0);
+        }
+    }
+    m_sidebarLayout->addStretch(1);
+}
+
 void ShelfPage::setSearchText(const QString &text)
 {
     if (m_searchText == text)
@@ -604,6 +948,8 @@ void ShelfPage::reload()
 {
     if (!m_cardsHost || !m_cardsLayout || !m_subLabel)
         return;
+
+    refreshSidebar();
 
     // 先清掉旧卡片（hide + deleteLater，避免在旧卡片发出的信号里立刻析构导致悬空）
     while (QLayoutItem *item = m_cardsLayout->takeAt(0)) {
@@ -852,7 +1198,7 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
 
     const bool inReadingList = ReadingDao(*m_database).isInReadingList(bookId);
     QMenu menu(this);
-    menu.setStyleSheet(paperMenuStyle());
+    Theme::polishMenu(&menu);
     QAction *infoAct = menu.addAction(QStringLiteral("查看简介"));
     QAction *readAct = menu.addAction(QStringLiteral("开始阅读"));
     QAction *wantAct = menu.addAction(inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"));
@@ -861,8 +1207,8 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
 
     // 收藏夹：勾选状态 = 是否已在该收藏夹；支持顶层新建 / 子收藏夹嵌套
     const QList<FavoriteFolder> favorites = org.listFavoriteFolders();
-    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹"));
-    favMenu->setStyleSheet(paperMenuStyle());
+    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹  ›"));
+    Theme::polishMenu(favMenu);
     QHash<QAction *, qint64> folderActions;
     {
         std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
@@ -886,8 +1232,8 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
 
     // 手动分类：同上，支持树形嵌套
     const QList<Category> categories = org.listCategories();
-    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类"));
-    catMenu->setStyleSheet(paperMenuStyle());
+    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类  ›"));
+    Theme::polishMenu(catMenu);
     QHash<QAction *, qint64> categoryActions;
     {
         std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
