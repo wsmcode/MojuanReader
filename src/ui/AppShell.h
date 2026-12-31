@@ -1,9 +1,17 @@
 #pragma once
 
+#include <QPoint>
+#include <QString>
+#include <QStringList>
 #include <QWidget>
 
+class AppSettings;
+class Database;
+class ImportQueue;
+class QLabel;
 class QScrollArea;
 class QStackedWidget;
+class QTimer;
 class QWheelEvent;
 class ReadingPage;
 class SettingsPage;
@@ -12,7 +20,7 @@ class SideBar;
 class TopBar;
 
 /**
- * 主界面外壳（第 5 步“主界面骨架”）：
+ * 主界面外壳（第 5 步骨架 + 第 8 步接真实数据 / 导入入口）：
  *
  *  ┌────────┬──────────────────────────────┐
  *  │ 标题栏（毛玻璃，由 FramelessWindow 管）      │ 38px
@@ -29,12 +37,15 @@ class TopBar;
  *    每页内容顶部自己留出 标题栏 + 工具栏 的空白：滚动时内容会从工具栏和标题栏下面穿过，
  *    由 FramelessWindow 抓取快照做成毛玻璃
  *  - TopBar 浮在页面栈上方（y = 标题栏高度），不放进页面滚动区里
+ *  - 第 8 步起：TopBar 的 导入 / 网格 / 列表 / 排序 / 筛选 接到 ShelfPage 与 ImportQueue；
+ *    底部右下角有一块纸白 Toast 显示导入进度和结果
  */
 class AppShell : public QWidget
 {
     Q_OBJECT
 public:
-    explicit AppShell(QWidget *parent = nullptr);
+    explicit AppShell(Database *database, AppSettings *settings, const QString &libraryRoot,
+                      QWidget *parent = nullptr);
 
     SideBar *sideBar() const { return m_sideBar; }
     TopBar *topBar() const { return m_topBar; }
@@ -58,12 +69,31 @@ protected:
 private:
     void applyStyle();
     void showOverflowMenu(const QPoint &globalPos);
+    void onToolTriggered(const QString &id, const QPoint &globalPos);
+    void showImportMenu(const QPoint &globalPos);
+    void startImport(const QStringList &paths);
+    void showSortMenu(const QPoint &globalPos);
+    void showFilterMenu(const QPoint &globalPos);
+    void syncShelfToolState();
+    void showToast(const QString &text, int durationMs = 4200);
+    void positionToast();
+
+    Database *m_database = nullptr;
+    AppSettings *m_settings = nullptr;
+    QString m_libraryRoot;
+    QString m_lastImportDir;
 
     SideBar *m_sideBar = nullptr;
     TopBar *m_topBar = nullptr;
     QStackedWidget *m_stack = nullptr;
     ReadingPage *m_reading = nullptr;
     ShelfPage *m_shelf = nullptr;
-    SettingsPage *m_settings = nullptr;
+    SettingsPage *m_settingsPage = nullptr;
     int m_currentPage = 0;
+
+    ImportQueue *m_importQueue = nullptr;
+    bool m_importRunning = false;
+
+    QLabel *m_toast = nullptr;
+    QTimer *m_toastTimer = nullptr;
 };

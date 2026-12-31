@@ -5,36 +5,201 @@
 #include "../TitleBar.h"
 #include "../TopBar.h"
 
+#include "data/BookDao.h"
+#include "data/ChapterDao.h"
+#include "data/Database.h"
+#include "data/FileDao.h"
+
+#include <QContextMenuEvent>
+#include <QCursor>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDir>
+#include <QEnterEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QProcess>
+#include <QPushButton>
+#include <QUrl>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace {
 
 constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
 constexpr int kMaxContentWidth = 1000;
-constexpr int kColumns = 5;
-constexpr int kCoverHeight = 232;
+constexpr int kGridColumns = 5;
 
-QLabel *makeLabel(const QString &text, const QString &objectName, QWidget *parent)
+QString paperMenuStyle()
 {
-    auto *l = new QLabel(text, parent);
-    l->setObjectName(objectName);
-    return l;
+    return QStringLiteral(R"QSS(
+        QMenu {
+            background: #fbfaf6;
+            border: 1px solid #e1dcd0;
+            padding: 6px;
+            color: #1c1a15;
+            font-family: "Microsoft YaHei UI";
+            font-size: 12px;
+        }
+        QMenu::item { padding: 7px 26px 7px 12px; border-radius: 4px; }
+        QMenu::item:selected { background: #efe6d9; }
+        QMenu::item:disabled { color: #a39b8c; }
+        QMenu::separator { height: 1px; background: #e9e5da; margin: 5px 8px; }
+    )QSS");
 }
 
-struct BookItem {
-    const char *title;
-    const char *kind;
-    const char *meta;
-    bool novel;
+QString typeText(BookType type)
+{
+    return type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+}
+
+QString kindText(FileKind kind)
+{
+    switch (kind) {
+    case FileKind::Folder: return QStringLiteral("文件夹");
+    case FileKind::Zip:    return QStringLiteral("ZIP");
+    case FileKind::Cbz:    return QStringLiteral("CBZ");
+    case FileKind::Txt:    return QStringLiteral("TXT");
+    case FileKind::Epub:   return QStringLiteral("EPUB");
+    default:               return QStringLiteral("文件");
+    }
+}
+
+QString entryMetaText(const ShelfPage::ShelfEntry &entry)
+{
+    const Book &book = entry.summary.book;
+    if (book.type == BookType::Novel) {
+        if (entry.summary.percent > 0.0)
+            return QStringLiteral("小说 · 已读 %1%").arg(qRound(entry.summary.percent));
+        return QStringLiteral("小说 · 未读");
+    }
+    if (entry.pageCount > 0)
+        return QStringLiteral("%1 · %2 页").arg(kindText(entry.fileKind)).arg(entry.pageCount);
+    return kindText(entry.fileKind);
+}
+
+bool pathIsUnder(const QString &path, const QString &dir)
+{
+    if (path.trimmed().isEmpty() || dir.trimmed().isEmpty())
+        return false;
+    const QString p = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    const QString d = QDir::cleanPath(QFileInfo(dir).absoluteFilePath()) + QLatin1Char('/');
+    return p.startsWith(d, Qt::CaseInsensitive);
+}
+
+/** 单行标题：自动在右侧加省略号（标题很长时不会硬截断），完整文字放到 tooltip */
+class ElidedLabel : public QLabel
+{
+public:
+    explicit ElidedLabel(const QString &text, QWidget *parent = nullptr)
+        : QLabel(text, parent)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        Q_UNUSED(event)
+        QPainter p(this);
+        p.setPen(palette().color(QPalette::WindowText));
+        p.setFont(font());
+        const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, width());
+        p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, shown);
+    }
 };
+
+/** 可点击 / 可右键的卡片容器（网格与列表共用） */
+class BookCard : public QFrame
+{
+    Q_OBJECT
+public:
+    explicit BookCard(qint64 bookId, QWidget *parent = nullptr)
+        : QFrame(parent), m_bookId(bookId)
+    {
+        setObjectName(QStringLiteral("ShelfCard"));
+        setAttribute(Qt::WA_Hover, true);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+signals:
+    void activated(qint64 bookId);
+    void menuRequested(qint64 bookId, const QPoint &globalPos);
+
+protected:
+    void enterEvent(QEnterEvent *event) override
+    {
+        m_hovered = true;
+        update();
+        // 顶层是分层透明窗口，高 DPI 下卡片边缘的局部重绘可能漏 1px 透明缝；
+        // 让父容器一起重画（父容器铺不透明纸白）就能补上。
+        if (QWidget *p = parentWidget())
+            p->update();
+        QFrame::enterEvent(event);
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        m_hovered = false;
+        update();
+        if (QWidget *p = parentWidget())
+            p->update();
+        QFrame::leaveEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        Q_UNUSED(event)
+        // 照片/文字下面的纸白底必须自己铺满：顶层窗口是分层透明窗口，
+        // 子控件留透明洞时局部重绘会把桌面漏出来（悬停时卡片右缘会出现 1px 黑线）。
+        QPainter p(this);
+        p.fillRect(rect(), Theme::kPaper);
+        if (!m_hovered)
+            return;
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(28, 26, 21, 10));
+        p.drawRoundedRect(rect(), 8, 8);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint()))
+            emit activated(m_bookId);
+        QFrame::mouseReleaseEvent(event);
+    }
+
+    void contextMenuEvent(QContextMenuEvent *event) override
+    {
+        emit menuRequested(m_bookId, event->globalPos());
+        event->accept();
+    }
+
+private:
+    qint64 m_bookId = 0;
+    bool m_hovered = false;
+};
+
+void makeMouseTransparent(QWidget *w)
+{
+    w->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+}
 
 } // namespace
 
-ShelfPage::ShelfPage(QWidget *parent)
+ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, QWidget *parent)
     : QScrollArea(parent)
+    , m_database(database)
+    , m_libraryRoot(libraryRoot)
 {
     setObjectName(QStringLiteral("PageScroll"));
     setFrameShape(QFrame::NoFrame);
@@ -47,9 +212,7 @@ ShelfPage::ShelfPage(QWidget *parent)
     canvas->setObjectName(QStringLiteral("PageCanvas"));
     setWidget(canvas);
 
-    // 外层：左右两侧弹簧 + 限宽的内层容器，把书架居中
-    // （内层的 stretch 给 1000：窗口够宽时它先长到最大 1000，多出来的宽度再平分给两侧弹簧；
-    //   窗口变窄时它自动缩回可用宽度）
+    // 外层：左右弹簧 + 限宽 1000 的内层容器，书架居中
     auto *outer = new QHBoxLayout(canvas);
     outer->setContentsMargins(34, kContentTop, 34, 40);
     outer->setSpacing(0);
@@ -66,79 +229,589 @@ ShelfPage::ShelfPage(QWidget *parent)
     lay->setContentsMargins(0, 0, 0, 0);
     lay->setSpacing(16);
 
-    // ---------- 页头 ----------
+    // ---------- 页头：标题 + 动态数量 + 类型筛选胶囊 ----------
     auto *header = new QHBoxLayout;
+    header->setSpacing(12);
+
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
-    titleCol->addWidget(makeLabel(QStringLiteral("书架"), QStringLiteral("PageTitle"), inner));
-    titleCol->addWidget(makeLabel(QStringLiteral("本地漫画与小说 · 第 5 步骨架，下面是占位卡片"),
-                                  QStringLiteral("PageSub"), inner));
+    auto *title = new QLabel(QStringLiteral("书架"), inner);
+    title->setObjectName(QStringLiteral("PageTitle"));
+    titleCol->addWidget(title);
+    m_subLabel = new QLabel(QStringLiteral("本地漫画与小说"), inner);
+    m_subLabel->setObjectName(QStringLiteral("PageSub"));
+    titleCol->addWidget(m_subLabel);
     header->addLayout(titleCol);
     header->addStretch(1);
-    header->addWidget(makeLabel(QStringLiteral("全部 15  ·  漫画 9  ·  小说 6（占位）"),
-                                QStringLiteral("SectionHint"), inner), 0, Qt::AlignBottom);
+
+    auto *chips = new QWidget(inner);
+    auto *chipLay = new QHBoxLayout(chips);
+    chipLay->setContentsMargins(0, 0, 0, 0);
+    chipLay->setSpacing(2);
+    struct ChipDef { QString label; std::optional<BookType> type; };
+    const QList<ChipDef> chipDefs = {
+        { QStringLiteral("全部"), std::nullopt },
+        { QStringLiteral("漫画"), BookType::Comic },
+        { QStringLiteral("小说"), BookType::Novel },
+    };
+    for (const ChipDef &def : chipDefs) {
+        auto *chip = new QPushButton(def.label, chips);
+        chip->setObjectName(QStringLiteral("Chip"));
+        chip->setCheckable(true);
+        chip->setAutoExclusive(true);
+        chip->setChecked(!def.type.has_value());
+        chip->setCursor(Qt::PointingHandCursor);
+        chip->setFocusPolicy(Qt::NoFocus);
+        const std::optional<BookType> type = def.type;
+        connect(chip, &QPushButton::clicked, this, [this, type] { setTypeFilter(type); });
+        chipLay->addWidget(chip);
+        m_filterChips.append(chip);
+    }
+    header->addWidget(chips, 0, Qt::AlignVCenter);
     lay->addLayout(header);
 
-    // ---------- 15 张占位书卡 ----------
-    auto *grid = new QGridLayout;
+    // 卡片区（reload() 时整体重建）
+    m_cardsHost = new QWidget(inner);
+    m_cardsHost->setObjectName(QStringLiteral("PageCanvas"));
+    m_cardsLayout = new QVBoxLayout(m_cardsHost);
+    m_cardsLayout->setContentsMargins(0, 0, 0, 0);
+    m_cardsLayout->setSpacing(0);
+    lay->addWidget(m_cardsHost);
+    lay->addStretch(1);
+
+    reload();
+}
+
+const ShelfPage::ShelfEntry *ShelfPage::findEntry(qint64 bookId) const
+{
+    for (const ShelfEntry &e : m_entries) {
+        if (e.summary.book.id == bookId)
+            return &e;
+    }
+    return nullptr;
+}
+
+void ShelfPage::setViewMode(ViewMode mode)
+{
+    if (m_viewMode == mode)
+        return;
+    m_viewMode = mode;
+    reload();
+}
+
+void ShelfPage::setTypeFilter(std::optional<BookType> type)
+{
+    m_typeFilter = type;
+    for (int i = 0; i < m_filterChips.size(); ++i) {
+        const std::optional<BookType> chipType = (i == 0) ? std::optional<BookType>()
+                                                          : (i == 1 ? std::optional<BookType>(BookType::Comic)
+                                                                    : std::optional<BookType>(BookType::Novel));
+        m_filterChips.at(i)->setChecked(chipType == type);
+    }
+    reload();
+}
+
+void ShelfPage::setSortMode(ShelfQuery::Sort sort)
+{
+    if (m_sortMode == sort)
+        return;
+    m_sortMode = sort;
+    reload();
+}
+
+void ShelfPage::setSearchText(const QString &text)
+{
+    if (m_searchText == text)
+        return;
+    m_searchText = text;
+    reload();
+}
+
+QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
+{
+    QList<ShelfEntry> entries;
+    if (!m_database || !m_database->isOpen()) {
+        if (error)
+            *error = QStringLiteral("书库数据库未打开");
+        return entries;
+    }
+
+    ShelfQuery query;
+    query.type = m_typeFilter;
+    query.search = m_searchText;
+    query.sort = m_sortMode;
+    const QList<BookSummary> list = BookDao(*m_database).list(query, error);
+    if (error && !error->isEmpty())
+        return entries;
+
+    ChapterDao chapterDao(*m_database);
+    FileDao fileDao(*m_database);
+    for (const BookSummary &summary : list) {
+        ShelfEntry e;
+        e.summary = summary;
+        const QList<Chapter> chapters = chapterDao.listByBook(summary.book.id);
+        if (!chapters.isEmpty())
+            e.pageCount = chapters.first().wordCount;
+        const QList<BookFile> files = fileDao.listByBook(summary.book.id);
+        if (!files.isEmpty()) {
+            e.fileKind = files.first().kind;
+            e.filePath = files.first().path;
+        }
+        entries.append(e);
+    }
+    return entries;
+}
+
+QWidget *ShelfPage::makeCover(const ShelfEntry &entry, QWidget *parent, const QSize &size) const
+{
+    auto *cover = new CoverPlaceholder(entry.summary.book.title, parent);
+    cover->setFixedSize(size);
+    const QString coverPath = entry.summary.book.coverPath;
+    if (!coverPath.isEmpty()) {
+        const QPixmap pixmap(coverPath);
+        if (!pixmap.isNull())
+            cover->setCoverPixmap(pixmap);
+    }
+    makeMouseTransparent(cover);
+    return cover;
+}
+
+void ShelfPage::reload()
+{
+    if (!m_cardsHost || !m_cardsLayout || !m_subLabel)
+        return;
+
+    // 先清掉旧卡片（hide + deleteLater，避免在旧卡片发出的信号里立刻析构导致悬空）
+    while (QLayoutItem *item = m_cardsLayout->takeAt(0)) {
+        if (QWidget *w = item->widget()) {
+            w->hide();
+            w->deleteLater();
+        }
+        delete item;
+    }
+    m_entries.clear();
+
+    if (!m_database || !m_database->isOpen()) {
+        m_subLabel->setText(QStringLiteral("书库未打开"));
+        m_cardsLayout->addWidget(buildEmptyState(0, true, QStringLiteral("书库数据库未打开，无法读取书架"), m_cardsHost));
+        emit contentChanged();
+        return;
+    }
+
+    // 书库总数（不带筛选条件），用于副标题展示
+    ShelfQuery allQuery;
+    ShelfQuery comicQuery;
+    comicQuery.type = BookType::Comic;
+    QString countError;
+    const int total = BookDao(*m_database).count(allQuery, &countError);
+    const int comics = countError.isEmpty() ? BookDao(*m_database).count(comicQuery, nullptr) : 0;
+    const int novels = qMax(0, total - comics);
+    if (total < 0) {
+        m_subLabel->setText(QStringLiteral("读取书库失败"));
+        m_cardsLayout->addWidget(buildEmptyState(0, true, countError, m_cardsHost));
+        emit contentChanged();
+        return;
+    }
+    m_subLabel->setText(QStringLiteral("本地漫画与小说 · 共 %1 本（漫画 %2 · 小说 %3）")
+                                .arg(total).arg(comics).arg(novels));
+
+    QString queryError;
+    m_entries = queryEntries(&queryError);
+    if (!queryError.isEmpty()) {
+        m_cardsLayout->addWidget(buildEmptyState(total, true, queryError, m_cardsHost));
+        emit contentChanged();
+        return;
+    }
+
+    if (m_entries.isEmpty()) {
+        m_cardsLayout->addWidget(buildEmptyState(total, false, QString(), m_cardsHost));
+        emit contentChanged();
+        return;
+    }
+
+    QWidget *cards = m_viewMode == ViewMode::Grid ? buildGrid(m_entries, m_cardsHost)
+                                                  : buildList(m_entries, m_cardsHost);
+    m_cardsLayout->addWidget(cards);
+    m_cardsLayout->activate();
+    viewport()->update();
+    emit contentChanged();
+}
+
+QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
+{
+    auto *host = new QWidget(parent);
+    host->setObjectName(QStringLiteral("PageCanvas"));
+    host->setAttribute(Qt::WA_StyledBackground, true);
+    auto *grid = new QGridLayout(host);
+    grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(16);
     grid->setVerticalSpacing(22);
-    for (int c = 0; c < kColumns; ++c)
+    for (int c = 0; c < kGridColumns; ++c)
         grid->setColumnStretch(c, 1);
 
-    const BookItem books[] = {
-        { "山海拾遗",   "漫画", "第 12 话 · 48 页",       false },
-        { "旧城手记",   "漫画", "第 3 卷 · 36 页",        false },
-        { "长夜驿",     "小说", "12.4 万字 · 已读 41%",   true  },
-        { "雾港来信",   "小说", "8.6 万字 · 已读 12%",    true  },
-        { "纸上博物馆", "漫画", "第 2 话 · 52 页",        false },
-        { "春日手帖",   "小说", "6.2 万字 · 未读",        true  },
-        { "铁轨尽头",   "漫画", "第 5 话 · 40 页",        false },
-        { "潮汐图鉴",   "漫画", "第 1 卷 · 60 页",        false },
-        { "灯下漫笔",   "小说", "9.8 万字 · 已读 30%",    true  },
-        { "风从北边来", "小说", "7.1 万字 · 未读",        true  },
-        { "墨色黎明",   "漫画", "第 8 话 · 44 页",        false },
-        { "旧书铺",     "漫画", "第 2 卷 · 38 页",        false },
-        { "雪落无声",   "小说", "11.2 万字 · 已读 55%",   true  },
-        { "南窗小记",   "小说", "5.4 万字 · 未读",        true  },
-        { "纸飞机",     "漫画", "第 4 话 · 32 页",        false },
-    };
-    const int count = int(sizeof(books) / sizeof(books[0]));
-    for (int i = 0; i < count; ++i) {
-        const BookItem &b = books[i];
-        auto *card = new QWidget(inner);
-        card->setObjectName(QStringLiteral("ShelfCard"));
+    for (int i = 0; i < entries.size(); ++i) {
+        const ShelfEntry &entry = entries.at(i);
+        const Book &book = entry.summary.book;
 
+        auto *card = new BookCard(book.id, host);
         auto *cl = new QVBoxLayout(card);
-        cl->setContentsMargins(0, 0, 0, 0);
+        cl->setContentsMargins(6, 6, 6, 8);
         cl->setSpacing(8);
 
-        auto *cover = new CoverPlaceholder(QString::fromUtf8(b.title), card);
-        cover->setFixedHeight(kCoverHeight);
+        auto *cover = new CoverPlaceholder(book.title, card);
+        cover->setFixedHeight(232);
+        cover->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        if (!book.coverPath.isEmpty()) {
+            const QPixmap pixmap(book.coverPath);
+            if (!pixmap.isNull())
+                cover->setCoverPixmap(pixmap);
+        }
+        makeMouseTransparent(cover);
         cl->addWidget(cover);
 
-        // 标题 + 类型角标
         auto *titleRow = new QHBoxLayout;
         titleRow->setSpacing(6);
-        auto *title = makeLabel(QString::fromUtf8(b.title), QStringLiteral("ShelfTitle"), card);
-        title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        auto *title = new ElidedLabel(book.title, card);
+        title->setObjectName(QStringLiteral("ShelfTitle"));
+        title->setToolTip(book.title);
+        makeMouseTransparent(title);
         titleRow->addWidget(title, 1);
 
-        auto *badge = makeLabel(QString::fromUtf8(b.kind),
-                                b.novel ? QStringLiteral("TypeBadge") : QStringLiteral("TypeBadgeMuted"),
-                                card);
+        auto *badge = new QLabel(typeText(book.type), card);
+        badge->setObjectName(book.type == BookType::Novel ? QStringLiteral("TypeBadge")
+                                                           : QStringLiteral("TypeBadgeMuted"));
         badge->setAlignment(Qt::AlignCenter);
         badge->setFixedHeight(20);
         badge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        makeMouseTransparent(badge);
         titleRow->addWidget(badge, 0, Qt::AlignVCenter);
         cl->addLayout(titleRow);
 
-        auto *meta = makeLabel(QString::fromUtf8(b.meta), QStringLiteral("CardMeta"), card);
+        auto *meta = new QLabel(entryMetaText(entry), card);
+        meta->setObjectName(QStringLiteral("CardMeta"));
         meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        makeMouseTransparent(meta);
         cl->addWidget(meta);
 
-        grid->addWidget(card, i / kColumns, i % kColumns);
+        connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
+        connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+        grid->addWidget(card, i / kGridColumns, i % kGridColumns);
     }
-    lay->addLayout(grid);
-    lay->addStretch(1);
+    return host;
 }
+
+QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
+{
+    auto *host = new QWidget(parent);
+    host->setObjectName(QStringLiteral("PageCanvas"));
+    host->setAttribute(Qt::WA_StyledBackground, true);
+    auto *list = new QVBoxLayout(host);
+    list->setContentsMargins(0, 0, 0, 0);
+    list->setSpacing(8);
+
+    for (const ShelfEntry &entry : entries) {
+        const Book &book = entry.summary.book;
+
+        auto *card = new BookCard(book.id, host);
+        card->setFixedHeight(104);
+        auto *row = new QHBoxLayout(card);
+        row->setContentsMargins(12, 8, 16, 8);
+        row->setSpacing(14);
+
+        row->addWidget(makeCover(entry, card, QSize(58, 80)), 0, Qt::AlignVCenter);
+
+        auto *col = new QVBoxLayout;
+        col->setSpacing(6);
+        col->addStretch(1);
+        auto *title = new ElidedLabel(book.title, card);
+        title->setObjectName(QStringLiteral("CardTitle"));
+        title->setToolTip(book.title);
+        makeMouseTransparent(title);
+        col->addWidget(title);
+
+        auto *meta = new QLabel(entryMetaText(entry), card);
+        meta->setObjectName(QStringLiteral("CardMeta"));
+        makeMouseTransparent(meta);
+        col->addWidget(meta);
+
+        auto *path = new ElidedLabel(entry.filePath.isEmpty() ? QStringLiteral("（文件记录缺失）")
+                                                              : QDir::toNativeSeparators(entry.filePath),
+                                     card);
+        path->setObjectName(QStringLiteral("RowMeta"));
+        path->setToolTip(entry.filePath);
+        makeMouseTransparent(path);
+        col->addWidget(path);
+        col->addStretch(1);
+        row->addLayout(col, 1);
+
+        auto *badge = new QLabel(typeText(book.type), card);
+        badge->setObjectName(book.type == BookType::Novel ? QStringLiteral("TypeBadge")
+                                                           : QStringLiteral("TypeBadgeMuted"));
+        badge->setAlignment(Qt::AlignCenter);
+        badge->setFixedHeight(20);
+        badge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        makeMouseTransparent(badge);
+        row->addWidget(badge, 0, Qt::AlignVCenter);
+
+        connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
+        connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+        list->addWidget(card);
+    }
+    return host;
+}
+
+QWidget *ShelfPage::buildEmptyState(int totalBooks, bool failed, const QString &errorText, QWidget *parent)
+{
+    auto *card = new QFrame(parent);
+    card->setObjectName(QStringLiteral("Card"));
+    card->setMinimumHeight(250);
+    auto *lay = new QVBoxLayout(card);
+    lay->setContentsMargins(30, 30, 30, 30);
+    lay->setSpacing(10);
+    lay->addStretch(1);
+
+    QString title;
+    QString hint;
+    if (failed) {
+        title = QStringLiteral("读取书库失败");
+        hint = errorText;
+    } else if (totalBooks == 0) {
+        title = QStringLiteral("书架还是空的");
+        hint = QStringLiteral("点击右上角「导入」，选择 ZIP / CBZ 漫画包或漫画文件夹");
+    } else {
+        title = QStringLiteral("没有找到符合条件的书");
+        hint = QStringLiteral("换个搜索词，或者切换「全部 / 漫画 / 小说」筛选试试");
+    }
+
+    auto *titleLabel = new QLabel(title, card);
+    titleLabel->setObjectName(QStringLiteral("CardTitle"));
+    titleLabel->setAlignment(Qt::AlignCenter);
+    lay->addWidget(titleLabel);
+
+    auto *hintLabel = new QLabel(hint, card);
+    hintLabel->setObjectName(QStringLiteral("SectionHint"));
+    hintLabel->setAlignment(Qt::AlignCenter);
+    hintLabel->setWordWrap(true);
+    lay->addWidget(hintLabel);
+
+    if (!failed && totalBooks == 0) {
+        auto *importBtn = new QPushButton(QStringLiteral("选择文件导入…"), card);
+        importBtn->setObjectName(QStringLiteral("PrimaryBtn"));
+        importBtn->setCursor(Qt::PointingHandCursor);
+        importBtn->setFixedHeight(34);
+        connect(importBtn, &QPushButton::clicked, this, &ShelfPage::importRequested);
+        lay->addSpacing(6);
+        lay->addWidget(importBtn, 0, Qt::AlignHCenter);
+    }
+
+    lay->addStretch(1);
+    return card;
+}
+
+void ShelfPage::openInfo(qint64 bookId)
+{
+    const ShelfEntry *entry = findEntry(bookId);
+    if (!entry)
+        return;
+    const Book &book = entry->summary.book;
+
+    // 第 8 步先用一个简洁的简介弹窗占位；第 9 步会换成正式的简介页 + 标签 / 收藏
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("简介 · %1").arg(book.title));
+    dialog.setModal(true);
+    dialog.resize(600, 380);
+    dialog.setStyleSheet(QStringLiteral(R"QSS(
+        QDialog { background: #fbfaf6; }
+        QLabel#InfoTitle { color: #1c1a15; font-size: 20px; font-weight: 600; }
+        QLabel#InfoMeta  { color: #4a453b; font-size: 12px; }
+        QLabel#InfoHint  { color: #8c8578; font-size: 12px; }
+        QPushButton#InfoClose {
+            background: #9a5f2f; color: #fbfaf6; border: none; border-radius: 7px;
+            padding: 0 18px; font-size: 12px; font-weight: 600; min-height: 32px;
+        }
+        QPushButton#InfoClose:hover { background: #865127; }
+    )QSS"));
+
+    auto *root = new QHBoxLayout(&dialog);
+    root->setContentsMargins(26, 24, 26, 22);
+    root->setSpacing(22);
+
+    root->addWidget(makeCover(*entry, &dialog, QSize(148, 208)), 0, Qt::AlignTop);
+
+    auto *col = new QVBoxLayout;
+    col->setSpacing(10);
+
+    auto *title = new QLabel(book.title, &dialog);
+    title->setObjectName(QStringLiteral("InfoTitle"));
+    title->setWordWrap(true);
+    col->addWidget(title);
+
+    auto *badgeRow = new QHBoxLayout;
+    badgeRow->setSpacing(6);
+    auto *typeBadge = new QLabel(typeText(book.type), &dialog);
+    typeBadge->setObjectName(book.type == BookType::Novel ? QStringLiteral("TypeBadge")
+                                                           : QStringLiteral("TypeBadgeMuted"));
+    typeBadge->setAlignment(Qt::AlignCenter);
+    typeBadge->setFixedHeight(20);
+    typeBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    badgeRow->addWidget(typeBadge);
+    auto *kindBadge = new QLabel(kindText(entry->fileKind), &dialog);
+    kindBadge->setObjectName(QStringLiteral("TypeBadgeMuted"));
+    kindBadge->setAlignment(Qt::AlignCenter);
+    kindBadge->setFixedHeight(20);
+    kindBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    badgeRow->addWidget(kindBadge);
+    badgeRow->addStretch(1);
+    col->addLayout(badgeRow);
+
+    QStringList metaParts;
+    if (entry->pageCount > 0)
+        metaParts << (book.type == BookType::Novel ? QStringLiteral("%1 字").arg(entry->pageCount)
+                                                   : QStringLiteral("%1 页").arg(entry->pageCount));
+    if (!book.author.isEmpty())
+        metaParts << book.author;
+    if (!book.publishedOn.isEmpty())
+        metaParts << book.publishedOn;
+    metaParts << QStringLiteral("来源：本地");
+    auto *meta = new QLabel(metaParts.join(QStringLiteral(" · ")), &dialog);
+    meta->setObjectName(QStringLiteral("InfoMeta"));
+    meta->setWordWrap(true);
+    col->addWidget(meta);
+
+    auto *where = new QLabel(QDir::toNativeSeparators(entry->filePath), &dialog);
+    where->setObjectName(QStringLiteral("InfoHint"));
+    where->setWordWrap(true);
+    where->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    col->addWidget(where);
+
+    auto *desc = new QLabel(QStringLiteral("简介内容、标签、收藏与合集将在第 9 步接入；阅读窗口在第 10 / 11 步接入。"),
+                            &dialog);
+    desc->setObjectName(QStringLiteral("InfoHint"));
+    desc->setWordWrap(true);
+    col->addWidget(desc);
+    col->addStretch(1);
+
+    auto *btnRow = new QHBoxLayout;
+    btnRow->addStretch(1);
+    auto *closeBtn = new QPushButton(QStringLiteral("关闭"), &dialog);
+    closeBtn->setObjectName(QStringLiteral("InfoClose"));
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setFocusPolicy(Qt::NoFocus);
+    connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
+    btnRow->addWidget(closeBtn);
+    col->addLayout(btnRow);
+
+    root->addLayout(col, 1);
+    dialog.exec();
+}
+
+void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
+{
+    const ShelfEntry *entry = findEntry(bookId);
+    if (!entry)
+        return;
+
+    QMenu menu(this);
+    menu.setStyleSheet(paperMenuStyle());
+    QAction *infoAct = menu.addAction(QStringLiteral("查看简介"));
+    QAction *readAct = menu.addAction(QStringLiteral("开始阅读"));
+    QAction *revealAct = menu.addAction(QStringLiteral("在文件夹中显示"));
+    menu.addSeparator();
+    QAction *removeAct = menu.addAction(QStringLiteral("从书库移除…"));
+
+    QAction *chosen = menu.exec(globalPos);
+    if (chosen == infoAct) {
+        openInfo(bookId);
+    } else if (chosen == readAct) {
+        emit messageRequested(QStringLiteral("阅读窗口将在第 11 步接入"));
+    } else if (chosen == revealAct) {
+        revealInFolder(bookId);
+    } else if (chosen == removeAct) {
+        removeBookWithConfirm(bookId);
+    }
+}
+
+void ShelfPage::revealInFolder(qint64 bookId)
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
+    if (files.isEmpty())
+        return;
+    const QString path = QDir::cleanPath(files.first().path);
+    if (!QFileInfo::exists(path)) {
+        emit messageRequested(QStringLiteral("文件不存在：%1").arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+#ifdef Q_OS_WIN
+    if (QFileInfo(path).isDir()) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    } else {
+        QProcess::startDetached(QStringLiteral("explorer.exe"),
+                                { QStringLiteral("/select,") + QDir::toNativeSeparators(path) });
+    }
+#else
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath()));
+#endif
+}
+
+void ShelfPage::removeBookWithConfirm(qint64 bookId)
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    const std::optional<Book> book = BookDao(*m_database).findById(bookId);
+    if (!book)
+        return;
+
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("从书库移除"));
+    box.setIcon(QMessageBox::Question);
+    box.setText(QStringLiteral("要把《%1》从书库移除吗？").arg(book->title));
+    box.setInformativeText(QStringLiteral("书库内保存的副本和封面会一起删除；link 方式引用的原始文件不会被删除。"));
+    QPushButton *removeBtn = box.addButton(QStringLiteral("移除"), QMessageBox::DestructiveRole);
+    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(cancelBtn);
+    box.setStyleSheet(QStringLiteral(R"QSS(
+        QMessageBox { background: #fbfaf6; }
+        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
+        QMessageBox QPushButton {
+            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
+            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
+        }
+        QMessageBox QPushButton:hover { background: #f1eee6; }
+    )QSS"));
+    box.exec();
+    if (box.clickedButton() != removeBtn)
+        return;
+
+    const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
+    const QString coverPath = book->coverPath;
+
+    QString error;
+    if (!BookDao(*m_database).remove(bookId, &error)) {
+        emit messageRequested(QStringLiteral("移除失败：%1").arg(error));
+        return;
+    }
+
+    // 删除书库自己管理的副本（files/ 下）；link 引用仓库外的原文件一律不碰
+    const QString filesDir = QDir(m_libraryRoot).filePath(QStringLiteral("files"));
+    const QString coversDir = QDir(m_libraryRoot).filePath(QStringLiteral("covers"));
+    for (const BookFile &file : files) {
+        if (!pathIsUnder(file.path, filesDir))
+            continue;
+        const QString path = QDir::cleanPath(file.path);
+        if (QFileInfo(path).isDir()) {
+            QDir(path).removeRecursively();
+        } else {
+            QFile::remove(path);
+            QDir().rmdir(QFileInfo(path).absolutePath());   // 只删除空的 files/<md5> 目录
+        }
+    }
+    if (!coverPath.isEmpty() && pathIsUnder(coverPath, coversDir))
+        QFile::remove(coverPath);
+
+    reload();
+    emit messageRequested(QStringLiteral("已从书库移除《%1》").arg(book->title));
+}
+
+#include "ShelfPage.moc"

@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QHash>
 #include <QImage>
 #include <QList>
+#include <QPoint>
 #include <QWidget>
 
 class QHBoxLayout;
@@ -32,8 +34,12 @@ public:
     // 页面内容正处在工具栏下方那一条的模糊快照
     void setBackdrop(const QImage &backdrop);
 
+    // 设置某个工具按钮的选中态（例如书架页的“网格 / 列表”）
+    void setToolChecked(const QString &id, bool checked);
+
 signals:
-    void toolTriggered(const QString &id);
+    // 第二个参数是按钮左下角的屏幕坐标，AppShell 用它弹排序 / 筛选 / 导入菜单
+    void toolTriggered(const QString &id, const QPoint &globalPos);
     void searchTextChanged(const QString &text);
 
 protected:
@@ -44,6 +50,7 @@ private:
     void toggleSearch();
 
     QHBoxLayout *m_toolsLayout = nullptr;
+    QHash<QString, QToolButton *> m_toolButtons;   // id -> 按钮（用于切换网格 / 列表选中态）
     QLineEdit *m_searchEdit = nullptr;
     QToolButton *m_searchBtn = nullptr;
     QVariantAnimation *m_searchAnim = nullptr;

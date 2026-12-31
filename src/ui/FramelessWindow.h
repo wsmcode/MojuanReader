@@ -6,8 +6,10 @@
 
 class AppShell;
 class AppSettings;
+class Database;
 class QMoveEvent;
 class QPaintEvent;
+class QString;
 class TitleBar;
 
 /**
@@ -30,7 +32,8 @@ class FramelessWindow : public QWidget
 {
     Q_OBJECT
 public:
-    explicit FramelessWindow(QWidget *parent = nullptr);
+    explicit FramelessWindow(Database *database, AppSettings *settings, const QString &libraryRoot,
+                             QWidget *parent = nullptr);
 
     // 内容容器（第 5 步起是 AppShell 主界面外壳）
     QWidget *contentArea() const;
@@ -62,7 +65,9 @@ private:
 
     TitleBar *m_titleBar = nullptr;
     AppShell *m_shell = nullptr;  // 主界面外壳：左边导航 + 顶部工具栏 + 三页（阅读 / 书架 / 设置）
-    AppSettings *m_settings = nullptr;  // 应用偏好（QSettings 封装），负责窗口位置/最大化状态
+    Database *m_database = nullptr;  // 共享书库连接（不拥有，main 里创建）
+    AppSettings *m_settings = nullptr;  // 应用偏好（QSettings 封装），不拥有，main 里创建
+    QString m_libraryRoot;       // 书库根目录（files/ covers/ 所在位置）
     QRect m_normalGeometry;      // 最大化之前的“普通状态”位置大小
 
     // ---- 圆角卡片与阴影 ----

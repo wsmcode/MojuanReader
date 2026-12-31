@@ -8,47 +8,95 @@
 #include "pages/SettingsPage.h"
 #include "pages/ShelfPage.h"
 
+#include "app/AppSettings.h"
+#include "data/Database.h"
+#include "import/ImportQueue.h"
+
 #include <QAction>
+#include <QActionGroup>
 #include <QCoreApplication>
+#include <QCursor>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QWheelEvent>
 
-AppShell::AppShell(QWidget *parent)
+namespace {
+
+/** 工具栏 / 右键弹出的菜单单独套纸白主题（QMenu 是独立顶层窗口，不继承父控件样式） */
+QString paperMenuStyle()
+{
+    return QStringLiteral(R"QSS(
+        QMenu {
+            background: #fbfaf6;
+            border: 1px solid #e1dcd0;
+            padding: 6px;
+            color: #1c1a15;
+            font-family: "Microsoft YaHei UI";
+            font-size: 12px;
+        }
+        QMenu::item { padding: 7px 26px 7px 12px; border-radius: 4px; }
+        QMenu::item:selected { background: #efe6d9; }
+        QMenu::item:disabled { color: #a39b8c; }
+        QMenu::separator { height: 1px; background: #e9e5da; margin: 5px 8px; }
+    )QSS");
+}
+
+} // namespace
+
+AppShell::AppShell(Database *database, AppSettings *settings, const QString &libraryRoot, QWidget *parent)
     : QWidget(parent)
+    , m_database(database)
+    , m_settings(settings)
+    , m_libraryRoot(libraryRoot)
 {
     setObjectName(QStringLiteral("AppShell"));
     applyStyle();
 
-    // 子控件顺序：导航栏 -> 页面栈 -> 工具栏（越后越靠上）
+    // 子控件顺序：导航栏 -> 页面栈 -> 工具栏（越后越靠上） -> Toast（最上层）
     m_sideBar = new SideBar(this);
 
     m_stack = new QStackedWidget(this);
     m_stack->setObjectName(QStringLiteral("PageStack"));
     m_reading = new ReadingPage(m_stack);
-    m_shelf = new ShelfPage(m_stack);
-    m_settings = new SettingsPage(m_stack);
+    m_shelf = new ShelfPage(m_database, m_libraryRoot, m_stack);
+    m_settingsPage = new SettingsPage(m_stack);
     m_stack->addWidget(m_reading);
     m_stack->addWidget(m_shelf);
-    m_stack->addWidget(m_settings);
+    m_stack->addWidget(m_settingsPage);
 
     m_topBar = new TopBar(this);
 
+    m_toast = new QLabel(this);
+    m_toast->setObjectName(QStringLiteral("Toast"));
+    m_toast->setAlignment(Qt::AlignCenter);
+    m_toast->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_toast->setMaximumWidth(520);
+    m_toast->hide();
+    m_toastTimer = new QTimer(this);
+    m_toastTimer->setSingleShot(true);
+    connect(m_toastTimer, &QTimer::timeout, m_toast, &QLabel::hide);
+
     connect(m_sideBar, &SideBar::pageRequested, this, &AppShell::showPage);
     connect(m_sideBar, &SideBar::menuRequested, this, &AppShell::showOverflowMenu);
-    connect(m_topBar, &TopBar::toolTriggered, this, [this](const QString &id) {
-        // 第 5 步骨架：工具按钮只做占位反馈，具体功能在后续步骤接到各自页面
-        Q_UNUSED(id)
-    });
+    connect(m_topBar, &TopBar::toolTriggered, this, &AppShell::onToolTriggered);
+    connect(m_topBar, &TopBar::searchTextChanged, m_shelf, &ShelfPage::setSearchText);
+    connect(m_shelf, &ShelfPage::contentChanged, this, &AppShell::contentScrolled);
+    connect(m_shelf, &ShelfPage::messageRequested, this, [this](const QString &text) { showToast(text); });
+    connect(m_shelf, &ShelfPage::importRequested, this, [this] { showImportMenu(QCursor::pos()); });
 
     // 三个页面滚动时都通知外壳刷新毛玻璃
     for (QScrollArea *page : { static_cast<QScrollArea *>(m_reading),
                                static_cast<QScrollArea *>(m_shelf),
-                               static_cast<QScrollArea *>(m_settings) }) {
+                               static_cast<QScrollArea *>(m_settingsPage) }) {
         connect(page->verticalScrollBar(), &QScrollBar::valueChanged, this, &AppShell::contentScrolled);
     }
 
@@ -65,7 +113,7 @@ void AppShell::applyStyle()
     setStyleSheet(QStringLiteral(R"QSS(
 /* ---------- 页面滚动区 ---------- */
 QScrollArea#PageScroll { border: none; background: transparent; }
-#PageCanvas { background: transparent; }
+#PageCanvas { background: #f1efe8; }
 #PageStack { background: transparent; border: none; }
 
 /* ---------- 页面文字 ---------- */
@@ -160,6 +208,34 @@ QToolButton#ToolBtn {
 }
 QToolButton#ToolBtn:hover { background: rgba(28, 26, 21, 0.06); color: #1c1a15; }
 QToolButton#ToolBtn:pressed { background: rgba(28, 26, 21, 0.10); }
+QToolButton#ToolBtn:checked {
+    background: #f0e4d5;
+    color: #865127;
+    font-weight: 600;
+}
+
+/* ---------- 书架卡片悬停 / 空状态按钮 / 右下角 Toast ---------- */
+/* 卡片悬停底色由 BookCard::paintEvent 自绘，不用 QSS :hover（透明分层窗口下会留 1px 残线） */
+QPushButton#PrimaryBtn {
+    background: #9a5f2f;
+    color: #fbfaf6;
+    border: none;
+    border-radius: 7px;
+    padding: 0 18px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#PrimaryBtn:hover { background: #865127; }
+QPushButton#PrimaryBtn:pressed { background: #74441f; }
+
+QLabel#Toast {
+    background: #fbfaf6;
+    border: 1px solid #e1dcd0;
+    border-radius: 8px;
+    padding: 9px 14px;
+    color: #1c1a15;
+    font-size: 12px;
+}
 
 QToolButton#PrimaryToolBtn {
     border: none;
@@ -241,7 +317,216 @@ void AppShell::showPage(int index)
     m_stack->setCurrentIndex(index);
     m_sideBar->setCurrentIndex(index);
     m_topBar->setPage(index);
+    if (index == 1) {
+        // 每次切到书架都重查一次，保证命令行导入或别的连接写入后也能看到最新数据
+        m_shelf->reload();
+        syncShelfToolState();
+    }
     emit contentScrolled();   // 切页后毛玻璃快照要重抓
+}
+
+void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
+{
+    if (id == QLatin1String("import")) {
+        showImportMenu(globalPos);
+        return;
+    }
+    if (id == QLatin1String("view_grid")) {
+        m_shelf->setViewMode(ShelfPage::ViewMode::Grid);
+        syncShelfToolState();
+        return;
+    }
+    if (id == QLatin1String("view_list")) {
+        m_shelf->setViewMode(ShelfPage::ViewMode::List);
+        syncShelfToolState();
+        return;
+    }
+    if (id == QLatin1String("sort")) {
+        showSortMenu(globalPos);
+        return;
+    }
+    if (id == QLatin1String("filter")) {
+        showFilterMenu(globalPos);
+        return;
+    }
+    if (id == QLatin1String("continue") || id == QLatin1String("want_read")) {
+        showToast(QStringLiteral("阅读页数据将在第 10 步接入"));
+    }
+}
+
+void AppShell::syncShelfToolState()
+{
+    if (!m_shelf || !m_topBar || m_currentPage != 1)
+        return;
+    const bool isGrid = m_shelf->viewMode() == ShelfPage::ViewMode::Grid;
+    m_topBar->setToolChecked(QStringLiteral("view_grid"), isGrid);
+    m_topBar->setToolChecked(QStringLiteral("view_list"), !isGrid);
+}
+
+void AppShell::showImportMenu(const QPoint &globalPos)
+{
+    if (m_importRunning) {
+        showToast(QStringLiteral("已有导入任务在进行，请稍候…"));
+        return;
+    }
+
+    QMenu menu(this);
+    menu.setStyleSheet(paperMenuStyle());
+    QAction *filesAct = menu.addAction(QStringLiteral("导入压缩包（ZIP / CBZ）…"));
+    QAction *folderAct = menu.addAction(QStringLiteral("导入文件夹…"));
+    QAction *chosen = menu.exec(globalPos);
+    if (!chosen)
+        return;
+
+    const QString startDir = m_lastImportDir.isEmpty() ? QDir::homePath() : m_lastImportDir;
+    if (chosen == filesAct) {
+        const QStringList files = QFileDialog::getOpenFileNames(
+                    this, QStringLiteral("导入漫画压缩包"), startDir,
+                    QStringLiteral("漫画压缩包 (*.cbz *.zip);;所有文件 (*)"));
+        if (files.isEmpty())
+            return;
+        m_lastImportDir = QFileInfo(files.first()).absolutePath();
+        startImport(files);
+    } else if (chosen == folderAct) {
+        const QString folder = QFileDialog::getExistingDirectory(
+                    this, QStringLiteral("导入漫画文件夹"), startDir);
+        if (folder.isEmpty())
+            return;
+        m_lastImportDir = QFileInfo(folder).absolutePath();
+        startImport({ folder });
+    }
+}
+
+void AppShell::startImport(const QStringList &paths)
+{
+    if (paths.isEmpty())
+        return;
+    if (!m_database || !m_database->isOpen()) {
+        showToast(QStringLiteral("导入失败：书库数据库未打开"), 6000);
+        return;
+    }
+    if (m_importRunning) {
+        showToast(QStringLiteral("已有导入任务在进行，请稍候…"));
+        return;
+    }
+
+    ImportOptions options;
+    if (m_settings) {
+        options.fileTransferRule = m_settings->fileTransferRule();
+        options.zipEncoding = m_settings->zipEncoding();
+    }
+
+    m_importRunning = true;
+    m_importQueue = new ImportQueue(m_database->path(), m_libraryRoot, options, this);
+    connect(m_importQueue, &ImportQueue::progress, this,
+            [this](int done, int total, const QString &path) {
+        showToast(QStringLiteral("正在导入 %1 / %2 · %3")
+                          .arg(done).arg(total).arg(QFileInfo(path).fileName()), 0);
+    });
+    connect(m_importQueue, &ImportQueue::failed, this, [this](const QString &error) {
+        showToast(QStringLiteral("导入失败：%1").arg(error), 6000);
+    });
+    connect(m_importQueue, &ImportQueue::batchFinished, this,
+            [this](const ImportSummary &summary) {
+        m_shelf->reload();
+        QString msg = QStringLiteral("导入完成：新增 %1，重复 %2，不支持 %3，失败 %4")
+                .arg(summary.imported()).arg(summary.duplicates())
+                .arg(summary.unsupported()).arg(summary.failed());
+        for (const ImportResult &r : summary.results) {
+            if (r.status == ImportStatus::Failed) {
+                msg += QStringLiteral("\n失败：%1（%2）").arg(QFileInfo(r.sourcePath).fileName(), r.message);
+                break;
+            }
+        }
+        showToast(msg, 7000);
+    });
+    connect(m_importQueue, &ImportQueue::queueIdle, this, [this] {
+        if (m_importQueue) {
+            m_importQueue->deleteLater();
+            m_importQueue = nullptr;
+        }
+        m_importRunning = false;
+    });
+    m_importQueue->enqueue(paths);
+}
+
+void AppShell::showSortMenu(const QPoint &globalPos)
+{
+    if (!m_shelf)
+        return;
+    QMenu menu(this);
+    menu.setStyleSheet(paperMenuStyle());
+    auto *group = new QActionGroup(&menu);
+    group->setExclusive(true);
+
+    struct SortDef { QString label; ShelfQuery::Sort sort; };
+    const QList<SortDef> defs = {
+        { QStringLiteral("最近更新"), ShelfQuery::Sort::UpdatedDesc },
+        { QStringLiteral("最近添加"), ShelfQuery::Sort::CreatedDesc },
+        { QStringLiteral("标题 A - Z"), ShelfQuery::Sort::TitleAsc },
+        { QStringLiteral("最近阅读"), ShelfQuery::Sort::LastReadDesc },
+    };
+    for (const SortDef &def : defs) {
+        QAction *act = menu.addAction(def.label);
+        act->setCheckable(true);
+        act->setChecked(m_shelf->sortMode() == def.sort);
+        group->addAction(act);
+        const ShelfQuery::Sort sort = def.sort;
+        connect(act, &QAction::triggered, this, [this, sort] { m_shelf->setSortMode(sort); });
+    }
+    menu.exec(globalPos);
+}
+
+void AppShell::showFilterMenu(const QPoint &globalPos)
+{
+    if (!m_shelf)
+        return;
+    QMenu menu(this);
+    menu.setStyleSheet(paperMenuStyle());
+    auto *group = new QActionGroup(&menu);
+    group->setExclusive(true);
+
+    struct FilterDef { QString label; std::optional<BookType> type; };
+    const QList<FilterDef> defs = {
+        { QStringLiteral("全部"), std::nullopt },
+        { QStringLiteral("漫画"), BookType::Comic },
+        { QStringLiteral("小说"), BookType::Novel },
+    };
+    const std::optional<BookType> current = m_shelf->typeFilter();
+    for (const FilterDef &def : defs) {
+        QAction *act = menu.addAction(def.label);
+        act->setCheckable(true);
+        act->setChecked(current == def.type);
+        group->addAction(act);
+        const std::optional<BookType> type = def.type;
+        connect(act, &QAction::triggered, this, [this, type] { m_shelf->setTypeFilter(type); });
+    }
+    menu.exec(globalPos);
+}
+
+void AppShell::showToast(const QString &text, int durationMs)
+{
+    if (!m_toast)
+        return;
+    m_toastTimer->stop();
+    m_toast->setText(text);
+    m_toast->adjustSize();
+    positionToast();
+    m_toast->show();
+    m_toast->raise();
+    if (durationMs > 0)
+        m_toastTimer->start(durationMs);
+}
+
+void AppShell::positionToast()
+{
+    if (!m_toast)
+        return;
+    m_toast->setFixedWidth(qMin(m_toast->sizeHint().width(), 520));
+    m_toast->adjustSize();
+    const int x = qMax(12, width() - m_toast->width() - 24);
+    const int y = qMax(12, height() - m_toast->height() - 24);
+    m_toast->move(x, y);
 }
 
 void AppShell::scrollActiveByWheel(QWheelEvent *event)
@@ -299,6 +584,7 @@ void AppShell::resizeEvent(QResizeEvent *event)
     m_stack->setGeometry(SideBar::kWidth, 0, rightWidth, height());
     m_topBar->setGeometry(SideBar::kWidth, TitleBar::kHeight, rightWidth, TopBar::kHeight);
     m_topBar->raise();
+    positionToast();
 
     emit contentScrolled();   // 尺寸变了，标题栏 / 工具栏的毛玻璃快照要重抓
 }

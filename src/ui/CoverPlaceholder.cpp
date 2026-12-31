@@ -4,9 +4,11 @@
 #include "Theme.h"
 
 #include <QFont>
+#include <QFontMetrics>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPen>
 
 namespace {
 
@@ -38,6 +40,12 @@ void CoverPlaceholder::setTitle(const QString &title)
     update();
 }
 
+void CoverPlaceholder::setCoverPixmap(const QPixmap &pixmap)
+{
+    m_cover = pixmap;
+    update();
+}
+
 void CoverPlaceholder::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event)
@@ -46,12 +54,37 @@ void CoverPlaceholder::paintEvent(QPaintEvent *event)
 
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
 
     // 圆角裁剪
     const qreal radius = qBound<qreal>(3.0, qMin(width(), height()) * 0.05, 8.0);
     p.setClipPath(roundedPath(QRectF(rect()), radius, radius, radius, radius));
 
+    if (!m_cover.isNull()) {
+        // 真实封面：等比铺满卡片，居中裁切（竖版封面不会变形）
+        p.fillRect(rect(), Theme::kCard);
+        const QPixmap scaled = m_cover.scaled(size(), Qt::KeepAspectRatioByExpanding,
+                                              Qt::SmoothTransformation);
+        const int x = (width() - scaled.width()) / 2;
+        const int y = (height() - scaled.height()) / 2;
+        p.drawPixmap(x, y, scaled);
+
+        // 细线描边，浅色封面和纸白底之间也有边界
+        p.setClipping(false);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(Theme::kHairline, 1.0));
+        p.drawPath(roundedPath(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                               radius, radius, radius, radius));
+        return;
+    }
+
+    paintPlaceholder(p, radius);
+}
+
+void CoverPlaceholder::paintPlaceholder(QPainter &p, qreal radius)
+{
+    Q_UNUSED(radius)
     // 1) 底色：暖调淡色 -> 纸白
     const Tint &t = kTints[m_tintIndex];
     QLinearGradient base(0, 0, 0, height());

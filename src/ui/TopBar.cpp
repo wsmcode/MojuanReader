@@ -131,9 +131,12 @@ void TopBar::rebuildTools(int page)
         delete item;
     }
     // 立即把旧按钮从父控件上摘掉，避免 deleteLater 之前还叠在新按钮位置上
+    for (QToolButton *b : std::as_const(m_toolButtons))
+        b->hide();
     const auto oldButtons = findChildren<QToolButton *>(QStringLiteral("ToolBtn"), Qt::FindDirectChildrenOnly);
     for (QToolButton *b : oldButtons)
         b->hide();
+    m_toolButtons.clear();
 
     for (const ToolDef &def : toolsForPage(page)) {
         auto *btn = new QToolButton(this);
@@ -147,9 +150,21 @@ void TopBar::rebuildTools(int page)
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setFixedHeight(30);
         const QString id = def.id;
-        connect(btn, &QToolButton::clicked, this, [this, id] { emit toolTriggered(id); });
+        if (id == QLatin1String("view_grid") || id == QLatin1String("view_list")) {
+            btn->setCheckable(true);
+        }
+        m_toolButtons.insert(id, btn);
+        connect(btn, &QToolButton::clicked, this, [this, id, btn] {
+            emit toolTriggered(id, btn->mapToGlobal(QPoint(0, btn->height())));
+        });
         m_toolsLayout->addWidget(btn);
     }
+}
+
+void TopBar::setToolChecked(const QString &id, bool checked)
+{
+    if (QToolButton *btn = m_toolButtons.value(id))
+        btn->setChecked(checked);
 }
 
 void TopBar::toggleSearch()

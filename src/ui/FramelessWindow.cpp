@@ -105,11 +105,14 @@ QImage frostedFrom(const QPixmap &shot)
 
 } // namespace
 
-FramelessWindow::FramelessWindow(QWidget *parent)
+FramelessWindow::FramelessWindow(Database *database, AppSettings *settings, const QString &libraryRoot,
+                                 QWidget *parent)
     : QWidget(parent)
+    , m_database(database)
+    , m_settings(settings)
+    , m_libraryRoot(libraryRoot)
 {
-    // 应用级偏好的统一入口（窗口位置 / 最大化状态也走这里，键名沿用 window/geometry、window/maximized）
-    m_settings = new AppSettings(this);
+    // 应用级偏好、数据库连接、书库路径都由 main 创建并注入（窗口不拥有它们）
     buildUi();
     applyStyle();
     restoreLastGeometry();
@@ -143,7 +146,7 @@ void FramelessWindow::buildUi()
     // ---------- 内容层：主界面外壳铺满整个卡片（标题栏浮在它上面） ----------
     // AppShell 里包含：左侧导航栏、顶部工具栏（浮在页面栈上方）、三页（阅读 / 书架 / 设置）。
     // 页面滚动区从卡片最顶部就开始铺，内容向上滚时会穿过工具栏和标题栏，被糊成毛玻璃
-    m_shell = new AppShell(this);
+    m_shell = new AppShell(m_database, m_settings, m_libraryRoot, this);
 
     // ---------- 标题栏：浮在内容上面（吸顶），本身画毛玻璃 ----------
     m_titleBar = new TitleBar(QStringLiteral("墨卷"), this);

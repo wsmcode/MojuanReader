@@ -42,7 +42,7 @@ int main(int argc, char *argv[])
         qWarning().noquote() << QStringLiteral("打开书库数据库失败：") << dbError;
     qInfo().noquote() << QStringLiteral("书库位置：%1").arg(libraryRoot);
 
-    FramelessWindow window;
+    FramelessWindow window(&database, &bootSettings, libraryRoot);
     window.show();
 
     return app.exec();

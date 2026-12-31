@@ -2,7 +2,7 @@
 
 > **开发说明：本项目为全 AI 开发**——从早期 HTML 原型、界面配色，到 Qt 6 无边框圆角窗口、毛玻璃吸顶、文档与测试，全部由 AI 生成与迭代，仅作个人学习参考。
 
-当前进度：**第 7 步 · 导入链路**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
+当前进度：**第 8 步 · 书架页 + 导入入口**（Qt 6.7.3 + CMake + C++17 + zlib，Windows 10 实测）。
 
 > 原先的 Qt 5.14 + qmake 工程已整体推翻，改用本机自带的 Qt 6.7.3（`E:\Programs\Qt\Qt6.7.3`）+ CMake + MinGW 11.2。
 
@@ -44,13 +44,13 @@ MojuanReader/
       ├─ CornerPath.h            # 四角可分别指定半径的圆角矩形路径（工具函数）
       ├─ FramelessWindow.h/.cpp  # 无边框圆角主窗口：原生命中 + 自绘卡片/阴影 + 双层毛玻璃刷新
       ├─ TitleBar.h/.cpp         # 吸顶标题栏：标题 + 三按钮（WinButton 带 hover/press 微动效）+ 毛玻璃绘制
-      ├─ CoverPlaceholder.h/.cpp # 占位封面：浅色纸白淡出 + 居中宋体大字
+      ├─ CoverPlaceholder.h/.cpp # 封面：有真实封面就圆角铺满绘制，没有就浅色纸白淡出 + 居中宋体大字
       ├─ SideBar.h/.cpp          # 左侧导航窄栏（76px）：溢出菜单 / 阅读 / 书架 / 设置
       ├─ TopBar.h/.cpp           # 顶部工具栏（46px）：常用工具 + 右侧可展开搜索框 + 毛玻璃
-      ├─ AppShell.h/.cpp         # 主界面外壳：导航 + 工具栏 + 页面栈 + 溢出菜单 + 全局 QSS
+      ├─ AppShell.h/.cpp         # 主界面外壳：导航 + 工具栏 + 页面栈 + 导入菜单 / 队列 / Toast + 全局 QSS
       └─ pages/
          ├─ ReadingPage.h/.cpp   # 阅读页（启动页）占位骨架
-         ├─ ShelfPage.h/.cpp     # 书架页占位骨架（15 张占位书卡）
+         ├─ ShelfPage.h/.cpp     # 书架页：真实书架数据（网格/列表、排序/筛选/搜索、右键菜单、简介弹窗占位）
          └─ SettingsPage.h/.cpp  # 设置页占位骨架（分类 + 详情）
 ```
 
@@ -87,6 +87,15 @@ MojuanReader/
 - [x] 坏文件 / 重复 / 不支持类型逐条隔离，不中断整批；TXT / EPUB 小说入口已预留（返回“暂不支持”） 
 - [x] 后台导入队列 `ImportQueue`：`enqueue()` 塞路径，worker 线程独立打开 SQLite 连接，发 `progress / batchFinished / queueIdle` 信号
 - [x] 导入测试 `MojuanImportTests`：7 个用例（文件夹、deflate 压缩包、GBK 文件名、move/link、坏文件隔离、后台队列、17 本真实样本 183 页回归）全部通过
+- [x] **书架页 + 导入入口（第 8 步）**：
+  - 书架页接真实数据库（`BookDao / FileDao / ChapterDao`），读当前书库 17 本样本；真实封面铺满圆角卡片，没封面才回落到纸白淡出 + 居中宋体大字
+  - 网格 / 列表两种视图；顶部工具「网格 / 列表」有选中态；返回网格时保持当前搜索/筛选/排序
+  - 排序菜单（最近更新 / 最近添加 / 标题 A–Z / 最近阅读）、类型筛选（全部 / 漫画 / 小说，右上胶囊与工具栏「筛选」菜单同步）、顶部搜索框实时搜书名 / 作者 / 简介
+  - 空书库 / 无匹配 / 读取失败各有独立空状态；点击卡片弹出简介占位弹窗（第 9 步升级为正式简介页）
+  - 右键菜单：查看简介 / 开始阅读（第 11 步接入，当前 Toast 提示）/ 在文件夹中显示（Windows 用 Explorer `/select`）/ 从书库移除（二次确认，删库内副本和封面，link 引用的原文件不动）
+  - 顶部「导入」按钮弹出菜单：压缩包（ZIP/CBZ 多选）与文件夹分开选择；走后台 `ImportQueue`，右下角 Toast 显示进度和批次汇总（新增 / 重复 / 不支持 / 失败），完成后自动刷新书架
+  - 已实际验证：UI 导入新增 1 本（18 本）实时刷出；再次移除后数据库回到 17 books / 17 files / 17 chapters，covers 17 / files 子目录 17 同步清理
+  - 修复两个 Qt 分层透明窗口细节：书架画布/卡片悬停改为铺满纸白底并让父容器联动重绘，消除 110% DPI 下悬停卡片右缘 1px 漏桌面缝隙
 
 ## 主界面骨架（第 5 步，配合源码看）
 
@@ -208,7 +217,7 @@ MojuanReader/
    - 批量：每个路径独立返回 `ImportResult`（Imported / Duplicate / Unsupported / Failed），一个坏文件不影响后面的文件；后续接 TXT / EPUB 解析时，在 `importOne()` 的类型分流处补即可。
 3. **`ImportQueue`（后台队列）**：`enqueue()` 可以连续塞多批路径，只跑一个 QThread；worker 在自己的线程里重新 `Database::open(databasePath)`（`QSqlDatabase` 不能跨线程共用，WAL 模式下主线程读、后台线程写互不阻塞）；导完一条发 `progress(done, total, path)`，一批完发 `batchFinished(summary)`，队列空了发 `queueIdle()`。
 
-这一步先把导入能力做成可测试的核心层，**顶部工具栏的“导入”按钮和书架页还没接上**，第 8 步一起接 UI。
+这一步先把导入能力做成可测试的核心层；**第 8 步已把顶部「导入」按钮、文件选择、后台队列进度 Toast 和书架页刷新接上**（见下一节）。
 
 在 UI 接好之前，可以用命令行工具 `MojuanImportTool` 走同一套导入代码（默认写入同一个书库 `F:\my\MojuanReader-data`）：
 
@@ -219,6 +228,40 @@ MojuanReader/
 ```
 
 目前开发书库 `F:\my\MojuanReader-data` 已经用这个工具导入全部 17 本测试样本：17 本书、17 个文件、17 张封面、183 页；重新导入同样内容会按 MD5 判重跳过。
+
+## 书架页与导入入口（第 8 步，配合源码看）
+
+```
+main.cpp
+  AppSettings -> libraryRoot（当前 F:\my\MojuanReader-data）
+  Database   -> 打开 mojuan.db
+  FramelessWindow(&database, &bootSettings, libraryRoot)
+    └─ AppShell(database, settings, libraryRoot)
+         ├─ ShelfPage(database, libraryRoot)     # 书架页直接查 DAO，不写 SQL
+         ├─ ImportQueue(database->path(), libraryRoot, options, this)  # 导入时临时创建
+         └─ QLabel#Toast                           # 右下角提示
+```
+
+### 1. 书架页（`src/ui/pages/ShelfPage.h/.cpp`）
+
+- **状态**：`m_viewMode`（Grid/List）、`m_typeFilter`（`std::optional<BookType>`，空 = 全部）、`m_sortMode`、`m_searchText`；任何变化都调用 `reload()`。
+- **查询**：`queryEntries()` 组装 `ShelfQuery` → `BookDao::list()`；再对每条用 `ChapterDao::listByBook()` 取第一话 `wordCount`（漫画暂存页数）、`FileDao::listByBook()` 取文件类型与路径。
+- **卡片**：`BookCard` 继承 `QFrame`，左键单击发 `activated(bookId)`，右键发 `menuRequested(bookId, globalPos)`；内部 `ElidedLabel` 负责单行标题省略号 + tooltip。封面用 `CoverPlaceholder::setCoverPixmap()` 铺真实图，失败/无封面自动回落原纸白淡出字。
+- **空状态**：`buildEmptyState()` 区分「书库为空（带选择文件导入按钮）」/「筛选或搜索无结果」/「读取失败」。
+- **右键菜单**：查看简介（`openInfo` 轻量弹窗占位）、开始阅读（Toast：第 11 步接入）、在文件夹中显示（`QProcess::startDetached("explorer.exe", {"/select," + path})`）、从书库移除（`QMessageBox` 二次确认 → `BookDao::remove()` → 只删 `files/`、`covers/` 内的库内副本，`pathIsUnder()` 防止误删 link 的原文件）。
+- **刷新**：`reload()` 清掉旧卡片 host（`hide()` + `deleteLater()`，防止在卡片自己的信号里析构）后重建网格/列表，并 `emit contentChanged()` 让外壳重抓毛玻璃。
+
+### 2. 顶部工具栏与 AppShell 的接线（`TopBar.*` / `AppShell.*`）
+
+- `TopBar::rebuildTools()` 把「导入 / 网格 / 列表 / 排序 / 筛选」做成 `QToolButton`，点击发 `toolTriggered(id, globalPos)`（附屏幕坐标，菜单弹在按钮下方）；`view_grid / view_list` 为 checkable，由 `AppShell::syncShelfToolState()` 同步选中态。
+- `AppShell::onToolTriggered()` 分发：导入 → `showImportMenu()`（`QFileDialog::getOpenFileNames` 多选 `.cbz/.zip` 或 `getExistingDirectory` 选文件夹）→ `startImport(paths)` 创建 `ImportQueue`（读取 `AppSettings::fileTransferRule()/zipEncoding()`）。
+- 队列信号：`progress` → Toast 实时显示第几本/总数；`batchFinished` → 刷新 `ShelfPage::reload()` 并 Toast 汇总（新增/重复/不支持/失败，失败附首条原因）；`queueIdle` → `deleteLater` 队列对象并复位 `m_importRunning`。
+- `TopBar::searchTextChanged` 直连 `ShelfPage::setSearchText`；顶部搜索框收起时会 `clear()`，自动恢复全部结果。
+
+### 3. 两个踩过的 Qt 细节
+
+- **封面铺图**：`CoverPlaceholder` 先按圆角 `clipPath` 裁剪，`KeepAspectRatioByExpanding` 居中铺满，再内缩 0.5px 画一圈 `kHairline` 描边；透明图先铺 `kPaper` 底。
+- **分层透明窗口的 1px 漏缝**：本机 110% 缩放下，`BookCard` 悬停重绘时局部脏区边缘可能漏出 1px 桌面。处理方式是 `BookCard::paintEvent` 先整块铺 `Theme::kPaper`，悬停圆角底自己 `drawRoundedRect`；进入/离开悬停时让父容器 `update()`；同时书架网格/列表宿主设 `WA_StyledBackground`、`#PageCanvas` 用纸白不透明底。
 
 ## 圆角是怎么做的（为什么不用 SetWindowRgn / DWM 圆角）
 
@@ -284,7 +327,7 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `51b70bd` 第 5 步主界面骨架（左边栏 + 顶部工具栏 + 三页占位 + 双层毛玻璃）
 - `8c54bc5` 第 6 步数据层（SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 19 个自动化测试）
 - `67cd1cd` 书库路径改到 F 盘；`b39f73b` 修正书库模型为“只有一套书库”，隔离只指个人数据与软件/仓库分离
-- 最新提交：第 7 步导入链路（`src/import/`：ZipArchive + ImportService + ImportQueue；CMake 加入 zlib；新增 7 个导入测试；17 本真实样本 183 页回归通过）
+- 最新提交：第 8 步书架页 + 导入入口（真实书架数据、网格/列表、排序/筛选/搜索、右键菜单、导入菜单与 ImportQueue 进度 Toast，UI 导入/移除实测通过）
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
@@ -296,7 +339,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 
 ## 已知问题（待处理）
 
-- 暂无阻塞问题。当前导入链路核心层已完成并通过测试，但界面还没接：顶部“导入”按钮、文件选择、进度提示、书架页真实数据都在第 8 步接入。
+- 暂无阻塞问题。第 8 步的书架页 + 导入入口已完成；简介弹窗目前是占位版本，真正的简介页 / 标签 / 收藏在第 9 步做；阅读窗口在第 10 / 11 步接入。
 
 ## 下一步（一步一审批）
 
@@ -305,7 +348,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 1. ~~第 5 步 · 主界面骨架~~（已完成）
 2. ~~第 6 步 · 数据层~~（已完成：SQLite 15 表 + 迁移 + 5 组 DAO + AppSettings + 测试）
 3. ~~第 7 步 · 导入链路~~（已完成：ZipArchive + ImportService + ImportQueue；`MojuanImportTests` 7 个用例 + 17 本真实样本 183 页回归）
-4. 第 8 步 · 书架页 + 导入入口：顶部“导入”按钮接文件选择与后台队列（进度 / 结果提示）、书架页接真实数据（网格 / 列表切换、封面卡片、排序、搜索 / 筛选、右键菜单、点击进简介）
+4. ~~第 8 步 · 书架页 + 导入入口~~（已完成：真实数据书架、网格/列表、排序/筛选/搜索、右键菜单、简介占位弹窗、顶部导入菜单 + ImportQueue 进度/汇总 Toast）
 5. 第 9 步 · 简介页 + 标签 / 收藏基础
 6. 第 10 步 · 阅读页（启动页：待读清单 / 阅读历史 / 阅读统计，接真实数据）
 7. 第 11 步 · 独立阅读窗口：漫画（单页 / 双页 / 卷轴、翻页、缩放、进度）与小说（章节、字号 / 行距 / 主题、翻页、进度、快捷键）共用窗口与进度体系
