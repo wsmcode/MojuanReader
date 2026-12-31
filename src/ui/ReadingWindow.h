@@ -33,17 +33,21 @@ class QTextDocument;
 class QWheelEvent;
 
 /**
- * 独立阅读窗口（第 11 步）——漫画与小说共用同一个窗口类：
+ * 独立阅读窗口（第 11 步；第 11 步修订：全幅阅读 + 自动隐藏的浮层工具条）——漫画与小说共用：
  *
- *  ┌──────────────────────────────────────────────────────┐
- *  │ 顶栏 40px：书名 + 类型角标          [目录]* [—][□][×] │  *小说才有目录
- *  ├──────────────────────────────────────────────────────┤
- *  │ 阅读舞台：                                            │
- *  │   漫画 —— 单页 / 双页（封面单独一页，之后 2 页一组）/ 卷轴  │
- *  │   小说 —— 章节正文（主题 / 字号 / 行距可调）+ 目录抽屉      │
- *  ├──────────────────────────────────────────────────────┤
- *  │ 底栏 38px：页码/章节 · 进度条 · 模式/缩放 或 主题/字号/行距  │
- *  └──────────────────────────────────────────────────────┘
+ *   ┌──────────────────────────────────────────────────────┐
+ *   │ 画面 / 正文铺满整个窗口（圆角卡片，无固定顶栏底栏）            │
+ *   │                                                        │
+ *   │  鼠标移到顶边 / 底边，或点一下画面中间，浮层出现：             │
+ *   │   顶：书名                                   [—][□][×]  │
+ *   │   底：页码 / 章节 ─── 细进度条 ─────────── [⚙] 或 [目录][Aa] │
+ *   │   设置面板（漫画：阅读模式 + 缩放；小说：字号 + 行距 + 主题）   │
+ *   │  鼠标离开 / 2.6 秒不动，浮层自己消失（设置面板开着时不隐藏）     │
+ *   └──────────────────────────────────────────────────────┘
+ *
+ * 与旧版的区别：旧版顶栏 40px + 底栏 38px 永久占位，舞台被夹在中间，底下还排满了
+ * 模式 / 缩放 / 主题 / 字号 / 行距一整排按钮——像工具栏而不是阅读器。现在画面铺满窗口，
+ * 工具条是半透明浮层（漫画用上下渐变压暗，小说用主题色实底条），不阅读时就藏起来。
  *
  * 为什么整窗只用一个 QWidget 自绘（没有子控件）：
  *  - 主窗口踩过的坑：分层透明窗口 + 非整数 DPI，子控件局部重绘会在右缘漏 1px 桌面；
@@ -60,12 +64,13 @@ class QWheelEvent;
  *  - 进度在翻页 / 滚动后 500ms 防抖写库，关闭窗口时立即写库
  *
  * 快捷键：
- *  - Esc：关目录 / 退出全屏 / 关闭窗口；F11：全屏切换
+ *  - Esc：关设置面板 / 目录 / 退出全屏 / 关闭窗口；F11：全屏切换
  *  - 漫画：← PageUp 上一页；→ PageDown Space 下一页；Home/End 首尾；
  *          F1 单页 / F2 双页 / F3 卷轴；+ - 缩放；0 回到适应；Ctrl+滚轮 缩放；滚轮 翻页（卷轴模式为滚动）
  *  - 小说：← PageUp ↑ 上翻一屏；→ PageDown ↓ Space 下翻一屏（到章首 / 章尾自动跨章）；
  *          Home/End 本章首尾；+ - 调字号；Ctrl+滚轮 调字号
- *  - 鼠标：舞台左右两侧 28% 点击翻页；单页 / 双页放大后可拖动平移；底栏进度条可点击 / 拖动跳转
+ *  - 鼠标：左右两侧 28% 点击翻页；中间点击显示 / 隐藏浮层；放大后可拖动平移；
+ *          底栏进度条可点击 / 拖动跳转
  */
 class ReadingWindow : public QWidget
 {
@@ -102,7 +107,7 @@ private:
     enum class NovelTheme { Paper, Sepia, Night };
     enum class HitKind {
         None,
-        Minimize, Maximize, Close, Toc,
+        Minimize, Maximize, Close, Toc, Settings,
         ModeSingle, ModeDouble, ModeScroll,
         ZoomOut, ZoomReset, ZoomIn,
         ThemePaper, ThemeSepia, ThemeNight,
@@ -115,12 +120,17 @@ private:
         HitKind kind = HitKind::None;
         int arg = -1;
     };
-    /** 一组配色：栏（顶栏 / 底栏）与舞台分开，小说主题同时换舞台和栏的纸色 */
+    /** 一组配色：漫画浮层用浅色字 + 渐变压暗，小说浮层用主题色实底条 */
     struct Palette
     {
         QColor barBg, barLine, barText, barMuted, barHover;
         QColor accent, accentSoft, accentSoftLine, accentText;
         QColor stageBg, stageText, stageMuted, track, trackFill;
+        // 浮层（顶 / 底条 + 设置面板）
+        QColor chromeFg, chromeMuted, chromeHover;
+        QColor chromeTrack, chromeFill;
+        QColor panelBg, panelBorder;
+        bool chromeSolid = false;   // true：小说，主题色实底条 + 细线；false：漫画，上下渐变
     };
     struct ScaledEntry
     {
@@ -143,17 +153,29 @@ private:
     void toggleFullscreen();
     Palette palette() const;
 
+    // ---- 浮层（自动隐藏的工具条 / 设置面板 / 目录）----
+    void showChrome();
+    void hideChrome();
+    void scheduleChromeHide();
+    void toggleChrome();
+    void toggleSettings();
+    void closeToc();
+
     // ---- 绘制 ----
-    void paintTopBar(QPainter &p, const Palette &pal);
-    void paintBottomBar(QPainter &p, const Palette &pal);
+    void paintChrome(QPainter &p, const Palette &pal);
+    void paintPanel(QPainter &p, const Palette &pal);
+    QString bottomInfoText() const;
     void paintComic(QPainter &p, const Palette &pal);
     void paintNovel(QPainter &p, const Palette &pal);
     void paintToc(QPainter &p, const Palette &pal);
     void paintError(QPainter &p, const Palette &pal);
-    void drawChip(QPainter &p, const QRectF &rect, const QString &text, bool active, bool hover,
-                  bool pressed, bool enabled, const Palette &pal) const;
-    void drawWinButton(QPainter &p, const QRectF &rect, HitKind kind, bool hover, bool pressed,
-                       const Palette &pal) const;
+    void drawSegChip(QPainter &p, const QRectF &rect, const QString &text, bool active, bool hover,
+                     bool pressed, bool enabled, const Palette &pal) const;
+    void drawThemeChip(QPainter &p, const QRectF &rect, const QString &text, const QColor &swatch,
+                       bool active, bool hover, bool pressed, const Palette &pal) const;
+    void drawIconButton(QPainter &p, const QRectF &rect, HitKind kind, bool hover, bool pressed,
+                        const Palette &pal) const;
+    void drawSlider(QPainter &p, const QRectF &rect, double ratio, const Palette &pal) const;
 
     // ---- 命中与交互 ----
     void activateHit(const Hit &hit);
@@ -197,7 +219,7 @@ private:
     int tocMaxScroll() const;
     QRectF tocListRect() const;
     void setNovelFont(int px);
-    void cycleNovelLineHeight();
+    void setNovelLineHeight(double value);
     void setNovelTheme(NovelTheme theme, bool persist);
 
     // ---- 进度 / 历史 ----
@@ -226,17 +248,23 @@ private:
     QPixmap m_shadow;
     qreal m_shadowDpr = 0;
     QRect m_normalGeometry;
-    QRectF m_topBarRect;
-    QRectF m_stageRect;
-    QRectF m_bottomBarRect;
+    QRectF m_topBarRect;          // 浮层顶条区域（仅鼠标热区 / 背景，不占布局）
+    QRectF m_stageRect;           // 整个卡片都是舞台
+    QRectF m_bottomBarRect;       // 浮层底条区域
+    QRectF m_panelRect;           // 设置面板（漫画 / 小说各一套内容）
     QRectF m_tocRect;
-    QRectF m_progressRect;        // 视觉上的进度条轨道（高 4px）
+    QRectF m_progressRect;        // 视觉上的进度条轨道（高 3px）
     QRectF m_progressHitRect;     // 进度条命中区（高 22px）
     QVector<Hit> m_hits;
     HitKind m_hoverKind = HitKind::None;
     int m_hoverArg = -1;
     HitKind m_pressedKind = HitKind::None;
     int m_pressedArg = -1;
+
+    // ---- 浮层状态 ----
+    bool m_chromeVisible = false;
+    bool m_settingsOpen = false;
+    QTimer *m_chromeTimer = nullptr;   // 单次定时：到点自动隐藏浮层
 
     // ---- 鼠标手势 ----
     bool m_draggingSlider = false;

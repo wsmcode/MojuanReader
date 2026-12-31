@@ -34,18 +34,38 @@ namespace {
 
 constexpr int kShadowMargin = 18;      // 四周留给自绘阴影的透明边距（逻辑像素，与主窗口一致）
 constexpr int kCornerRadius = 10;
-constexpr int kTopBarH = 40;
-constexpr int kBottomBarH = 38;
-constexpr double kStagePad = 16.0;     // 单页 / 双页四周留白
-constexpr double kDoubleGap = 10.0;    // 双页中间缝隙
-constexpr double kScrollGap = 6.0;     // 卷轴页间距
+constexpr int kTopChromeH = 56;        // 浮层顶条（含底部渐隐余量）
+constexpr int kBottomChromeH = 64;     // 浮层底条
+constexpr int kChromeHideMs = 2600;    // 鼠标静止多久后浮层自动隐藏
+constexpr double kStagePad = 10.0;     // 单页 / 双页四周留白
+constexpr double kDoubleGap = 8.0;     // 双页中间缝隙
+constexpr double kScrollGap = 4.0;     // 卷轴页间距
 constexpr double kMinZoom = 0.4;
 constexpr double kMaxZoom = 4.0;
-constexpr int kTocHeaderH = 44;
-constexpr double kTocRowH = 36.0;
-constexpr double kTocWidth = 300.0;
-constexpr double kNovelTopPad = 34.0;
-constexpr double kNovelBottomPad = 46.0;
+constexpr int kTocHeaderH = 64;
+constexpr double kTocRowH = 44.0;
+constexpr double kTocWidth = 320.0;
+constexpr double kNovelTopPad = 64.0;
+constexpr double kNovelBottomPad = 66.0;
+
+// Segoe MDL2 Assets 字符码（窗口按钮 / 浮层图标）
+const QString kGlyphMin = QStringLiteral("\uE921");
+const QString kGlyphMax = QStringLiteral("\uE922");
+const QString kGlyphRestore = QStringLiteral("\uE923");
+const QString kGlyphClose = QStringLiteral("\uE8BB");
+const QString kGlyphSettings = QStringLiteral("\uE713");
+const QString kGlyphList = QStringLiteral("\uE8FD");
+
+void drawGlyph(QPainter &p, const QRectF &rect, const QString &glyph, const QColor &color, int pixelSize)
+{
+    QFont f(QStringLiteral("Segoe MDL2 Assets"));
+    f.setPixelSize(pixelSize);
+    p.save();
+    p.setFont(f);
+    p.setPen(color);
+    p.drawText(rect, Qt::AlignCenter, glyph);
+    p.restore();
+}
 
 QFont uiFont(int px, bool demi = false)
 {
@@ -139,6 +159,12 @@ ReadingWindow::ReadingWindow(Database *database, AppSettings *settings, QWidget 
     m_saveTimer->setSingleShot(true);
     m_saveTimer->setInterval(500);
     connect(m_saveTimer, &QTimer::timeout, this, &ReadingWindow::saveProgressNow);
+
+    // 浮层自动隐藏：到点后如果设置面板没开就收起
+    m_chromeTimer = new QTimer(this);
+    m_chromeTimer->setSingleShot(true);
+    m_chromeTimer->setInterval(kChromeHideMs);
+    connect(m_chromeTimer, &QTimer::timeout, this, &ReadingWindow::hideChrome);
 
     // 阅读时长：窗口处于激活状态（没最小化、没被别的程序挡在后面）时每秒 +1
     m_tickTimer = new QTimer(this);
@@ -236,6 +262,12 @@ bool ReadingWindow::loadBook(qint64 bookId, QString *error)
     m_chapter = 0;
     m_tocScroll = 0;
     m_tocOpen = false;
+    m_settingsOpen = false;
+    m_chromeVisible = true;      // 刚打开先亮一下浮层，2.6 秒后自己收起来
+    m_hoverKind = HitKind::None;
+    m_hoverArg = -1;
+    m_pressedKind = HitKind::None;
+    m_pressedArg = -1;
 
     // ---- 恢复上次进度 ----
     const std::optional<ReadingProgress> saved = ReadingDao(*m_database).progressFor(bookId);
@@ -273,6 +305,8 @@ bool ReadingWindow::loadBook(qint64 bookId, QString *error)
     }
     rebuildHits();
     update();
+    if (m_chromeTimer)
+        m_chromeTimer->start();
     return true;
 }
 
@@ -357,13 +391,12 @@ void ReadingWindow::relayout()
     if (m_cardRect.isEmpty())
         return;
 
-    m_topBarRect = QRectF(m_cardRect.left(), m_cardRect.top(), m_cardRect.width(), kTopBarH);
-    m_bottomBarRect = QRectF(m_cardRect.left(), m_cardRect.bottom() + 1.0 - kBottomBarH,
-                             m_cardRect.width(), kBottomBarH);
-    m_stageRect = QRectF(m_cardRect.left(), m_topBarRect.bottom(), m_cardRect.width(),
-                         qMax<qreal>(0.0, m_bottomBarRect.top() - m_topBarRect.bottom()));
-    m_tocRect = QRectF(m_stageRect.left(), m_stageRect.top(),
-                       qMin<qreal>(kTocWidth, m_stageRect.width() * 0.46), m_stageRect.height());
+    m_stageRect = m_cardRect;      // 画面铺满整张卡片，不再被顶栏底栏夹在中间
+    m_topBarRect = QRectF(m_cardRect.left(), m_cardRect.top(), m_cardRect.width(), kTopChromeH);
+    m_bottomBarRect = QRectF(m_cardRect.left(), m_cardRect.bottom() + 1.0 - kBottomChromeH,
+                             m_cardRect.width(), kBottomChromeH);
+    m_tocRect = QRectF(m_cardRect.left(), m_cardRect.top(),
+                       qMin<qreal>(kTocWidth, m_cardRect.width() * 0.46), m_cardRect.height());
 
     m_scrollMetricsDirty = true;
     if (m_stageRect.size() != m_lastCacheStageSize) {
@@ -404,80 +437,14 @@ Qt::Edges ReadingWindow::edgesAt(const QPointF &pos) const
 void ReadingWindow::rebuildHits()
 {
     m_hits.clear();
+    m_progressRect = QRectF();
+    m_progressHitRect = QRectF();
+    m_panelRect = QRectF();
     if (m_cardRect.isEmpty())
         return;
 
-    // ---- 顶栏窗口按钮（右 -> 左：关闭 / 最大化 / 最小化）----
-    qreal x = m_topBarRect.right() + 1.0;
-    auto addWin = [&](HitKind k) {
-        x -= 42.0;
-        m_hits.append({QRectF(x, m_topBarRect.top(), 42.0, m_topBarRect.height()), k, -1});
-    };
-    addWin(HitKind::Close);
-    addWin(HitKind::Maximize);
-    addWin(HitKind::Minimize);
-
-    // ---- 顶栏文字按钮（小说：目录）----
-    x -= 8.0;
-    if (m_ready && !m_isComic) {
-        x -= 48.0;
-        m_hits.append({QRectF(x, m_topBarRect.top() + (m_topBarRect.height() - 26.0) / 2.0, 48.0, 26.0),
-                       HitKind::Toc, -1});
-        x -= 4.0;
-    }
-
-    m_progressRect = QRectF();
-    m_progressHitRect = QRectF();
-    if (!m_ready)
-        return;
-
-    const qreal cy = m_bottomBarRect.center().y();
-    const qreal btnH = 26.0;
-    const qreal top = cy - btnH / 2.0;
-    const qreal right = m_bottomBarRect.right() - 14.0;
-    auto addBtn = [&](HitKind k, qreal bx, qreal bw, int arg = -1) {
-        m_hits.append({QRectF(bx, top, bw, btnH), k, arg});
-    };
-
-    qreal controlsLeft = right;
-    if (m_isComic) {
-        // 缩放组：[−][100%][+]
-        const qreal zx = right - (26 + 2 + 52 + 2 + 26);
-        addBtn(HitKind::ZoomOut, zx, 26);
-        addBtn(HitKind::ZoomReset, zx + 28, 52);
-        addBtn(HitKind::ZoomIn, zx + 82, 26);
-        // 模式组：[单页][双页][卷轴]
-        const qreal mx = zx - 14.0 - (3 * 46 + 2 * 2);
-        addBtn(HitKind::ModeSingle, mx, 46);
-        addBtn(HitKind::ModeDouble, mx + 48, 46);
-        addBtn(HitKind::ModeScroll, mx + 96, 46);
-        controlsLeft = mx;
-    } else {
-        // 主题组：[纸白][暖黄][墨黑]
-        const qreal tx = right - (3 * 42 + 2 * 2);
-        addBtn(HitKind::ThemePaper, tx, 42);
-        addBtn(HitKind::ThemeSepia, tx + 44, 42);
-        addBtn(HitKind::ThemeNight, tx + 88, 42);
-        // 字号组：[A−][18][A+]
-        const qreal fx = tx - 12.0 - (30 + 32 + 30);
-        addBtn(HitKind::FontDown, fx, 30);
-        addBtn(HitKind::FontUp, fx + 62, 30);
-        // 行距
-        const qreal lx = fx - 10.0 - 74.0;
-        addBtn(HitKind::LineHeight, lx, 74);
-        controlsLeft = lx;
-    }
-
-    // 进度条：左侧留出页码 / 章节文字的位置
-    const qreal leftReserve = m_isComic ? 124.0 : 248.0;
-    const qreal sx = m_cardRect.left() + leftReserve;
-    const qreal sw = qMax(40.0, controlsLeft - 18.0 - sx);
-    m_progressRect = QRectF(sx, cy - 2.0, sw, 4.0);
-    m_progressHitRect = QRectF(sx - 4.0, cy - 11.0, sw + 8.0, 22.0);
-    m_hits.append({m_progressHitRect, HitKind::ProgressTrack, -1});
-
-    // 目录行（小说 + 目录抽屉打开时）
-    if (!m_isComic && m_tocOpen) {
+    // 目录打开时：只有目录行可点，其余点击由 mousePress 处理（点抽屉外面就关目录）
+    if (m_ready && !m_isComic && m_tocOpen) {
         const QRectF list = tocListRect();
         const int n = m_novel.chapterCount();
         const int firstRow = qMax(0, int((m_tocScroll - 6) / kTocRowH));
@@ -485,8 +452,74 @@ void ReadingWindow::rebuildHits()
             const double y = list.top() + 6.0 + i * kTocRowH - m_tocScroll;
             if (y > list.bottom())
                 break;
-            m_hits.append({QRectF(m_tocRect.left() + 10.0, y, m_tocRect.width() - 28.0, kTocRowH - 4.0),
+            m_hits.append({QRectF(m_tocRect.left() + 12.0, y, m_tocRect.width() - 30.0, kTocRowH - 6.0),
                            HitKind::TocRow, i});
+        }
+        return;
+    }
+
+    // 浮层没露出来时没有任何可点的命中区：点击全交给舞台（翻页 / 点中间唤出浮层）
+    if (!m_ready || !m_chromeVisible)
+        return;
+
+    // ---- 顶条右侧：关闭 / 最大化 / 最小化（36×36）----
+    const qreal topY = m_topBarRect.top() + (kTopChromeH - 36.0) / 2.0 - 2.0;
+    qreal x = m_cardRect.right() - 10.0;
+    auto addWin = [&](HitKind k) {
+        x -= 36.0;
+        m_hits.append({QRectF(x, topY, 36.0, 36.0), k, -1});
+    };
+    addWin(HitKind::Close);
+    addWin(HitKind::Maximize);
+    addWin(HitKind::Minimize);
+
+    // ---- 底条：页码 / 章节 · 进度条 · 右侧按钮 ----
+    const qreal cy = m_bottomBarRect.center().y() - 2.0;
+    const qreal btnY = cy - 16.0;
+    qreal right = m_cardRect.right() - 16.0;
+
+    if (m_isComic) {
+        right -= 34.0;
+        m_hits.append({QRectF(right, btnY, 34.0, 32.0), HitKind::Settings, -1});
+    } else {
+        right -= 38.0;
+        m_hits.append({QRectF(right, btnY, 38.0, 32.0), HitKind::Settings, -1});
+        right -= 4.0 + 34.0;
+        m_hits.append({QRectF(right, btnY, 34.0, 32.0), HitKind::Toc, -1});
+    }
+
+    // 进度条：左侧给页码 / 章节文字留位置
+    const qreal leftReserve = m_isComic ? 98.0 : 132.0;
+    const qreal sx = m_cardRect.left() + leftReserve;
+    const qreal sw = qMax(40.0, right - 18.0 - sx);
+    m_progressRect = QRectF(sx, cy - 1.5, sw, 3.0);
+    m_progressHitRect = QRectF(sx - 4.0, cy - 11.0, sw + 8.0, 22.0);
+    m_hits.append({m_progressHitRect, HitKind::ProgressTrack, -1});
+
+    // ---- 设置面板（贴在底条右上方）----
+    if (m_settingsOpen) {
+        const double pw = m_isComic ? 290.0 : 330.0;
+        const double ph = m_isComic ? 112.0 : 152.0;
+        m_panelRect = QRectF(m_cardRect.right() - 16.0 - pw, m_bottomBarRect.top() - 6.0 - ph, pw, ph);
+        const double cx = m_panelRect.left() + 16.0 + 52.0;
+        auto rowY = [this](int i) { return m_panelRect.top() + 16.0 + i * 42.0; };
+        const double bh = 30.0;
+        if (m_isComic) {
+            m_hits.append({QRectF(cx, rowY(0), 58.0, bh), HitKind::ModeSingle, -1});
+            m_hits.append({QRectF(cx + 62.0, rowY(0), 58.0, bh), HitKind::ModeDouble, -1});
+            m_hits.append({QRectF(cx + 124.0, rowY(0), 58.0, bh), HitKind::ModeScroll, -1});
+            m_hits.append({QRectF(cx, rowY(1), 30.0, bh), HitKind::ZoomOut, -1});
+            m_hits.append({QRectF(cx + 34.0, rowY(1), 56.0, bh), HitKind::ZoomReset, -1});
+            m_hits.append({QRectF(cx + 94.0, rowY(1), 30.0, bh), HitKind::ZoomIn, -1});
+        } else {
+            m_hits.append({QRectF(cx, rowY(0), 30.0, bh), HitKind::FontDown, -1});
+            m_hits.append({QRectF(cx + 68.0, rowY(0), 30.0, bh), HitKind::FontUp, -1});
+            m_hits.append({QRectF(cx, rowY(1), 54.0, bh), HitKind::LineHeight, 0});
+            m_hits.append({QRectF(cx + 58.0, rowY(1), 54.0, bh), HitKind::LineHeight, 1});
+            m_hits.append({QRectF(cx + 116.0, rowY(1), 54.0, bh), HitKind::LineHeight, 2});
+            m_hits.append({QRectF(cx, rowY(2), 74.0, bh), HitKind::ThemePaper, -1});
+            m_hits.append({QRectF(cx + 80.0, rowY(2), 74.0, bh), HitKind::ThemeSepia, -1});
+            m_hits.append({QRectF(cx + 160.0, rowY(2), 74.0, bh), HitKind::ThemeNight, -1});
         }
     }
 }
@@ -494,7 +527,7 @@ void ReadingWindow::rebuildHits()
 ReadingWindow::Palette ReadingWindow::palette() const
 {
     Palette c;
-    // 纸白 + 墨色 + 赭石（应用默认外观）
+    // 纸白 + 墨色 + 赭石（应用默认外观；小说纸白主题的浮层也是这套）
     c.barBg = Theme::kCard;
     c.barLine = Theme::kHairline;
     c.barText = Theme::kInk;
@@ -509,6 +542,14 @@ ReadingWindow::Palette ReadingWindow::palette() const
     c.stageMuted = QColor(0xa3, 0x9b, 0x8c);
     c.track = Theme::kHairline;
     c.trackFill = Theme::kAccent;
+    c.chromeSolid = true;
+    c.chromeFg = c.barText;
+    c.chromeMuted = c.barMuted;
+    c.chromeHover = c.barHover;
+    c.chromeTrack = c.track;
+    c.chromeFill = c.trackFill;
+    c.panelBg = c.barBg;
+    c.panelBorder = c.barLine;
 
     if (m_ready && !m_isComic) {
         if (m_novelTheme == NovelTheme::Sepia) {
@@ -544,7 +585,33 @@ ReadingWindow::Palette ReadingWindow::palette() const
             c.stageText = QColor(0x26, 0x23, 0x1d);
             c.stageMuted = QColor(0x8c, 0x85, 0x78);
         }
+        // 小说的浮层用当前主题的实底条
+        c.chromeFg = c.barText;
+        c.chromeMuted = c.barMuted;
+        c.chromeHover = c.barHover;
+        c.chromeTrack = c.track;
+        c.chromeFill = c.trackFill;
+        c.panelBg = c.barBg;
+        c.panelBorder = c.barLine;
+        return c;
     }
+
+    // 漫画的浮层：压在画面上的暖黑渐变 + 米白字 + 暖深色面板
+    c.chromeSolid = false;
+    c.chromeFg = QColor(0xf2, 0xee, 0xe5);
+    c.chromeMuted = QColor(0xb9, 0xb1, 0xa2);
+    c.chromeHover = QColor(255, 255, 255, 26);
+    c.chromeTrack = QColor(255, 255, 255, 60);
+    c.chromeFill = QColor(0xf2, 0xee, 0xe5);
+    c.panelBg = QColor(0x2a, 0x27, 0x24);
+    c.panelBorder = QColor(255, 255, 255, 36);
+    c.barText = c.chromeFg;
+    c.barMuted = c.chromeMuted;
+    c.barHover = c.chromeHover;
+    c.barLine = QColor(255, 255, 255, 30);
+    c.accentSoft = QColor(240, 228, 213, 30);
+    c.accentSoftLine = QColor(240, 228, 213, 80);
+    c.accentText = QColor(0xf0, 0xe4, 0xd5);
     return c;
 }
 
@@ -582,8 +649,7 @@ void ReadingWindow::paintEvent(QPaintEvent *event)
         p.fillRect(m_stageRect, pal.stageBg);
         paintNovel(p, pal);
     }
-    paintTopBar(p, pal);
-    paintBottomBar(p, pal);
+    paintChrome(p, pal);
     p.restore();
 }
 
@@ -599,49 +665,30 @@ void ReadingWindow::paintError(QPainter &p, const Palette &pal)
                m_error.isEmpty() ? QStringLiteral("没有可显示的内容") : m_error);
 }
 
-void ReadingWindow::drawWinButton(QPainter &p, const QRectF &rect, HitKind kind, bool hover, bool pressed,
-                                  const Palette &pal) const
+QString ReadingWindow::bottomInfoText() const
 {
-    p.save();
-    const bool isClose = (kind == HitKind::Close);
-    if (isClose && hover) {
-        p.fillRect(rect, QColor(0xc4, 0x45, 0x3a));
-        if (pressed)
-            p.fillRect(rect, QColor(0, 0, 0, 26));
-    } else if (hover) {
-        p.fillRect(rect, pal.barHover);
-        if (pressed)
-            p.fillRect(rect, QColor(28, 26, 21, 22));
-    }
-
-    QColor fg = (isClose && hover) ? QColor(Qt::white) : pal.barText;
-    p.setPen(QPen(fg, 1.25));
-    p.setBrush(Qt::NoBrush);
-    const QPointF c = rect.center();
-    const qreal cx = c.x(), cy = c.y();
-    if (kind == HitKind::Minimize) {
-        p.drawLine(QPointF(cx - 5, cy), QPointF(cx + 5, cy));
-    } else if (kind == HitKind::Maximize) {
-        if (windowZoomed()) {
-            p.drawRect(QRectF(cx - 5.5, cy - 2.5, 8, 8));
-            p.drawRect(QRectF(cx - 2.5, cy - 5.5, 8, 8));
-        } else {
-            p.drawRect(QRectF(cx - 4.5, cy - 4.5, 9, 9));
+    if (m_isComic) {
+        const int pc = m_comic.pageCount();
+        const int cur = qBound(0, m_pageIndex, qMax(0, pc - 1));
+        if (m_comicMode == ComicMode::Double) {
+            const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
+            return sp.second >= 0 ? QStringLiteral("%1–%2 / %3").arg(sp.first + 1).arg(sp.second + 1).arg(pc)
+                                  : QStringLiteral("%1 / %2").arg(sp.first + 1).arg(pc);
         }
-    } else if (kind == HitKind::Close) {
-        p.drawLine(QPointF(cx - 4.5, cy - 4.5), QPointF(cx + 4.5, cy + 4.5));
-        p.drawLine(QPointF(cx + 4.5, cy - 4.5), QPointF(cx - 4.5, cy + 4.5));
+        if (m_comicMode == ComicMode::Scroll)
+            return QStringLiteral("%1 / %2 · 卷轴").arg(cur + 1).arg(pc);
+        return QStringLiteral("%1 / %2").arg(cur + 1).arg(pc);
     }
-    p.restore();
+    return QStringLiteral("第 %1 / %2 章").arg(m_chapter + 1).arg(m_novel.chapterCount());
 }
 
-void ReadingWindow::drawChip(QPainter &p, const QRectF &rect, const QString &text, bool active, bool hover,
-                             bool pressed, bool enabled, const Palette &pal) const
+void ReadingWindow::drawSegChip(QPainter &p, const QRectF &rect, const QString &text, bool active, bool hover,
+                                bool pressed, bool enabled, const Palette &pal) const
 {
     p.save();
     QColor bg = Qt::transparent;
     QColor border = Qt::transparent;
-    QColor fg = enabled ? pal.barMuted : QColor(pal.barMuted.red(), pal.barMuted.green(), pal.barMuted.blue(), 110);
+    QColor fg = enabled ? pal.barMuted : QColor(pal.barMuted.red(), pal.barMuted.green(), pal.barMuted.blue(), 100);
     if (active) {
         bg = pal.accentSoft;
         border = pal.accentSoftLine;
@@ -650,14 +697,17 @@ void ReadingWindow::drawChip(QPainter &p, const QRectF &rect, const QString &tex
     if (enabled) {
         if (hover) {
             if (active) {
-                bg = pal.accentSoft.darker(104);
+                bg = QColor(pal.accentSoft.red(), pal.accentSoft.green(), pal.accentSoft.blue(),
+                            qMin(255, pal.accentSoft.alpha() + 26));
             } else {
                 bg = pal.barHover;
                 fg = pal.barText;
             }
         }
         if (pressed)
-            bg = active ? pal.accentSoft.darker(110) : QColor(28, 26, 21, 30);
+            bg = active ? QColor(pal.accentSoft.red(), pal.accentSoft.green(), pal.accentSoft.blue(),
+                                 qMin(255, pal.accentSoft.alpha() + 48))
+                        : pal.barHover;
     }
     const QRectF rr = rect.adjusted(0.5, 0.5, -0.5, -0.5);
     QPainterPath path;
@@ -669,185 +719,280 @@ void ReadingWindow::drawChip(QPainter &p, const QRectF &rect, const QString &tex
         p.setBrush(Qt::NoBrush);
         p.drawPath(path);
     }
-    p.setFont(uiFont(11, active));
+    p.setFont(uiFont(12, active));
     p.setPen(fg);
     p.drawText(rect, Qt::AlignCenter, text);
     p.restore();
 }
 
-void ReadingWindow::paintTopBar(QPainter &p, const Palette &pal)
+void ReadingWindow::drawThemeChip(QPainter &p, const QRectF &rect, const QString &text, const QColor &swatch,
+                                  bool active, bool hover, bool pressed, const Palette &pal) const
 {
-    p.fillRect(m_topBarRect, pal.barBg);
-    p.fillRect(QRectF(m_topBarRect.left(), m_topBarRect.bottom() - 1.0, m_topBarRect.width(), 1.0), pal.barLine);
-
-    // 右侧按钮留给标题的空间：3 个窗口按钮 + 小说时的「目录」
-    qreal rightLimit = m_topBarRect.right() - 3 * 42.0 - 8.0;
-    if (m_ready && !m_isComic)
-        rightLimit -= 48.0 + 4.0;
-
-    // 类型角标
-    const QString badge = m_ready ? (m_isComic ? QStringLiteral("漫画") : QStringLiteral("小说")) : QStringLiteral("阅读");
-    const QFont badgeFont = uiFont(10, true);
-    const QFontMetricsF bfm(badgeFont);
-    const qreal bw = bfm.horizontalAdvance(badge) + 16.0;
-    const QRectF badgeRect(rightLimit - bw, m_topBarRect.top() + (kTopBarH - 18.0) / 2.0, bw, 18.0);
-
-    // 书名
-    const QString title = m_ready ? m_book.title : QStringLiteral("墨卷阅读");
-    const QFont titleFont = uiFont(13, true);
-    const QRectF titleRect(m_topBarRect.left() + 18.0, m_topBarRect.top(),
-                           qMax(20.0, badgeRect.left() - 12.0 - (m_topBarRect.left() + 18.0)), kTopBarH);
-    p.setFont(titleFont);
-    p.setPen(pal.barText);
-    p.drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft,
-               QFontMetricsF(titleFont).elidedText(title, Qt::ElideRight, titleRect.width()));
-
-    // 角标底
-    QPainterPath badgePath;
-    badgePath.addRoundedRect(badgeRect.adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
-    const bool novelAccent = m_ready && !m_isComic;
-    p.fillPath(badgePath, novelAccent ? pal.accentSoft : pal.barHover);
-    p.setPen(QPen(novelAccent ? pal.accentSoftLine : pal.barLine, 1.0));
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(badgePath);
-    p.setFont(badgeFont);
-    p.setPen(novelAccent ? pal.accentText : pal.barMuted);
-    p.drawText(badgeRect, Qt::AlignCenter, badge);
-
-    // 按钮
-    for (const Hit &h : m_hits) {
-        const bool hover = (m_hoverKind == h.kind && m_hoverArg == h.arg);
-        const bool pressed = (m_pressedKind == h.kind && m_pressedArg == h.arg);
-        if (h.kind == HitKind::Minimize || h.kind == HitKind::Maximize || h.kind == HitKind::Close) {
-            drawWinButton(p, h.rect, h.kind, hover, pressed, pal);
-        } else if (h.kind == HitKind::Toc) {
-            if (m_tocOpen) {
-                drawChip(p, h.rect, QStringLiteral("目录"), true, hover, pressed, true, pal);
-            } else {
-                drawChip(p, h.rect, QStringLiteral("目录"), false, hover, pressed, true, pal);
-            }
+    p.save();
+    QColor bg = Qt::transparent;
+    QColor border = Qt::transparent;
+    QColor fg = pal.barMuted;
+    if (active) {
+        bg = pal.accentSoft;
+        border = pal.accentSoftLine;
+        fg = pal.accentText;
+    }
+    if (hover) {
+        if (active) {
+            bg = QColor(pal.accentSoft.red(), pal.accentSoft.green(), pal.accentSoft.blue(),
+                        qMin(255, pal.accentSoft.alpha() + 26));
+        } else {
+            bg = pal.barHover;
+            fg = pal.barText;
         }
     }
+    if (pressed)
+        bg = pal.barHover;
+    const QRectF rr = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+    QPainterPath path;
+    path.addRoundedRect(rr, 7, 7);
+    if (bg.alpha() > 0)
+        p.fillPath(path, bg);
+    if (border.alpha() > 0) {
+        p.setPen(QPen(border, 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+    }
+    // 主题色圆点
+    p.setPen(QPen(QColor(140, 128, 112, 140), 1.0));
+    p.setBrush(swatch);
+    p.drawEllipse(QPointF(rect.left() + 16.0, rect.center().y()), 6.0, 6.0);
+    p.setFont(uiFont(12, active));
+    p.setPen(fg);
+    p.drawText(QRectF(rect.left() + 28.0, rect.top(), rect.width() - 30.0, rect.height()),
+               Qt::AlignVCenter | Qt::AlignLeft, text);
+    p.restore();
 }
 
-void ReadingWindow::paintBottomBar(QPainter &p, const Palette &pal)
+void ReadingWindow::drawIconButton(QPainter &p, const QRectF &rect, HitKind kind, bool hover, bool pressed,
+                                   const Palette &pal) const
 {
-    p.fillRect(m_bottomBarRect, pal.barBg);
-    p.fillRect(QRectF(m_bottomBarRect.left(), m_bottomBarRect.top(), m_bottomBarRect.width(), 1.0), pal.barLine);
-    if (!m_ready)
-        return;
-
-    // ---- 左侧：页码 / 章节 ----
-    const QFont infoFont = uiFont(11);
-    const QRectF infoRect(m_bottomBarRect.left() + 18.0, m_bottomBarRect.top(),
-                          qMax(20.0, m_progressRect.left() - 10.0 - (m_bottomBarRect.left() + 18.0)),
-                          m_bottomBarRect.height());
-    QString info;
-    if (m_isComic) {
-        const int pc = m_comic.pageCount();
-        if (m_comicMode == ComicMode::Double) {
-            const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
-            info = sp.second >= 0 ? QStringLiteral("第 %1–%2 / %3 页").arg(sp.first + 1).arg(sp.second + 1).arg(pc)
-                                  : QStringLiteral("第 %1 / %2 页").arg(sp.first + 1).arg(pc);
-        } else if (m_comicMode == ComicMode::Scroll) {
-            info = QStringLiteral("第 %1 / %2 页 · 卷轴").arg(qBound(0, m_pageIndex, qMax(0, pc - 1)) + 1).arg(pc);
-        } else {
-            info = QStringLiteral("第 %1 / %2 页").arg(qBound(0, m_pageIndex, qMax(0, pc - 1)) + 1).arg(pc);
-        }
-    } else {
-        const QString head = QStringLiteral("第 %1 / %2 章").arg(m_chapter + 1).arg(m_novel.chapterCount());
-        info = QFontMetricsF(infoFont).elidedText(head + QStringLiteral(" · ") + m_novel.chapterTitle(m_chapter),
-                                                  Qt::ElideRight, infoRect.width());
+    p.save();
+    const bool isClose = (kind == HitKind::Close);
+    if (isClose && hover) {
+        QPainterPath rp;
+        rp.addRoundedRect(rect, 6, 6);
+        p.fillPath(rp, pressed ? QColor(0xa8, 0x39, 0x30) : QColor(0xc4, 0x45, 0x3a));
+    } else if (hover) {
+        QPainterPath rp;
+        rp.addRoundedRect(rect, 6, 6);
+        const QColor hb = pal.chromeHover;
+        p.fillPath(rp, pressed ? QColor(hb.red(), hb.green(), hb.blue(), qMin(255, hb.alpha() + 26)) : hb);
     }
-    p.setFont(infoFont);
-    p.setPen(pal.barMuted);
-    p.drawText(infoRect, Qt::AlignVCenter | Qt::AlignLeft, info);
+    const QColor fg = (isClose && hover) ? QColor(Qt::white) : pal.chromeFg;
+    switch (kind) {
+    case HitKind::Minimize:
+        drawGlyph(p, rect, kGlyphMin, fg, 11);
+        break;
+    case HitKind::Maximize:
+        drawGlyph(p, rect, windowZoomed() ? kGlyphRestore : kGlyphMax, fg, 11);
+        break;
+    case HitKind::Close:
+        drawGlyph(p, rect, kGlyphClose, fg, 11);
+        break;
+    case HitKind::Settings:
+        if (m_isComic) {
+            drawGlyph(p, rect, kGlyphSettings, fg, 15);
+        } else {
+            p.setFont(uiFont(13, true));
+            p.setPen(fg);
+            p.drawText(rect, Qt::AlignCenter, QStringLiteral("Aa"));
+        }
+        break;
+    case HitKind::Toc:
+        drawGlyph(p, rect, kGlyphList, fg, 15);
+        break;
+    default:
+        break;
+    }
+    p.restore();
+}
+
+void ReadingWindow::drawSlider(QPainter &p, const QRectF &rect, double ratio, const Palette &pal) const
+{
+    p.save();
+    const QRectF track(rect.left(), rect.center().y() - 1.5, rect.width(), 3.0);
+    QPainterPath tp;
+    tp.addRoundedRect(track, 1.5, 1.5);
+    p.fillPath(tp, pal.chromeTrack);
+    const double fillW = qMax(0.0, track.width() * qBound(0.0, ratio, 1.0));
+    if (fillW > 0.5) {
+        QPainterPath fp;
+        fp.addRoundedRect(QRectF(track.left(), track.top(), fillW, track.height()), 1.5, 1.5);
+        p.fillPath(fp, pal.chromeFill);
+    }
+    const bool active = (m_hoverKind == HitKind::ProgressTrack || m_draggingSlider);
+    p.setPen(Qt::NoPen);
+    p.setBrush(pal.chromeFill);
+    p.drawEllipse(QPointF(track.left() + fillW, track.center().y()), active ? 5.5 : 4.0, active ? 5.5 : 4.0);
+    p.restore();
+}
+
+void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
+{
+    if (!m_ready || m_tocOpen || !m_chromeVisible)
+        return;
+    p.save();
+
+    // ---- 顶 / 底条的背景 ----
+    QRectF solidTop, solidBottom;
+    if (pal.chromeSolid) {
+        solidTop = QRectF(m_topBarRect.left(), m_topBarRect.top(), m_topBarRect.width(), 46.0);
+        solidBottom = QRectF(m_bottomBarRect.left(), m_bottomBarRect.bottom() + 1.0 - 54.0,
+                             m_bottomBarRect.width(), 54.0);
+        p.fillRect(solidTop, pal.barBg);
+        p.fillRect(QRectF(solidTop.left(), solidTop.bottom() - 1.0, solidTop.width(), 1.0), pal.barLine);
+        p.fillRect(solidBottom, pal.barBg);
+        p.fillRect(QRectF(solidBottom.left(), solidBottom.top(), solidBottom.width(), 1.0), pal.barLine);
+    } else {
+        QLinearGradient gt(m_topBarRect.topLeft(), m_topBarRect.bottomLeft());
+        gt.setColorAt(0.0, QColor(14, 12, 10, 205));
+        gt.setColorAt(0.55, QColor(14, 12, 10, 96));
+        gt.setColorAt(1.0, QColor(14, 12, 10, 0));
+        p.fillRect(m_topBarRect, gt);
+        QLinearGradient gb(m_bottomBarRect.bottomLeft(), m_bottomBarRect.topLeft());
+        gb.setColorAt(0.0, QColor(14, 12, 10, 215));
+        gb.setColorAt(0.55, QColor(14, 12, 10, 100));
+        gb.setColorAt(1.0, QColor(14, 12, 10, 0));
+        p.fillRect(m_bottomBarRect, gb);
+    }
+
+    // ---- 顶条：书名 ----
+    const QFont titleFont = uiFont(13, true);
+    const QRectF titleRect(m_cardRect.left() + 22.0, m_topBarRect.top(),
+                           qMax(40.0, m_cardRect.width() - 22.0 - 10.0 - 3 * 36.0 - 12.0), 46.0);
+    p.setFont(titleFont);
+    p.setPen(QColor(pal.chromeFg.red(), pal.chromeFg.green(), pal.chromeFg.blue(), 235));
+    p.drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft,
+               QFontMetricsF(titleFont).elidedText(m_book.title, Qt::ElideRight, titleRect.width()));
+
+    // ---- 底条左侧：页码 / 章节 ----
+    const QRectF infoRect(m_cardRect.left() + 22.0, m_bottomBarRect.top(),
+                          qMax(20.0, m_progressRect.left() - 10.0 - (m_cardRect.left() + 22.0)), 54.0);
+    p.setFont(uiFont(12));
+    p.setPen(pal.chromeMuted);
+    p.drawText(infoRect, Qt::AlignVCenter | Qt::AlignLeft, bottomInfoText());
 
     // ---- 进度条 ----
-    const double ratio = progressRatio();
-    QPainterPath trackPath;
-    trackPath.addRoundedRect(m_progressRect, 2, 2);
-    p.fillPath(trackPath, pal.track);
-    const double fillW = qMax(0.0, m_progressRect.width() * ratio);
-    if (fillW > 0.5) {
-        QPainterPath fillPath;
-        fillPath.addRoundedRect(QRectF(m_progressRect.left(), m_progressRect.top(),
-                                       qMax(4.0, fillW), m_progressRect.height()), 2, 2);
-        p.fillPath(fillPath, pal.trackFill);
-    }
-    if (m_hoverKind == HitKind::ProgressTrack || m_draggingSlider) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(pal.trackFill);
-        p.drawEllipse(QPointF(m_progressRect.left() + fillW, m_progressRect.center().y()), 5.0, 5.0);
-    }
+    drawSlider(p, m_progressRect, progressRatio(), pal);
 
-    // ---- 右侧控件 ----
-    const QRectF fontDownRect = [this]() -> QRectF {
-        for (const Hit &h : m_hits) if (h.kind == HitKind::FontDown) return h.rect;
-        return QRectF();
-    }();
-    const QRectF fontUpRect = [this]() -> QRectF {
-        for (const Hit &h : m_hits) if (h.kind == HitKind::FontUp) return h.rect;
-        return QRectF();
-    }();
-
+    // ---- 按钮 ----
     for (const Hit &h : m_hits) {
-        if (h.kind == HitKind::ProgressTrack || h.kind == HitKind::TocRow)
-            continue;
         const bool hover = (m_hoverKind == h.kind && m_hoverArg == h.arg);
         const bool pressed = (m_pressedKind == h.kind && m_pressedArg == h.arg);
         switch (h.kind) {
-        case HitKind::ModeSingle:
-            drawChip(p, h.rect, QStringLiteral("单页"), m_comicMode == ComicMode::Single, hover, pressed, true, pal);
-            break;
-        case HitKind::ModeDouble:
-            drawChip(p, h.rect, QStringLiteral("双页"), m_comicMode == ComicMode::Double, hover, pressed, true, pal);
-            break;
-        case HitKind::ModeScroll:
-            drawChip(p, h.rect, QStringLiteral("卷轴"), m_comicMode == ComicMode::Scroll, hover, pressed, true, pal);
-            break;
-        case HitKind::ZoomOut:
-            drawChip(p, h.rect, QStringLiteral("−"), false, hover, pressed, m_zoom > kMinZoom + 0.001, pal);
-            break;
-        case HitKind::ZoomReset:
-            drawChip(p, h.rect, QStringLiteral("%1%").arg(qRound(m_zoom * 100.0)), false, hover, pressed, true, pal);
-            break;
-        case HitKind::ZoomIn:
-            drawChip(p, h.rect, QStringLiteral("+"), false, hover, pressed, m_zoom < kMaxZoom - 0.001, pal);
-            break;
-        case HitKind::ThemePaper:
-            drawChip(p, h.rect, QStringLiteral("纸白"), m_novelTheme == NovelTheme::Paper, hover, pressed, true, pal);
-            break;
-        case HitKind::ThemeSepia:
-            drawChip(p, h.rect, QStringLiteral("暖黄"), m_novelTheme == NovelTheme::Sepia, hover, pressed, true, pal);
-            break;
-        case HitKind::ThemeNight:
-            drawChip(p, h.rect, QStringLiteral("墨黑"), m_novelTheme == NovelTheme::Night, hover, pressed, true, pal);
-            break;
-        case HitKind::FontDown:
-            drawChip(p, h.rect, QStringLiteral("A−"), false, hover, pressed,
-                     m_novelFontPx > AppSettings::kMinNovelFontSize, pal);
-            break;
-        case HitKind::FontUp:
-            drawChip(p, h.rect, QStringLiteral("A+"), false, hover, pressed,
-                     m_novelFontPx < AppSettings::kMaxNovelFontSize, pal);
-            break;
-        case HitKind::LineHeight:
-            drawChip(p, h.rect, QStringLiteral("行距 %1").arg(m_novelLineHeight, 0, 'f', 1), false, hover, pressed, true, pal);
+        case HitKind::Minimize:
+        case HitKind::Maximize:
+        case HitKind::Close:
+        case HitKind::Settings:
+        case HitKind::Toc:
+            drawIconButton(p, h.rect, h.kind, hover, pressed, pal);
             break;
         default:
             break;
         }
     }
 
+    // ---- 设置面板 ----
+    if (m_settingsOpen)
+        paintPanel(p, pal);
+    p.restore();
+}
+
+void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
+{
+    if (!m_settingsOpen || m_panelRect.isEmpty())
+        return;
+    p.save();
+    QPainterPath path;
+    path.addRoundedRect(m_panelRect.adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+    p.fillPath(path, pal.panelBg);
+    p.setPen(QPen(pal.panelBorder, 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+
+    // 行标签
+    const QStringList labels = m_isComic
+            ? QStringList{QStringLiteral("阅读模式"), QStringLiteral("缩放")}
+            : QStringList{QStringLiteral("字号"), QStringLiteral("行距"), QStringLiteral("主题")};
+    p.setFont(uiFont(11));
+    p.setPen(pal.barMuted);
+    for (int i = 0; i < labels.size(); ++i) {
+        const QRectF lr(m_panelRect.left() + 16.0, m_panelRect.top() + 16.0 + i * 42.0, 52.0, 30.0);
+        p.drawText(lr, Qt::AlignVCenter | Qt::AlignLeft, labels.at(i));
+    }
+
+    // 控件（矩形已经在 rebuildHits 里算好，这里只画）
+    const double presets[3] = {1.4, 1.8, 2.2};
+    QRectF fontDownRect, fontUpRect;
+    for (const Hit &h : m_hits) {
+        const bool hover = (m_hoverKind == h.kind && m_hoverArg == h.arg);
+        const bool pressed = (m_pressedKind == h.kind && m_pressedArg == h.arg);
+        switch (h.kind) {
+        case HitKind::ModeSingle:
+            drawSegChip(p, h.rect, QStringLiteral("单页"), m_comicMode == ComicMode::Single, hover, pressed, true, pal);
+            break;
+        case HitKind::ModeDouble:
+            drawSegChip(p, h.rect, QStringLiteral("双页"), m_comicMode == ComicMode::Double, hover, pressed, true, pal);
+            break;
+        case HitKind::ModeScroll:
+            drawSegChip(p, h.rect, QStringLiteral("卷轴"), m_comicMode == ComicMode::Scroll, hover, pressed, true, pal);
+            break;
+        case HitKind::ZoomOut:
+            drawSegChip(p, h.rect, QStringLiteral("−"), false, hover, pressed, m_zoom > kMinZoom + 0.001, pal);
+            break;
+        case HitKind::ZoomReset:
+            drawSegChip(p, h.rect, QStringLiteral("%1%").arg(qRound(m_zoom * 100.0)), false, hover, pressed, true, pal);
+            break;
+        case HitKind::ZoomIn:
+            drawSegChip(p, h.rect, QStringLiteral("+"), false, hover, pressed, m_zoom < kMaxZoom - 0.001, pal);
+            break;
+        case HitKind::FontDown:
+            drawSegChip(p, h.rect, QStringLiteral("A−"), false, hover, pressed,
+                        m_novelFontPx > AppSettings::kMinNovelFontSize, pal);
+            fontDownRect = h.rect;
+            break;
+        case HitKind::FontUp:
+            drawSegChip(p, h.rect, QStringLiteral("A+"), false, hover, pressed,
+                        m_novelFontPx < AppSettings::kMaxNovelFontSize, pal);
+            fontUpRect = h.rect;
+            break;
+        case HitKind::LineHeight: {
+            const int idx = qBound(0, h.arg, 2);
+            const bool active = qAbs(m_novelLineHeight - presets[idx]) < 0.05;
+            drawSegChip(p, h.rect, QStringLiteral("%1").arg(presets[idx], 0, 'f', 1), active, hover, pressed, true, pal);
+            break;
+        }
+        case HitKind::ThemePaper:
+            drawThemeChip(p, h.rect, QStringLiteral("纸白"), QColor(0xf4, 0xf0, 0xe6),
+                          m_novelTheme == NovelTheme::Paper, hover, pressed, pal);
+            break;
+        case HitKind::ThemeSepia:
+            drawThemeChip(p, h.rect, QStringLiteral("暖黄"), QColor(0xf0, 0xe2, 0xc4),
+                          m_novelTheme == NovelTheme::Sepia, hover, pressed, pal);
+            break;
+        case HitKind::ThemeNight:
+            drawThemeChip(p, h.rect, QStringLiteral("墨黑"), QColor(0x1e, 0x1c, 0x19),
+                          m_novelTheme == NovelTheme::Night, hover, pressed, pal);
+            break;
+        default:
+            break;
+        }
+    }
     // 字号数值（A− 与 A+ 之间）
     if (!m_isComic && !fontDownRect.isEmpty() && !fontUpRect.isEmpty()) {
-        const QRectF numRect(fontDownRect.right() + 2.0, fontDownRect.top(),
-                             qMax(0.0, fontUpRect.left() - fontDownRect.right() - 4.0), fontDownRect.height());
-        p.setFont(uiFont(11, true));
+        p.setFont(uiFont(13, true));
         p.setPen(pal.barText);
-        p.drawText(numRect, Qt::AlignCenter, QString::number(m_novelFontPx));
+        p.drawText(QRectF(fontDownRect.right(), fontDownRect.top(),
+                          qMax(0.0, fontUpRect.left() - fontDownRect.right()), fontDownRect.height()),
+                   Qt::AlignCenter, QString::number(m_novelFontPx));
     }
+    p.restore();
 }
 
 // =====================================================================
@@ -1346,8 +1491,8 @@ void ReadingWindow::centerScrollOnPage(int page)
 
 double ReadingWindow::currentNovelTextWidth() const
 {
-    const double pad = m_stageRect.width() > 700.0 ? 72.0 : 36.0;
-    return qMax(220.0, qMin(720.0, m_stageRect.width() - 2.0 * pad));
+    const double pad = m_stageRect.width() > 700.0 ? 80.0 : 40.0;
+    return qMax(220.0, qMin(700.0, m_stageRect.width() - 2.0 * pad));
 }
 
 double ReadingWindow::novelFraction() const
@@ -1527,23 +1672,35 @@ void ReadingWindow::paintToc(QPainter &p, const Palette &pal)
 
     p.save();
     p.setClipRect(m_stageRect);
+
+    // 抽屉右边压一层很淡的遮罩，让目录浮在正文上面（点外面就收起）
+    const QRectF outside(dr.right(), m_stageRect.top(),
+                         qMax(0.0, m_stageRect.right() - dr.right()), m_stageRect.height());
+    if (!outside.isEmpty()) {
+        p.fillRect(outside, QColor(20, 17, 13, 64));
+    }
     p.fillRect(dr, pal.barBg);
     p.fillRect(QRectF(dr.right() - 1.0, dr.top(), 1.0, dr.height()), pal.barLine);
 
-    // 标题
-    p.setFont(uiFont(12, true));
+    // 标题：目录 + 共 N 章
+    p.setFont(uiFont(16, true));
     p.setPen(pal.barText);
-    p.drawText(QRectF(dr.left() + 18.0, dr.top(), dr.width() - 36.0, kTocHeaderH),
-               Qt::AlignVCenter | Qt::AlignLeft,
-               QStringLiteral("目录 · 共 %1 章").arg(m_novel.chapterCount()));
+    p.drawText(QRectF(dr.left() + 22.0, dr.top(), dr.width() - 44.0, kTocHeaderH),
+               Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("目录"));
+    p.setFont(uiFont(11));
+    p.setPen(pal.barMuted);
+    p.drawText(QRectF(dr.left() + 22.0, dr.top(), dr.width() - 44.0, kTocHeaderH),
+               Qt::AlignVCenter | Qt::AlignRight,
+               QStringLiteral("共 %1 章").arg(m_novel.chapterCount()));
     p.fillRect(QRectF(dr.left(), dr.top() + kTocHeaderH - 1.0, dr.width() - 1.0, 1.0), pal.barLine);
 
     // 列表
     const QRectF list = tocListRect();
     p.save();
     p.setClipRect(list);
-    const QFont listFont = uiFont(12);
-    const QFont curFont = uiFont(12, true);
+    const QFont listFont = uiFont(13);
+    const QFont curFont = uiFont(13, true);
+    const QFont numFont = uiFont(11);
     const QFontMetricsF listFm(listFont);
     const QFontMetricsF curFm(curFont);
     const int n = m_novel.chapterCount();
@@ -1552,24 +1709,35 @@ void ReadingWindow::paintToc(QPainter &p, const Palette &pal)
         const double y = list.top() + 6.0 + i * kTocRowH - m_tocScroll;
         if (y > list.bottom())
             break;
-        const QRectF row(dr.left() + 10.0, y, dr.width() - 28.0, kTocRowH - 4.0);
+        const QRectF row(dr.left() + 12.0, y, dr.width() - 30.0, kTocRowH - 6.0);
         const bool cur = (i == m_chapter);
         const bool hov = (m_hoverKind == HitKind::TocRow && m_hoverArg == i);
         if (cur) {
             QPainterPath rp;
-            rp.addRoundedRect(row, 7, 7);
+            rp.addRoundedRect(row, 8, 8);
             p.fillPath(rp, pal.accentSoft);
         } else if (hov) {
             QPainterPath rp;
-            rp.addRoundedRect(row, 7, 7);
+            rp.addRoundedRect(row, 8, 8);
             p.fillPath(rp, pal.barHover);
         }
+        // 左侧细竖条标当前章
+        if (cur) {
+            QPainterPath bar;
+            bar.addRoundedRect(QRectF(row.left(), row.top() + 8.0, 2.5, row.height() - 16.0), 1.25, 1.25);
+            p.fillPath(bar, pal.accent);
+        }
+        // 序号
+        p.setFont(numFont);
+        p.setPen(cur ? pal.accentText : pal.barMuted);
+        p.drawText(QRectF(row.left() + 14.0, row.top(), 26.0, row.height()),
+                   Qt::AlignVCenter | Qt::AlignLeft, QString::number(i + 1));
+        // 标题
         p.setFont(cur ? curFont : listFont);
-        p.setPen(cur ? pal.accentText : (hov ? pal.barText : pal.barMuted));
-        const QString text = QStringLiteral("%1  %2").arg(i + 1, 2).arg(m_novel.chapterTitle(i));
-        const QString shown = (cur ? curFm : listFm).elidedText(text, Qt::ElideRight, row.width() - 20.0);
-        p.drawText(QRectF(row.left() + 10.0, row.top(), row.width() - 20.0, row.height()),
-                   Qt::AlignVCenter | Qt::AlignLeft, shown);
+        p.setPen(cur ? pal.accentText : (hov ? pal.barText : pal.barText));
+        const QRectF tr(row.left() + 42.0, row.top(), row.width() - 52.0, row.height());
+        const QString shown = (cur ? curFm : listFm).elidedText(m_novel.chapterTitle(i), Qt::ElideRight, tr.width());
+        p.drawText(tr, Qt::AlignVCenter | Qt::AlignLeft, shown);
     }
     p.restore();
 
@@ -1651,21 +1819,14 @@ void ReadingWindow::setNovelFont(int px)
     update();
 }
 
-void ReadingWindow::cycleNovelLineHeight()
+void ReadingWindow::setNovelLineHeight(double value)
 {
-    const double presets[3] = {1.4, 1.8, 2.2};
-    double next = presets[0];
-    for (double v : presets) {
-        if (v > m_novelLineHeight + 0.01) {
-            next = v;
-            break;
-        }
-    }
-    if (qFuzzyCompare(next, m_novelLineHeight))
+    value = qBound(AppSettings::kMinLineHeight, value, AppSettings::kMaxLineHeight);
+    if (qAbs(value - m_novelLineHeight) < 0.001)
         return;
-    m_novelLineHeight = next;
+    m_novelLineHeight = value;
     if (m_settings)
-        m_settings->setNovelLineHeight(next);
+        m_settings->setNovelLineHeight(value);
     m_docDirty = true;
     ensureNovelDoc();
     markProgressDirty();
@@ -1842,6 +2003,92 @@ void ReadingWindow::setHover(HitKind kind, int arg)
     update();
 }
 
+// =====================================================================
+// 浮层：显示 / 隐藏 / 设置面板 / 目录
+// =====================================================================
+
+void ReadingWindow::showChrome()
+{
+    if (!m_ready || m_tocOpen)
+        return;
+    if (!m_chromeVisible) {
+        m_chromeVisible = true;
+        rebuildHits();
+        update();
+    }
+    scheduleChromeHide();
+}
+
+void ReadingWindow::hideChrome()
+{
+    if (!m_ready || !m_chromeVisible || m_settingsOpen || m_tocOpen)
+        return;
+    m_chromeVisible = false;
+    m_hoverKind = HitKind::None;
+    m_hoverArg = -1;
+    m_pressedKind = HitKind::None;
+    m_pressedArg = -1;
+    m_draggingSlider = false;
+    rebuildHits();
+    update();
+}
+
+void ReadingWindow::scheduleChromeHide()
+{
+    if (!m_chromeTimer)
+        return;
+    if (m_settingsOpen) {
+        m_chromeTimer->stop();
+        return;
+    }
+    m_chromeTimer->start(kChromeHideMs);
+}
+
+void ReadingWindow::toggleChrome()
+{
+    if (!m_ready || m_tocOpen)
+        return;
+    if (m_chromeVisible) {
+        m_settingsOpen = false;
+        m_chromeVisible = false;
+        if (m_chromeTimer)
+            m_chromeTimer->stop();
+        m_hoverKind = HitKind::None;
+        m_hoverArg = -1;
+        m_draggingSlider = false;
+        rebuildHits();
+        update();
+    } else {
+        showChrome();
+    }
+}
+
+void ReadingWindow::toggleSettings()
+{
+    if (!m_ready)
+        return;
+    m_settingsOpen = !m_settingsOpen;
+    if (m_settingsOpen) {
+        m_chromeVisible = true;
+        if (m_chromeTimer)
+            m_chromeTimer->stop();
+    } else {
+        scheduleChromeHide();
+    }
+    rebuildHits();
+    update();
+}
+
+void ReadingWindow::closeToc()
+{
+    if (!m_tocOpen)
+        return;
+    m_tocOpen = false;
+    m_tocScroll = 0;
+    rebuildHits();
+    update();
+}
+
 void ReadingWindow::activateHit(const Hit &hit)
 {
     switch (hit.kind) {
@@ -1854,15 +2101,23 @@ void ReadingWindow::activateHit(const Hit &hit)
     case HitKind::Close:
         close();
         break;
+    case HitKind::Settings:
+        toggleSettings();
+        break;
     case HitKind::Toc:
         if (!m_isComic) {
-            m_tocOpen = !m_tocOpen;
-            if (m_tocOpen)
+            if (m_tocOpen) {
+                closeToc();
+            } else {
+                m_tocOpen = true;
+                m_settingsOpen = false;
+                m_chromeVisible = false;
+                if (m_chromeTimer)
+                    m_chromeTimer->stop();
                 scrollTocToChapter();
-            else
-                m_tocScroll = 0;
-            rebuildHits();
-            update();
+                rebuildHits();
+                update();
+            }
         }
         break;
     case HitKind::ModeSingle:
@@ -1898,15 +2153,14 @@ void ReadingWindow::activateHit(const Hit &hit)
     case HitKind::FontUp:
         setNovelFont(m_novelFontPx + 2);
         break;
-    case HitKind::LineHeight:
-        cycleNovelLineHeight();
+    case HitKind::LineHeight: {
+        const double presets[3] = {1.4, 1.8, 2.2};
+        setNovelLineHeight(presets[qBound(0, hit.arg, 2)]);
         break;
+    }
     case HitKind::TocRow:
         setNovelChapter(hit.arg, 0.0, true);
-        m_tocOpen = false;
-        m_tocScroll = 0;
-        rebuildHits();
-        update();
+        closeToc();
         break;
     case HitKind::ProgressTrack:
     default:
@@ -2022,11 +2276,10 @@ void ReadingWindow::keyPressEvent(QKeyEvent *event)
 {
     const int key = event->key();
     if (key == Qt::Key_Escape) {
-        if (m_ready && !m_isComic && m_tocOpen) {
-            m_tocOpen = false;
-            m_tocScroll = 0;
-            rebuildHits();
-            update();
+        if (m_ready && m_settingsOpen) {
+            toggleSettings();
+        } else if (m_ready && !m_isComic && m_tocOpen) {
+            closeToc();
         } else if (isFullScreen()) {
             toggleFullscreen();
         } else {
@@ -2173,19 +2426,35 @@ void ReadingWindow::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // 目录开着：点抽屉外面就关掉
+    if (m_ready && !m_isComic && m_tocOpen) {
+        if (!m_tocRect.contains(pos))
+            closeToc();
+        return;
+    }
+
     const Qt::Edges edges = edgesAt(pos);
     if (edges) {
         if (QWindow *wh = windowHandle())
             wh->startSystemResize(edges);
         return;
     }
-    if (m_topBarRect.contains(pos)) {
-        beginWindowDrag();
-        return;
+
+    // 浮层露出来时：顶条（非按钮处）拖动窗口，底条 / 面板空白处不翻页
+    if (m_ready && m_chromeVisible) {
+        if (m_settingsOpen && m_panelRect.contains(pos))
+            return;
+        if (m_topBarRect.contains(pos)) {
+            beginWindowDrag();
+            return;
+        }
+        if (m_bottomBarRect.contains(pos)) {
+            scheduleChromeHide();
+            return;
+        }
     }
+
     if (m_stageRect.contains(pos) && m_ready) {
-        if (!m_isComic && m_tocOpen && m_tocRect.contains(pos))
-            return;   // 目录抽屉里的空白处：不翻页
         m_stagePressed = true;
         m_stagePanning = false;
         m_stagePressPos = pos;
@@ -2219,6 +2488,17 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
             update();
         }
         return;
+    }
+
+    // 鼠标靠近顶边 / 底边 → 浮层出现；停在中部就开始倒计时
+    if (m_ready && !m_tocOpen) {
+        const bool inTop = pos.y() <= m_topBarRect.bottom();
+        const bool inBottom = pos.y() >= m_bottomBarRect.top();
+        if (inTop || inBottom) {
+            showChrome();
+        } else if (m_chromeVisible && !m_settingsOpen && !m_panelRect.contains(pos)) {
+            scheduleChromeHide();
+        }
     }
 
     const Hit *h = hitAt(pos);
@@ -2267,21 +2547,29 @@ void ReadingWindow::mouseReleaseEvent(QMouseEvent *event)
         m_stagePanning = false;
         if (panned || !m_stageRect.contains(pos))
             return;
-        if (!m_isComic && m_tocOpen && m_tocRect.contains(pos))
+        if (!m_isComic && m_tocOpen)
             return;
         const double rel = (pos.x() - m_stageRect.left()) / qMax(1.0, m_stageRect.width());
-        if (m_isComic) {
-            if (m_comicMode == ComicMode::Scroll)
-                return;
-            if (rel < 0.28)
-                prevComicStep();
-            else if (rel > 0.72)
-                nextComicStep();
-        } else {
-            if (rel < 0.28)
+        if (rel < 0.28) {
+            if (m_isComic) {
+                if (m_comicMode != ComicMode::Scroll)
+                    prevComicStep();
+            } else {
                 novelPageStep(false);
-            else if (rel > 0.72)
+            }
+            if (m_chromeVisible)
+                scheduleChromeHide();
+        } else if (rel > 0.72) {
+            if (m_isComic) {
+                if (m_comicMode != ComicMode::Scroll)
+                    nextComicStep();
+            } else {
                 novelPageStep(true);
+            }
+            if (m_chromeVisible)
+                scheduleChromeHide();
+        } else {
+            toggleChrome();     // 画面中间点一下：显示 / 收起浮层（也能收起设置面板）
         }
     }
 }
@@ -2295,7 +2583,7 @@ void ReadingWindow::mouseDoubleClickEvent(QMouseEvent *event)
     const QPointF pos = event->position();
     if (hitAt(pos))
         return;
-    if (m_topBarRect.contains(pos))
+    if (m_ready && m_chromeVisible && m_topBarRect.contains(pos))
         toggleMaximized();
 }
 
@@ -2340,9 +2628,11 @@ void ReadingWindow::wheelEvent(QWheelEvent *event)
     }
 
     // 小说
-    if (m_tocOpen && m_tocRect.contains(pos)) {
-        if (dy != 0)
-            scrollTocBy(-dy / 120.0 * 90.0);
+    if (m_tocOpen) {
+        if (m_tocRect.contains(pos)) {
+            if (dy != 0)
+                scrollTocBy(-dy / 120.0 * 90.0);
+        }
         event->accept();
         return;
     }
@@ -2356,4 +2646,6 @@ void ReadingWindow::leaveEvent(QEvent *event)
     QWidget::leaveEvent(event);
     setHover(HitKind::None, -1);
     setCursor(Qt::ArrowCursor);
+    if (m_chromeVisible && !m_settingsOpen && !m_tocOpen && m_chromeTimer)
+        m_chromeTimer->start(500);
 }
