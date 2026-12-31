@@ -12,15 +12,15 @@
 #include <QDate>
 #include <QDateTime>
 #include <QEnterEvent>
-#include <QFont>
 #include <QFrame>
-#include <QHBoxLayout>
+#include <QGridLayout>
 #include <QHash>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPalette>
+#include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
@@ -33,34 +33,16 @@ namespace {
 
 // 顶部留白：标题栏 + 工具栏的高度，再空 20px，让第一屏内容正好落在工具栏下面
 constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
+constexpr int kContinueColumns = 3;
 constexpr int kMaxContinueCards = 6;
 constexpr int kMaxListRows = 6;
 constexpr int kMaxHistoryRows = 6;
-constexpr int kChartDays = 14;   // 只用来算「今日 / 近 7 天」时长，不再画柱状图
+constexpr int kChartDays = 14;
 
 QLabel *makeLabel(const QString &text, const QString &objectName, QWidget *parent)
 {
     auto *label = new QLabel(text, parent);
     label->setObjectName(objectName);
-    return label;
-}
-
-/** 书卷气的标题字体：优先思源宋体 / 宋体，跟封面占位字的字体族一致 */
-QFont serifFont(int pixelSize, QFont::Weight weight = QFont::DemiBold)
-{
-    QFont font;
-    font.setFamilies({QStringLiteral("Source Han Serif SC"), QStringLiteral("Noto Serif SC"),
-                      QStringLiteral("SimSun"), QStringLiteral("Microsoft YaHei UI")});
-    font.setPixelSize(pixelSize);
-    font.setWeight(weight);
-    return font;
-}
-
-QLabel *makeSerifLabel(const QString &text, int pixelSize, QWidget *parent)
-{
-    auto *label = new QLabel(text, parent);
-    label->setFont(serifFont(pixelSize));
-    label->setStyleSheet(QStringLiteral("color: #1c1a15; background: transparent;"));
     return label;
 }
 
@@ -105,15 +87,6 @@ void clearLayout(QLayout *layout)
     }
 }
 
-QFrame *makeHairline(QWidget *parent)
-{
-    auto *line = new QFrame(parent);
-    line->setFixedHeight(1);
-    line->setStyleSheet(QStringLiteral("background: #e1dcd0; border: none;"));
-    line->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    return line;
-}
-
 QString formatDurationShort(qint64 seconds)
 {
     if (seconds <= 0)
@@ -145,16 +118,11 @@ QString formatHistoryTime(qint64 secs)
     return dt.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
 }
 
-int progressPercent(const ReadingProgress &p)
-{
-    return qBound(0, qRound(p.finished ? 100.0 : p.percent), 100);
-}
-
 QString continueMeta(const Book &book, const ReadingProgress &p)
 {
-    const int pct = progressPercent(p);
+    const int pct = qBound(0, qRound(p.percent), 100);
     if (p.finished)
-        return QStringLiteral("已读完");
+        return QStringLiteral("已读完 · 100%");
     if (book.type == BookType::Novel) {
         if (p.chapterIndex > 0)
             return QStringLiteral("第 %1 章 · 已读 %2%").arg(p.chapterIndex + 1).arg(pct);
@@ -175,7 +143,7 @@ QString readingListMeta(BookType type, bool hasProgress, const ReadingProgress &
     } else if (progress.finished) {
         state = QStringLiteral("已读完");
     } else {
-        const int pct = progressPercent(progress);
+        const int pct = qBound(0, qRound(progress.percent), 100);
         const bool started = pct > 0 || progress.pageIndex > 0 || progress.chapterIndex > 0;
         state = started ? QStringLiteral("已读 %1%").arg(pct) : QStringLiteral("未开始");
     }
@@ -200,28 +168,6 @@ class ElidedLabel : public QLabel
 {
 public:
     explicit ElidedLabel(const QString &text, QWidget *parent = nullptr)
-        : QLabel(text, parent)
-    {
-        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        Q_UNUSED(event)
-        QPainter p(this);
-        p.setPen(palette().color(QPalette::WindowText));
-        p.setFont(font());
-        p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter,
-                   fontMetrics().elidedText(text(), Qt::ElideRight, width()));
-    }
-};
-
-/** 单行文字：宽不够时中间省略（time / meta 用） */
-class ElidedMetaLabel : public QLabel
-{
-public:
-    explicit ElidedMetaLabel(const QString &text, QWidget *parent = nullptr)
         : QLabel(text, parent)
     {
         setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -314,7 +260,7 @@ ReadingPage::ReadingPage(Database *database, QWidget *parent)
 
     auto *root = new QVBoxLayout(canvas);
     root->setContentsMargins(34, kContentTop, 34, 40);
-    root->setSpacing(22);
+    root->setSpacing(16);
 
     // ---------- 页头：标题 + 副标题 + 类型筛选 ----------
     auto *header = new QHBoxLayout;
@@ -323,7 +269,7 @@ ReadingPage::ReadingPage(Database *database, QWidget *parent)
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
     titleCol->addWidget(makeLabel(QStringLiteral("阅读"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("接着上次读到的地方继续"),
+    titleCol->addWidget(makeLabel(QStringLiteral("继续上次的进度 · 漫画和小说都在同一个阅读空间里"),
                                   QStringLiteral("PageSub"), canvas));
     header->addLayout(titleCol);
     header->addStretch(1);
@@ -354,12 +300,12 @@ ReadingPage::ReadingPage(Database *database, QWidget *parent)
     header->addWidget(chips, 0, Qt::AlignVCenter);
     root->addLayout(header);
 
-    // 主体内容在 reload() 时整体重建
+    // 下面四块内容在 reload() 时整体重建，占位内容已经去掉
     m_bodyHost = new QWidget(canvas);
     m_bodyHost->setObjectName(QStringLiteral("PageCanvas"));
     m_bodyLayout = new QVBoxLayout(m_bodyHost);
     m_bodyLayout->setContentsMargins(0, 0, 0, 0);
-    m_bodyLayout->setSpacing(22);
+    m_bodyLayout->setSpacing(16);
     root->addWidget(m_bodyHost);
     root->addStretch(1);
 
@@ -507,7 +453,6 @@ void ReadingPage::reload()
     const QList<ReadingListEntry> readingList = queryReadingList(&listError);
     const QList<HistoryItem> history = queryHistory(&historyError);
 
-    // 统计只留一行页脚：今日 / 近 7 天 / 累计 / 次数
     ReadingDao reading(*m_database);
     const QDate today = QDate::currentDate();
     const QDate start = today.addDays(-(kChartDays - 1));
@@ -520,6 +465,16 @@ void ReadingPage::reload()
     QHash<QString, qint64> secondsByDay;
     for (const DailyReadingStat &stat : rawDaily)
         secondsByDay.insert(stat.day, stat.seconds);
+
+    QList<DailyReadingStat> series;
+    series.reserve(kChartDays);
+    for (int i = 0; i < kChartDays; ++i) {
+        const QDate day = start.addDays(i);
+        DailyReadingStat stat;
+        stat.day = day.toString(QStringLiteral("yyyy-MM-dd"));
+        stat.seconds = secondsByDay.value(stat.day, 0);
+        series.append(stat);
+    }
     qint64 todaySeconds = 0;
     qint64 last7Seconds = 0;
     for (int i = 0; i < 7; ++i) {
@@ -529,24 +484,10 @@ void ReadingPage::reload()
             todaySeconds = secs;
     }
 
-    // 1) 主位「继续阅读」：只有最近在读的一本
-    buildHero(continueEntries, continueError);
-
-    // 2) 其余在读：横向封面条（已读完的归书架，不算“在读”）
-    QList<ContinueEntry> inProgress;
-    for (int i = 1; i < continueEntries.size(); ++i) {
-        if (!continueEntries.at(i).progress.finished)
-            inProgress.append(continueEntries.at(i));
-    }
-    if (!inProgress.isEmpty())
-        buildInProgress(inProgress);
-
-    // 3) 待读清单 + 阅读记录（两列，不带卡片边框）
+    buildContinueSection(continueEntries, continueError);
     buildListsRow(readingList, listError, history, historyError);
-
-    // 4) 页脚一行统计
-    buildStatsFooter(todaySeconds, last7Seconds, qMax<qint64>(0, totalSeconds),
-                     qMax(0, sessionCount), statError);
+    buildStatsSection(series, todaySeconds, last7Seconds, qMax<qint64>(0, totalSeconds),
+                      qMax(0, sessionCount), statError);
 
     m_bodyLayout->activate();
     viewport()->update();
@@ -567,242 +508,160 @@ QWidget *ReadingPage::makeErrorCard(const QString &title, const QString &hint, Q
     return card;
 }
 
-void ReadingPage::buildHeroEmpty()
+void ReadingPage::buildContinueSection(const QList<ContinueEntry> &entries, const QString &error)
 {
-    auto *card = new QFrame(m_bodyHost);
-    card->setObjectName(QStringLiteral("Card"));
-    auto *lay = new QVBoxLayout(card);
-    lay->setContentsMargins(24, 54, 24, 54);
-    lay->setSpacing(12);
-
-    auto *title = makeSerifLabel(QStringLiteral("还没有在读的书"), 24, card);
-    title->setAlignment(Qt::AlignCenter);
-    lay->addWidget(title);
-
-    auto *hint = makeLabel(QStringLiteral("从书架挑一本开始，读过的书会按最近进度出现在这里。"),
-                           QStringLiteral("SectionHint"), card);
-    hint->setAlignment(Qt::AlignCenter);
-    lay->addWidget(hint);
-
-    lay->addSpacing(6);
-
-    auto *goShelfBtn = new QPushButton(QStringLiteral("去书架挑一本"), card);
-    goShelfBtn->setObjectName(QStringLiteral("PrimaryBtn"));
-    goShelfBtn->setCursor(Qt::PointingHandCursor);
-    goShelfBtn->setFocusPolicy(Qt::NoFocus);
-    goShelfBtn->setFixedHeight(36);
-    goShelfBtn->setMinimumWidth(132);
-    connect(goShelfBtn, &QPushButton::clicked, this, &ReadingPage::shelfRequested);
-    lay->addWidget(goShelfBtn, 0, Qt::AlignHCenter);
-}
-
-void ReadingPage::buildHero(const QList<ContinueEntry> &entries, const QString &error)
-{
-    if (!error.isEmpty()) {
-        m_bodyLayout->addWidget(makeErrorCard(QStringLiteral("读取阅读进度失败"), error, m_bodyHost));
-        return;
-    }
-    if (entries.isEmpty()) {
-        buildHeroEmpty();
-        return;
-    }
-
-    const ContinueEntry &entry = entries.first();
-    const Book &book = entry.summary.book;
-    const ReadingProgress &progress = entry.progress;
-
-    auto *card = new QFrame(m_bodyHost);
-    card->setObjectName(QStringLiteral("Card"));
-    auto *lay = new QHBoxLayout(card);
-    lay->setContentsMargins(26, 24, 28, 24);
-    lay->setSpacing(28);
-
-    // 左：大封面（点击看简介）
-    auto *coverHit = new ClickableCard(book.id, card);
-    coverHit->setFixedSize(180, 240);
-    coverHit->setToolTip(QStringLiteral("查看《%1》的简介").arg(book.title));
-    auto *coverLay = new QVBoxLayout(coverHit);
-    coverLay->setContentsMargins(0, 0, 0, 0);
-    coverLay->addWidget(makeBookCover(book, coverHit, QSize(180, 240)));
-    connect(coverHit, &ClickableCard::clicked, this, &ReadingPage::bookOpenRequested);
-    lay->addWidget(coverHit, 0, Qt::AlignVCenter);
-
-    // 右：文字信息，限制最大宽度，避免超宽窗口里被拉散
-    auto *info = new QWidget(card);
-    info->setMaximumWidth(560);
-    auto *infoLay = new QVBoxLayout(info);
-    infoLay->setContentsMargins(0, 6, 0, 6);
-    infoLay->setSpacing(10);
-
-    // 顶行：类型角标 + 作者 ......... 上次阅读时间
-    auto *metaRow = new QHBoxLayout;
-    metaRow->setSpacing(10);
-    metaRow->addWidget(makeTypeBadge(book.type, info), 0, Qt::AlignVCenter);
-    const QString authorText = book.author.isEmpty() ? QStringLiteral("暂无作者信息") : book.author;
-    metaRow->addWidget(makeLabel(authorText, QStringLiteral("SectionHint"), info), 0, Qt::AlignVCenter);
-    metaRow->addStretch(1);
-    if (entry.summary.lastReadAt > 0) {
-        metaRow->addWidget(makeLabel(QStringLiteral("上次阅读 %1").arg(formatHistoryTime(entry.summary.lastReadAt)),
-                                     QStringLiteral("SectionHint"), info), 0, Qt::AlignVCenter);
-    }
-    infoLay->addLayout(metaRow);
-
-    // 书名：宋体大字
-    auto *title = new ElidedLabel(book.title, info);
-    title->setFont(serifFont(30));
-    title->setStyleSheet(QStringLiteral("color: #1c1a15; background: transparent;"));
-    title->setToolTip(book.title);
-    title->setMinimumHeight(44);
-    infoLay->addWidget(title);
-
-    // 进度文字 + 细进度条
-    infoLay->addWidget(makeLabel(continueMeta(book, progress), QStringLiteral("SectionHint"), info));
-
-    auto *bar = new QProgressBar(info);
-    bar->setObjectName(QStringLiteral("Progress"));
-    bar->setRange(0, 100);
-    bar->setValue(progressPercent(progress));
-    bar->setTextVisible(false);
-    bar->setFixedSize(360, 5);
-    infoLay->addWidget(bar, 0, Qt::AlignLeft);
-
-    infoLay->addStretch(1);
-
-    // 操作：继续阅读（主按钮）+ 查看简介（次按钮）
-    auto *actions = new QHBoxLayout;
-    actions->setSpacing(10);
-    auto *readBtn = new QPushButton(progress.finished ? QStringLiteral("重新阅读")
-                                                      : QStringLiteral("继续阅读"), info);
-    readBtn->setObjectName(QStringLiteral("PrimaryBtn"));
-    readBtn->setCursor(Qt::PointingHandCursor);
-    readBtn->setFocusPolicy(Qt::NoFocus);
-    readBtn->setFixedHeight(38);
-    readBtn->setMinimumWidth(124);
-    const qint64 bookId = book.id;
-    connect(readBtn, &QPushButton::clicked, this, [this, bookId] { emit readRequested(bookId); });
-    actions->addWidget(readBtn);
-
-    auto *detailBtn = new QPushButton(QStringLiteral("查看简介"), info);
-    detailBtn->setObjectName(QStringLiteral("GhostBtn"));
-    detailBtn->setCursor(Qt::PointingHandCursor);
-    detailBtn->setFocusPolicy(Qt::NoFocus);
-    detailBtn->setFixedHeight(38);
-    detailBtn->setMinimumWidth(96);
-    connect(detailBtn, &QPushButton::clicked, this, [this, bookId] { emit bookOpenRequested(bookId); });
-    actions->addWidget(detailBtn);
-    actions->addStretch(1);
-    infoLay->addLayout(actions);
-
-    lay->addWidget(info, 0, Qt::AlignVCenter);
-    lay->addStretch(1);
-
-    m_bodyLayout->addWidget(card);
-}
-
-void ReadingPage::buildInProgress(const QList<ContinueEntry> &rest)
-{
-    if (rest.isEmpty())
-        return;
-
     auto *head = new QHBoxLayout;
-    head->setSpacing(8);
-    head->addWidget(makeLabel(QStringLiteral("在读"), QStringLiteral("SectionTitle"), m_bodyHost));
-    head->addWidget(makeLabel(QStringLiteral("其他读到一半的书 · 点击封面接着读"),
+    head->addWidget(makeLabel(QStringLiteral("继续阅读"), QStringLiteral("SectionTitle"), m_bodyHost));
+    head->addSpacing(8);
+    head->addWidget(makeLabel(QStringLiteral("按最近阅读时间排序 · 点击卡片直接开始阅读"),
                               QStringLiteral("SectionHint"), m_bodyHost));
     head->addStretch(1);
     m_bodyLayout->addLayout(head);
 
-    auto *rowHost = new QWidget(m_bodyHost);
-    rowHost->setObjectName(QStringLiteral("PageCanvas"));
-    auto *row = new QHBoxLayout(rowHost);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(18);
-
-    for (const ContinueEntry &entry : rest) {
-        const Book &book = entry.summary.book;
-        auto *tile = new ClickableCard(book.id, rowHost);
-        tile->setFixedWidth(102);
-        tile->setToolTip(QStringLiteral("继续阅读《%1》").arg(book.title));
-        auto *tl = new QVBoxLayout(tile);
-        tl->setContentsMargins(1, 1, 1, 6);
-        tl->setSpacing(6);
-        tl->addWidget(makeBookCover(book, tile, QSize(100, 134)), 0, Qt::AlignHCenter);
-
-        auto *title = new ElidedLabel(book.title, tile);
-        title->setObjectName(QStringLiteral("RowTitle"));
-        title->setToolTip(book.title);
-        title->setFixedWidth(100);
-        makeMouseTransparent(title);
-        tl->addWidget(title);
-
-        const int pct = progressPercent(entry.progress);
-        const QString metaText = entry.progress.finished ? QStringLiteral("已读完")
-                                                         : QStringLiteral("已读 %1%").arg(pct);
-        auto *meta = new ElidedMetaLabel(metaText, tile);
-        meta->setObjectName(QStringLiteral("RowMeta"));
-        meta->setFixedWidth(100);
-        makeMouseTransparent(meta);
-        tl->addWidget(meta);
-
-        connect(tile, &ClickableCard::clicked, this, &ReadingPage::readRequested);
-        row->addWidget(tile, 0, Qt::AlignTop);
+    if (!error.isEmpty()) {
+        m_bodyLayout->addWidget(makeErrorCard(QStringLiteral("读取继续阅读失败"), error, m_bodyHost));
+        return;
     }
-    row->addStretch(1);
-    m_bodyLayout->addWidget(rowHost);
+
+    if (entries.isEmpty()) {
+        auto *card = new QFrame(m_bodyHost);
+        card->setObjectName(QStringLiteral("Card"));
+        card->setMinimumHeight(92);
+        auto *hl = new QHBoxLayout(card);
+        hl->setContentsMargins(22, 16, 22, 16);
+        hl->setSpacing(16);
+        auto *col = new QVBoxLayout;
+        col->setSpacing(6);
+        col->addStretch(1);
+        col->addWidget(makeLabel(QStringLiteral("还没有阅读进度"), QStringLiteral("CardTitle"), card));
+        col->addWidget(makeLabel(QStringLiteral("从书架挑一本开始阅读，读过的书会按最近进度出现在这里。"),
+                                 QStringLiteral("SectionHint"), card));
+        col->addStretch(1);
+        hl->addLayout(col, 1);
+        auto *goShelfBtn = new QPushButton(QStringLiteral("去书架挑一本"), card);
+        goShelfBtn->setObjectName(QStringLiteral("GhostBtn"));
+        goShelfBtn->setCursor(Qt::PointingHandCursor);
+        goShelfBtn->setFocusPolicy(Qt::NoFocus);
+        goShelfBtn->setFixedHeight(32);
+        connect(goShelfBtn, &QPushButton::clicked, this, &ReadingPage::shelfRequested);
+        hl->addWidget(goShelfBtn, 0, Qt::AlignVCenter);
+        m_bodyLayout->addWidget(card);
+        return;
+    }
+
+    auto *gridHost = new QWidget(m_bodyHost);
+    gridHost->setObjectName(QStringLiteral("PageCanvas"));
+    auto *grid = new QGridLayout(gridHost);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setHorizontalSpacing(16);
+    grid->setVerticalSpacing(16);
+    for (int c = 0; c < kContinueColumns; ++c)
+        grid->setColumnStretch(c, 1);
+
+    for (int i = 0; i < entries.size(); ++i) {
+        const ContinueEntry &entry = entries.at(i);
+        const Book &book = entry.summary.book;
+        const ReadingProgress &progress = entry.progress;
+
+        auto *card = new ClickableCard(book.id, gridHost);
+        card->setObjectName(QStringLiteral("Card"));
+        card->setFixedHeight(156);
+        card->setToolTip(QStringLiteral("查看《%1》的简介").arg(book.title));
+        auto *cl = new QHBoxLayout(card);
+        cl->setContentsMargins(16, 16, 18, 16);
+        cl->setSpacing(16);
+
+        cl->addWidget(makeBookCover(book, card, QSize(92, 124)), 0, Qt::AlignVCenter);
+
+        auto *info = new QVBoxLayout;
+        info->setContentsMargins(0, 2, 0, 2);
+        info->setSpacing(7);
+
+        auto *badge = makeTypeBadge(book.type, card);
+        makeMouseTransparent(badge);
+        info->addWidget(badge, 0, Qt::AlignLeft);
+
+        auto *title = new ElidedLabel(book.title, card);
+        title->setObjectName(QStringLiteral("CardTitle"));
+        title->setToolTip(book.title);
+        makeMouseTransparent(title);
+        info->addWidget(title);
+
+        auto *meta = makeLabel(continueMeta(book, progress), QStringLiteral("CardMeta"), card);
+        meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        makeMouseTransparent(meta);
+        info->addWidget(meta);
+        info->addStretch(1);
+
+        auto *bar = new QProgressBar(card);
+        bar->setObjectName(QStringLiteral("Progress"));
+        bar->setRange(0, 100);
+        bar->setValue(qBound(0, qRound(progress.finished ? 100.0 : progress.percent), 100));
+        bar->setTextVisible(false);
+        bar->setFixedHeight(5);
+        bar->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        info->addWidget(bar);
+
+        cl->addLayout(info, 1);
+        connect(card, &ClickableCard::clicked, this, &ReadingPage::readRequested);
+        grid->addWidget(card, i / kContinueColumns, i % kContinueColumns);
+    }
+    m_bodyLayout->addWidget(gridHost);
 }
 
 void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QString &listError,
                                 const QList<HistoryItem> &history, const QString &historyError)
 {
     auto *twoCol = new QHBoxLayout;
-    twoCol->setSpacing(44);
-    twoCol->setAlignment(Qt::AlignTop);
+    twoCol->setSpacing(16);
 
-    // ---------- 左：待读清单（开放列表，不套卡片） ----------
-    auto *wantCol = new QVBoxLayout;
-    wantCol->setContentsMargins(0, 0, 0, 0);
-    wantCol->setSpacing(4);
+    // ---------- 左：待读清单 ----------
+    auto *wantCard = new QFrame(m_bodyHost);
+    wantCard->setObjectName(QStringLiteral("Card"));
+    auto *wantLay = new QVBoxLayout(wantCard);
+    wantLay->setContentsMargins(20, 18, 20, 18);
+    wantLay->setSpacing(10);
 
     auto *wantHead = new QHBoxLayout;
     wantHead->setSpacing(8);
-    wantHead->addWidget(makeLabel(QStringLiteral("待读清单"), QStringLiteral("SectionTitle"), m_bodyHost));
-    wantHead->addWidget(makeLabel(QStringLiteral("共 %1 本").arg(list.size()),
-                                  QStringLiteral("SectionHint"), m_bodyHost));
+    wantHead->addWidget(makeLabel(QStringLiteral("待读清单"), QStringLiteral("SectionTitle"), wantCard));
+    wantHead->addWidget(makeLabel(QStringLiteral("共 %1 本").arg(list.size()), QStringLiteral("SectionHint"), wantCard));
     wantHead->addStretch(1);
-    wantHead->addWidget(makeLabel(QStringLiteral("简介页或顶部「添加待读」可加入"),
-                                  QStringLiteral("SectionHint"), m_bodyHost));
-    wantCol->addLayout(wantHead);
-    wantCol->addSpacing(4);
-    auto *wantLine = makeHairline(m_bodyHost);
-    wantCol->addWidget(wantLine);
-    wantCol->addSpacing(2);
+    wantHead->addWidget(makeLabel(QStringLiteral("简介页或顶部「添加待读」可加入 · 点 × 移出"),
+                                  QStringLiteral("SectionHint"), wantCard));
+    wantLay->addLayout(wantHead);
 
     if (!listError.isEmpty()) {
         auto *err = makeLabel(QStringLiteral("读取待读清单失败：%1").arg(listError),
-                              QStringLiteral("SectionHint"), m_bodyHost);
+                              QStringLiteral("SectionHint"), wantCard);
         err->setWordWrap(true);
-        wantCol->addWidget(err);
+        wantLay->addWidget(err);
     } else if (list.isEmpty()) {
-        auto *empty = makeLabel(QStringLiteral("待读清单是空的 —— 在简介页点「加入待读」，或用顶部「添加待读」从书架上挑一本。"),
-                                QStringLiteral("SectionHint"), m_bodyHost);
-        empty->setWordWrap(true);
-        empty->setContentsMargins(2, 12, 0, 12);
-        wantCol->addWidget(empty);
+        wantLay->addStretch(1);
+        auto *emptyTitle = makeLabel(QStringLiteral("待读清单是空的"), QStringLiteral("CardTitle"), wantCard);
+        emptyTitle->setAlignment(Qt::AlignCenter);
+        wantLay->addWidget(emptyTitle);
+        auto *emptyHint = makeLabel(QStringLiteral("在简介页点「加入待读」，或用顶部「添加待读」从书库里挑一本。"),
+                                    QStringLiteral("SectionHint"), wantCard);
+        emptyHint->setAlignment(Qt::AlignCenter);
+        emptyHint->setWordWrap(true);
+        wantLay->addWidget(emptyHint);
+        wantLay->addStretch(1);
     } else {
         const int shown = qMin(kMaxListRows, list.size());
         for (int i = 0; i < shown; ++i) {
             const ReadingListEntry &entry = list.at(i);
-            auto *row = new ClickableCard(entry.book.id, m_bodyHost);
+            auto *row = new ClickableCard(entry.book.id, wantCard);
             row->setObjectName(QStringLiteral("ReadingRow"));
-            row->setFixedHeight(56);
-            row->setToolTip(QStringLiteral("开始阅读《%1》").arg(entry.book.title));
+            row->setFixedHeight(60);
+            row->setToolTip(QStringLiteral("查看《%1》的简介").arg(entry.book.title));
             auto *rl = new QHBoxLayout(row);
-            rl->setContentsMargins(6, 4, 6, 4);
-            rl->setSpacing(12);
-            rl->addWidget(makeBookCover(entry.book, row, QSize(34, 44)), 0, Qt::AlignVCenter);
+            rl->setContentsMargins(8, 4, 6, 4);
+            rl->setSpacing(10);
+            rl->addWidget(makeBookCover(entry.book, row, QSize(36, 48)), 0, Qt::AlignVCenter);
 
             auto *col = new QVBoxLayout;
-            col->setSpacing(2);
+            col->setSpacing(3);
             col->addStretch(1);
             auto *title = new ElidedLabel(entry.book.title, row);
             title->setObjectName(QStringLiteral("RowTitle"));
@@ -816,6 +675,10 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             col->addWidget(meta);
             col->addStretch(1);
             rl->addLayout(col, 1);
+
+            auto *badge = makeTypeBadge(entry.book.type, row);
+            makeMouseTransparent(badge);
+            rl->addWidget(badge, 0, Qt::AlignVCenter);
 
             auto *removeBtn = new QToolButton(row);
             removeBtn->setObjectName(QStringLiteral("ChipRemoveBtn"));
@@ -839,66 +702,74 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             rl->addWidget(removeBtn, 0, Qt::AlignVCenter);
 
             connect(row, &ClickableCard::clicked, this, &ReadingPage::readRequested);
-            wantCol->addWidget(row);
+            wantLay->addWidget(row);
         }
         if (list.size() > shown) {
-            auto *more = makeLabel(QStringLiteral("还有 %1 本待读未显示").arg(list.size() - shown),
-                                   QStringLiteral("SectionHint"), m_bodyHost);
-            more->setContentsMargins(2, 6, 0, 0);
-            wantCol->addWidget(more);
+            wantLay->addWidget(makeLabel(QStringLiteral("还有 %1 本待读未显示").arg(list.size() - shown),
+                                         QStringLiteral("SectionHint"), wantCard));
         }
+        wantLay->addStretch(1);
     }
-    wantCol->addStretch(1);
-    twoCol->addLayout(wantCol, 1);
+    twoCol->addWidget(wantCard, 1);
 
-    // ---------- 右：阅读记录（同样的开放列表） ----------
-    auto *histCol = new QVBoxLayout;
-    histCol->setContentsMargins(0, 0, 0, 0);
-    histCol->setSpacing(4);
+    // ---------- 右：阅读历史 ----------
+    auto *histCard = new QFrame(m_bodyHost);
+    histCard->setObjectName(QStringLiteral("Card"));
+    auto *histLay = new QVBoxLayout(histCard);
+    histLay->setContentsMargins(20, 18, 20, 18);
+    histLay->setSpacing(8);
 
     auto *histHead = new QHBoxLayout;
     histHead->setSpacing(8);
-    histHead->addWidget(makeLabel(QStringLiteral("阅读记录"), QStringLiteral("SectionTitle"), m_bodyHost));
-    histHead->addWidget(makeLabel(QStringLiteral("最近 %1 条").arg(history.size()),
-                                  QStringLiteral("SectionHint"), m_bodyHost));
+    histHead->addWidget(makeLabel(QStringLiteral("阅读历史"), QStringLiteral("SectionTitle"), histCard));
+    histHead->addWidget(makeLabel(QStringLiteral("最近 %1 条").arg(history.size()), QStringLiteral("SectionHint"), histCard));
     histHead->addStretch(1);
-    histCol->addLayout(histHead);
-    histCol->addSpacing(4);
-    histCol->addWidget(makeHairline(m_bodyHost));
-    histCol->addSpacing(2);
+    histHead->addWidget(makeLabel(QStringLiteral("每次阅读一条时间轴记录"), QStringLiteral("SectionHint"), histCard));
+    histLay->addLayout(histHead);
 
     if (!historyError.isEmpty()) {
-        auto *err = makeLabel(QStringLiteral("读取阅读记录失败：%1").arg(historyError),
-                              QStringLiteral("SectionHint"), m_bodyHost);
+        auto *err = makeLabel(QStringLiteral("读取阅读历史失败：%1").arg(historyError),
+                              QStringLiteral("SectionHint"), histCard);
         err->setWordWrap(true);
-        histCol->addWidget(err);
+        histLay->addWidget(err);
     } else if (history.isEmpty()) {
-        auto *empty = makeLabel(QStringLiteral("还没有阅读记录 —— 读过的书会在这里留下时间和进度。"),
-                                QStringLiteral("SectionHint"), m_bodyHost);
-        empty->setWordWrap(true);
-        empty->setContentsMargins(2, 12, 0, 12);
-        histCol->addWidget(empty);
+        histLay->addStretch(1);
+        auto *emptyTitle = makeLabel(QStringLiteral("还没有阅读记录"), QStringLiteral("CardTitle"), histCard);
+        emptyTitle->setAlignment(Qt::AlignCenter);
+        histLay->addWidget(emptyTitle);
+        auto *emptyHint = makeLabel(QStringLiteral("开始阅读后，每次阅读的时间、读到的位置和时长会出现在这里。"),
+                                    QStringLiteral("SectionHint"), histCard);
+        emptyHint->setAlignment(Qt::AlignCenter);
+        emptyHint->setWordWrap(true);
+        histLay->addWidget(emptyHint);
+        histLay->addStretch(1);
     } else {
         const int shown = qMin(kMaxHistoryRows, history.size());
         for (int i = 0; i < shown; ++i) {
             const HistoryItem &item = history.at(i);
             const HistoryEntry &entry = item.entry;
-            auto *row = new ClickableCard(entry.bookId, m_bodyHost);
+            auto *row = new ClickableCard(entry.bookId, histCard);
             row->setObjectName(QStringLiteral("ReadingRow"));
-            row->setFixedHeight(46);
-            row->setToolTip(QStringLiteral("继续阅读《%1》").arg(item.bookTitle));
+            row->setFixedHeight(50);
+            row->setToolTip(QStringLiteral("查看《%1》的简介").arg(item.bookTitle));
             auto *rl = new QHBoxLayout(row);
-            rl->setContentsMargins(6, 4, 6, 4);
-            rl->setSpacing(12);
+            rl->setContentsMargins(4, 4, 4, 4);
+            rl->setSpacing(10);
+
+            auto *dot = new QFrame(row);
+            dot->setObjectName(QStringLiteral("TimelineDot"));
+            dot->setFixedSize(7, 7);
+            makeMouseTransparent(dot);
+            rl->addWidget(dot, 0, Qt::AlignVCenter);
 
             auto *timeLabel = makeLabel(formatHistoryTime(entry.startedAt), QStringLiteral("RowMeta"), row);
-            timeLabel->setFixedWidth(96);
+            timeLabel->setFixedWidth(92);
             timeLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
             makeMouseTransparent(timeLabel);
             rl->addWidget(timeLabel, 0, Qt::AlignVCenter);
 
             auto *col = new QVBoxLayout;
-            col->setSpacing(2);
+            col->setSpacing(3);
             col->addStretch(1);
             auto *title = new ElidedLabel(item.bookTitle, row);
             title->setObjectName(QStringLiteral("RowTitle"));
@@ -913,7 +784,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             if (pct > 0)
                 parts << QStringLiteral("已读 %1%").arg(pct);
             if (entry.durationSeconds > 0)
-                parts << QStringLiteral("读了 %1").arg(formatDurationShort(entry.durationSeconds));
+                parts << QStringLiteral("阅读 %1").arg(formatDurationShort(entry.durationSeconds));
             auto *meta = makeLabel(parts.isEmpty() ? QStringLiteral("—") : parts.join(QStringLiteral(" · ")),
                                    QStringLiteral("RowMeta"), row);
             meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -927,45 +798,111 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             rl->addWidget(badge, 0, Qt::AlignVCenter);
 
             connect(row, &ClickableCard::clicked, this, &ReadingPage::readRequested);
-            histCol->addWidget(row);
+            histLay->addWidget(row);
         }
         if (history.size() > shown) {
-            auto *more = makeLabel(QStringLiteral("仅显示最近 %1 条 · 共 %2 条").arg(shown).arg(history.size()),
-                                   QStringLiteral("SectionHint"), m_bodyHost);
-            more->setContentsMargins(2, 6, 0, 0);
-            histCol->addWidget(more);
+            histLay->addWidget(makeLabel(QStringLiteral("仅显示最近 %1 条 · 共 %2 条").arg(shown).arg(history.size()),
+                                         QStringLiteral("SectionHint"), histCard));
         }
+        histLay->addStretch(1);
     }
-    histCol->addStretch(1);
-    twoCol->addLayout(histCol, 1);
-
+    twoCol->addWidget(histCard, 1);
     m_bodyLayout->addLayout(twoCol);
 }
 
-void ReadingPage::buildStatsFooter(qint64 todaySeconds, qint64 last7Seconds, qint64 totalSeconds,
-                                   int sessionCount, const QString &error)
+void ReadingPage::buildStatsSection(const QList<DailyReadingStat> &daily, qint64 todaySeconds,
+                                    qint64 last7Seconds, qint64 totalSeconds, int sessionCount,
+                                    const QString &error)
 {
-    if (!error.isEmpty())
-        return;   // 统计只做页脚点缀，读不到就不显示，不打断主内容
+    auto *statCard = new QFrame(m_bodyHost);
+    statCard->setObjectName(QStringLiteral("Card"));
+    auto *statLay = new QVBoxLayout(statCard);
+    statLay->setContentsMargins(20, 18, 20, 18);
+    statLay->setSpacing(12);
 
-    QString text;
-    if (sessionCount <= 0) {
-        text = QStringLiteral("开始阅读后，这里会记下你的阅读时长。");
-    } else {
-        text = QStringLiteral("今日 %1 · 近 7 天 %2 · 累计 %3 · 共 %4 次阅读")
-                   .arg(formatDurationShort(todaySeconds),
-                        formatDurationShort(last7Seconds),
-                        formatDurationShort(totalSeconds))
-                   .arg(sessionCount);
+    const QString scopeText = m_typeFilter.has_value() ? typeText(*m_typeFilter) : QStringLiteral("全部");
+    auto *head = new QHBoxLayout;
+    head->addWidget(makeLabel(QStringLiteral("阅读统计"), QStringLiteral("SectionTitle"), statCard));
+    head->addSpacing(8);
+    head->addWidget(makeLabel(QStringLiteral("最近 14 天 · %1").arg(scopeText),
+                              QStringLiteral("SectionHint"), statCard));
+    head->addStretch(1);
+    statLay->addLayout(head);
+
+    if (!error.isEmpty()) {
+        auto *err = makeLabel(QStringLiteral("读取阅读统计失败：%1").arg(error),
+                              QStringLiteral("SectionHint"), statCard);
+        err->setWordWrap(true);
+        statLay->addWidget(err);
+        m_bodyLayout->addWidget(statCard);
+        return;
     }
-    auto *wrap = new QWidget(m_bodyHost);
-    auto *wl = new QVBoxLayout(wrap);
-    wl->setContentsMargins(0, 6, 0, 0);
-    wl->setSpacing(10);
-    wl->addWidget(makeHairline(wrap));
-    auto *label = makeLabel(text, QStringLiteral("SectionHint"), wrap);
-    wl->addWidget(label);
-    m_bodyLayout->addWidget(wrap);
+
+    // ---------- 四个统计数字 ----------
+    auto *tiles = new QHBoxLayout;
+    tiles->setSpacing(10);
+    struct TileDef { QString caption; QString value; };
+    const QList<TileDef> tileDefs = {
+        { QStringLiteral("今日阅读"), formatDurationShort(todaySeconds) },
+        { QStringLiteral("近 7 天"), formatDurationShort(last7Seconds) },
+        { QStringLiteral("累计阅读"), formatDurationShort(totalSeconds) },
+        { QStringLiteral("阅读次数"), QStringLiteral("%1 次").arg(sessionCount) },
+    };
+    for (const TileDef &def : tileDefs) {
+        auto *tile = new QFrame(statCard);
+        tile->setObjectName(QStringLiteral("StatTile"));
+        auto *tl = new QVBoxLayout(tile);
+        tl->setContentsMargins(14, 10, 14, 10);
+        tl->setSpacing(4);
+        tl->addWidget(makeLabel(def.value, QStringLiteral("StatTileValue"), tile));
+        tl->addWidget(makeLabel(def.caption, QStringLiteral("StatTileLabel"), tile));
+        tiles->addWidget(tile, 1);
+    }
+    statLay->addLayout(tiles);
+
+    // ---------- 近 14 天柱状图 ----------
+    qint64 maxSeconds = 0;
+    for (const DailyReadingStat &stat : daily)
+        maxSeconds = qMax(maxSeconds, stat.seconds);
+
+    const QString todayKey = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"));
+    auto *chartHost = new QWidget(statCard);
+    auto *chartLay = new QHBoxLayout(chartHost);
+    chartLay->setContentsMargins(0, 4, 0, 0);
+    chartLay->setSpacing(6);
+    for (const DailyReadingStat &stat : daily) {
+        auto *colWidget = new QWidget(chartHost);
+        colWidget->setFixedHeight(80);
+        auto *col = new QVBoxLayout(colWidget);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(4);
+        col->addStretch(1);
+
+        const bool isToday = (stat.day == todayKey);
+        const bool hasData = stat.seconds > 0;
+        int height = 4;
+        if (hasData && maxSeconds > 0)
+            height = qBound(6, int(qRound(stat.seconds * 54.0 / double(maxSeconds))), 54);
+        auto *bar = new QFrame(colWidget);
+        bar->setObjectName((isToday && hasData) ? QStringLiteral("StatBarAccent")
+                                                : (hasData ? QStringLiteral("StatBar") : QStringLiteral("StatBarMuted")));
+        bar->setFixedSize(20, height);
+        bar->setToolTip(QStringLiteral("%1 · %2").arg(stat.day, formatDurationShort(stat.seconds)));
+        col->addWidget(bar, 0, Qt::AlignHCenter);
+
+        const QDate date = QDate::fromString(stat.day, QStringLiteral("yyyy-MM-dd"));
+        auto *dayLabel = makeLabel(date.toString(QStringLiteral("M/d")), QStringLiteral("ChartDay"), colWidget);
+        dayLabel->setAlignment(Qt::AlignCenter);
+        col->addWidget(dayLabel);
+        chartLay->addWidget(colWidget, 1);
+    }
+    statLay->addWidget(chartHost);
+
+    if (sessionCount <= 0) {
+        statLay->addWidget(makeLabel(QStringLiteral("还没有阅读记录；开始阅读后这里会自动累计时长并按天显示。"),
+                                     QStringLiteral("SectionHint"), statCard));
+    }
+    m_bodyLayout->addWidget(statCard);
 }
 
 #include "ReadingPage.moc"

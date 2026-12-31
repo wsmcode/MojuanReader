@@ -57,7 +57,7 @@ MojuanReader/
       ├─ ReadingWindow.h/.cpp    # 第 11 步独立阅读窗口：漫画（单页/双页/卷轴/缩放）+ 小说（主题/字号/行距/目录），整窗单 QWidget 自绘
       ├─ AppShell.h/.cpp         # 主界面外壳：导航 + 工具栏 + 页面栈 + 导入菜单 / 队列 / Toast + 阅读窗口管理 + 全局 QSS
       └─ pages/
-         ├─ ReadingPage.h/.cpp   # 阅读页（启动页）：主位「继续阅读」大卡 + 「在读」小封面条 + 待读清单 / 阅读记录开放列表 + 页脚一行统计，支持全部 / 漫画 / 小说筛选
+         ├─ ReadingPage.h/.cpp   # 阅读页（启动页）：真实数据驱动的继续阅读、待读清单、阅读历史、阅读统计，支持全部 / 漫画 / 小说筛选
          ├─ ShelfPage.h/.cpp     # 书架页：真实书架数据（网格/列表、排序/筛选/搜索、右键菜单）
          ├─ BookDetailPage.h/.cpp# 简介页（当前页模式）：默认只读，点「编辑」修改标题/作者/简介；1~5 星评分 + 重置评分；标题 / 评分下方、操作按钮上方为标签区，默认只显示已选标签，点「添加」展开设置页小池 + 自定义标签入口 + 文件信息
          └─ SettingsPage.h/.cpp  # 设置页：7 个分类；已接入“简介页打开方式”和「标签」大池（自定义分组 / 标签 / 恢复默认）/ 固定小池配置
@@ -132,15 +132,6 @@ MojuanReader/
   - 各块都有真实空状态（无进度 / 待读为空 / 无历史 / 零统计）和读取失败卡片；点击继续阅读卡片先进入该书简介页（阅读窗口第 11 步接入），从简介返回阅读页保留滚动位置
   - 自动化测试 `MojuanDataTests` 在 `historyStatsAndPrune` 补充漫画 / 小说分开统计断言，在 `readingListReorder` 补充 `isInReadingList` 断言（总用例数仍 21），`MojuanImportTests` 7 个用例保持通过
   - UI 实测：筛选「全部 / 漫画 / 小说」、顶部「继续阅读」打开最近读过的简介、顶部「添加待读」菜单选择后写入数据库、待读行尾 `×` 移出、简介页「加入待读 / 移出待读」双向切换并持久化均通过；修复待读清单多行时因缺少底部 stretch 被纵向均匀拉开的问题；实测后已用备份还原开发书库（17 本干净样本，0 进度 / 0 历史 / 0 待读）并检查空状态
-- [x] **阅读页 UI 重做（第 10 步修订）**：
-  - 旧版把「继续阅读 / 待读清单 / 阅读历史 / 阅读统计」做成四张并列卡片 + 四个数字块 + 14 天柱状图，像后台仪表盘而不是阅读页，推翻重做（接口 `readRequested / bookOpenRequested / messageRequested / contentChanged / shelfRequested / openMostRecent / setTypeFilter` 全部不变，`AppShell` 无需改动）
-  - 新结构（一列、从上到下，只有主位一张卡片，其余都是纸白底上的开放列表）：
-    - **主位「继续阅读」**：最近在读/读完的那一本单独放大——左侧 180×240 大封面（可点进简介），右侧类型角标 + 作者 + 「上次阅读 时间」、宋体 30px 大字书名（`Source Han Serif SC → Noto Serif SC → SimSun` 回退链，与封面占位字同族）、进度文字（第 6/12 页 · 已读 50%）、360×5 细进度条、主按钮「继续阅读」（已读完显示「重新阅读」）+ 次按钮「查看简介」；没有在读的书时是一张安静的空状态（宋体大字「还没有在读的书」+「去书架挑一本」主按钮）
-    - **「在读」**：其余**未读完**的在读书（已读完的不算“在读”，归书架），横向小封面条（100×134 封面 + 单行书名 + 已读百分比），点击直接开阅读窗口
-    - **待读清单 / 阅读记录**：左右两列去掉卡片边框，标题 + 计数 + 细分隔线 + 行（待读：34×44 小封面 + 书名 + 类型与状态 + 行尾 × 移出；阅读记录：时间 96px + 书名 + 「位置 · 已读% · 读了多久」+ 类型角标），空状态是一行说明文字，不再是大空白框
-    - **页脚一行统计**：细分隔线下只留一行灰字「今日 X · 近 7 天 Y · 累计 Z · 共 N 次阅读」，无记录时显示「开始阅读后，这里会记下你的阅读时长。」；四个数字块与 14 天柱状图从页面移除（`ReadingDao` 的统计查询原样保留，留给以后专门的统计页）
-  - 顺手：`AppShell` 里 `StatTile / StatTileValue / StatTileLabel / StatBar / StatBarAccent / StatBarMuted / ChartDay` 的 QSS 已无引用（未删，留着不碍事）
-  - UI 实测：临时写入 2 条在读书进度 + 2 条历史 + 2 条待读，首屏与滚到底各截图一张确认——已读完的《Ubunchu》在主位显示「重新阅读 / 已读完」、不在「在读」条里；两本在读书封面条、待读两行（带 ×）、阅读记录三行、页脚统计行显示正常；测完已用备份还原开发书库（保持用户自己的 1 本进度 + 1 条历史不变）
 - [x] **独立阅读窗口（第 11 步）**：
   - 新增独立顶层窗口 `ReadingWindow`（`Qt::Window | FramelessWindowHint` + 分层透明，自绘圆角纸白卡片与阴影，18px 阴影边距，贴屏幕边 / 最大化 / 全屏时对应边去边距去圆角）；自带顶栏（书名 + 类型角标「漫画 / 小说」+ 小说专属「目录」按钮 + 最小化 / 最大化 / 关闭）、底栏与舞台；顶栏拖动 `startSystemMove`、最大化 / 全屏时先还原到光标下同一相对位置再移交移动（沿用主窗口第 4 步的经验）、四边 6px `startSystemResize`、双击顶栏最大化、F11 全屏
   - **整窗单一 QWidget 全自绘、无任何子控件**：所有按钮 / 进度条 / 目录行都是 `Hit{QRectF, HitKind, arg}` 命中区域（`rebuildHits()`），每次状态变化 `update()` 整窗重画——刻意绕开主窗口踩过的「分层透明窗口 + 非整数 DPI，子控件局部重绘右缘漏 1px 桌面」坑
@@ -521,8 +512,7 @@ Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit
 - `67cd1cd` 书库路径改到 F 盘；`b39f73b` 修正书库模型为“只有一套书库”，隔离只指个人数据与软件/仓库分离
 - `f691981` 第 8 步书架页 + 导入入口（真实书架数据、网格/列表、排序/筛选/搜索、右键菜单、导入菜单与 ImportQueue 进度 Toast，UI 导入/移除实测通过）
 - `ab51ed6` 第 9 步修订二：标签大池支持自定义分组 / 标签与独立「恢复默认」（`ui/tagBigPoolCustomComic / ui/tagBigPoolCustomNovel`，JSON 归一、清空即删键、同步清理小池残留）；简介页标签区移到标题 / 评分下方、操作按钮上方；`MojuanDataTests` 增至 21 个用例；开发书库 17 本测试漫画写入中文简介；新增 `docs/ai-api-design.md` 仅设计 AI API
-- 最新提交：阅读页 UI 重做（第 10 步修订）：`ReadingPage` 从「四卡 + 数字块 + 柱状图」的后台仪表盘式布局改成阅读页——主位一张大封面「继续阅读」卡（宋体大字书名 + 进度条 + 继续阅读 / 查看简介，读完显示重新阅读）、其余未读完的在读书一排小封面、待读清单与阅读记录改为无卡片边框的两列开放列表、统计收成页脚一行灰字；对外信号与槽不变，`AppShell` 未改
-- 上一提交：第 11 步 · 独立阅读窗口（新增 `src/reading/` 阅读内核 `ReaderMath / ComicDocument / NovelDocument` 与单 QWidget 自绘 `ReadingWindow`；漫画单页 / 双页 / 卷轴 / 缩放拖动 / 预加载，小说 TXT 解码切章 / 主题 / 字号 / 行距 / 目录抽屉 / 自动跨章，共用进度与历史写入；`AppShell::openReader / closeAllReaders` 统一入口与主窗口退出清理；三处入口统一 `readRequested`；顺手接入最小 TXT 小说导入；新增 `MojuanReadingTests` 17 个用例，`MojuanImportTests` 9 个用例，`MojuanDataTests` 21 个用例全部通过）
+- 最新提交：第 11 步 · 独立阅读窗口（新增 `src/reading/` 阅读内核 `ReaderMath / ComicDocument / NovelDocument` 与单 QWidget 自绘 `ReadingWindow`；漫画单页 / 双页 / 卷轴 / 缩放拖动 / 预加载，小说 TXT 解码切章 / 主题 / 字号 / 行距 / 目录抽屉 / 自动跨章，共用进度与历史写入；`AppShell::openReader / closeAllReaders` 统一入口与主窗口退出清理；三处入口统一 `readRequested`；顺手接入最小 TXT 小说导入；新增 `MojuanReadingTests` 17 个用例，`MojuanImportTests` 9 个用例，`MojuanDataTests` 21 个用例全部通过）
 
 `build/` 已在 `.gitignore` 里忽略，只跟踪源码、README、docs 截图与 `.gitignore`。
 
