@@ -88,7 +88,12 @@ private:
     void refreshCoverPanel();
     bool addCoverFromImage(const QImage &img, const QString &prefix, const QString &source,
                            int pageIndex, const QString &successMessage);
-    void extractCoverFromPage();
+    void toggleCoverPagePicker();
+    void buildCoverPagePicker();
+    void stepCoverPick();
+    void clearCoverPicker();
+    void pickCoverFromPage(int page);
+    void extractCoverFromPage(int page);
     void setActiveCover(qint64 coverId);
     void removeCover(qint64 coverId);
     // 预览区：单本漫画全本缩略图（定时器逐页加载，防止大书卡界面）
@@ -137,7 +142,14 @@ private:
     QWidget *m_coverPanelHost = nullptr;
     QLayout *m_coverPanelLayout = nullptr;
     QWidget *m_coverExtractRow = nullptr;
-    QSpinBox *m_coverPageSpin = nullptr;
+    QPushButton *m_coverPickerBtn = nullptr;
+    QWidget *m_coverPagePicker = nullptr;
+    QWidget *m_coverPickHost = nullptr;
+    QLayout *m_coverPickLayout = nullptr;
+    QTimer *m_coverPickTimer = nullptr;
+    bool m_coverPickerExpanded = false;
+    int m_coverPickNext = 0;
+    int m_coverPickTotal = 0;
     QList<QToolButton *> m_starButtons;
     QPushButton *m_readBtn = nullptr;
     QPushButton *m_wantBtn = nullptr;
@@ -179,9 +191,8 @@ private:
     // 单本漫画全本缩略图预览
     QFrame *m_previewCard = nullptr;
     QLabel *m_previewSummary = nullptr;
-    QScrollArea *m_previewScroll = nullptr;
-    QWidget *m_previewStrip = nullptr;
-    QHBoxLayout *m_previewLayout = nullptr;
+    QWidget *m_previewHost = nullptr;
+    QLayout *m_previewLayout = nullptr;
     QTimer *m_previewTimer = nullptr;
     ComicDocument *m_previewDoc = nullptr;
     int m_previewNext = 0;

@@ -172,6 +172,10 @@ BookDetailPage::BookDetailPage(Database *database, AppSettings *settings, QWidge
     m_previewTimer->setSingleShot(true);
     m_previewTimer->setInterval(0);
     connect(m_previewTimer, &QTimer::timeout, this, &BookDetailPage::stepPreview);
+    m_coverPickTimer = new QTimer(this);
+    m_coverPickTimer->setSingleShot(true);
+    m_coverPickTimer->setInterval(0);
+    connect(m_coverPickTimer, &QTimer::timeout, this, &BookDetailPage::stepCoverPick);
 
     buildUi();
 }
@@ -585,7 +589,7 @@ void BookDetailPage::buildUi()
     auto *cpHead = new QHBoxLayout;
     cpHead->setSpacing(10);
     cpHead->addWidget(makeLabel(QStringLiteral("封面管理"), QStringLiteral("SectionTitle"), m_coverPanel));
-    auto *cpHint = makeLabel(QStringLiteral("自动提取、手动指定、从漫画页提取的封面都保存在这里，可随时切换或删除"),
+    auto *cpHint = makeLabel(QStringLiteral("自动提取、手动指定与从漫画页面选出的封面都保存在这里，可随时切换或删除"),
                              QStringLiteral("SectionHint"), m_coverPanel);
     cpHint->setWordWrap(true);
     cpHead->addWidget(cpHint, 1);
@@ -594,24 +598,19 @@ void BookDetailPage::buildUi()
     m_coverExtractRow = new QWidget(m_coverPanel);
     auto *exRow = new QHBoxLayout(m_coverExtractRow);
     exRow->setContentsMargins(0, 0, 0, 0);
-    exRow->setSpacing(8);
-    exRow->addWidget(makeLabel(QStringLiteral("从漫画第"), QStringLiteral("FieldLabel"), m_coverExtractRow));
-    m_coverPageSpin = new QSpinBox(m_coverExtractRow);
-    m_coverPageSpin->setObjectName(QStringLiteral("CoverPageSpin"));
-    m_coverPageSpin->setRange(1, 1);
-    m_coverPageSpin->setFixedHeight(30);
-    m_coverPageSpin->setFixedWidth(68);
-    m_coverPageSpin->setAlignment(Qt::AlignCenter);
-    exRow->addWidget(m_coverPageSpin);
-    exRow->addWidget(makeLabel(QStringLiteral("页提取封面"), QStringLiteral("FieldLabel"), m_coverExtractRow));
-    auto *extractBtn = new QPushButton(QStringLiteral("提取为封面"), m_coverExtractRow);
-    extractBtn->setObjectName(QStringLiteral("GhostBtn"));
-    extractBtn->setCursor(Qt::PointingHandCursor);
-    extractBtn->setFocusPolicy(Qt::NoFocus);
-    extractBtn->setFixedHeight(30);
-    connect(extractBtn, &QPushButton::clicked, this, &BookDetailPage::extractCoverFromPage);
-    exRow->addWidget(extractBtn);
-    exRow->addStretch(1);
+    exRow->setSpacing(10);
+    m_coverPickerBtn = new QPushButton(QStringLiteral("从漫画页面选封面…"), m_coverExtractRow);
+    m_coverPickerBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_coverPickerBtn->setCursor(Qt::PointingHandCursor);
+    m_coverPickerBtn->setFocusPolicy(Qt::NoFocus);
+    m_coverPickerBtn->setFixedHeight(30);
+    m_coverPickerBtn->setToolTip(QStringLiteral("展开整本漫画的页面缩略图，直接看第几页是哪张图，点哪一页就把那一页设为封面"));
+    connect(m_coverPickerBtn, &QPushButton::clicked, this, &BookDetailPage::toggleCoverPagePicker);
+    exRow->addWidget(m_coverPickerBtn);
+    auto *exHint = makeLabel(QStringLiteral("展开后能看到每页的缩略图和页码，点某一页即可把它设为当前封面"),
+                             QStringLiteral("SectionHint"), m_coverExtractRow);
+    exHint->setWordWrap(true);
+    exRow->addWidget(exHint, 1);
     cpl->addWidget(m_coverExtractRow);
 
     m_coverPanelHost = new QWidget(m_coverPanel);
@@ -619,6 +618,23 @@ void BookDetailPage::buildUi()
     m_coverPanelLayout = new FlowLayout(m_coverPanelHost, 12, 12);
     m_coverPanelLayout->setContentsMargins(0, 0, 0, 0);
     cpl->addWidget(m_coverPanelHost);
+
+    // 从漫画页面选封面：展开后按页显示缩略图 + 页码（不弹窗口，不靠盲猜页码）
+    m_coverPagePicker = new QWidget(m_coverPanel);
+    m_coverPagePicker->setObjectName(QStringLiteral("CoverPagePicker"));
+    auto *pkLay = new QVBoxLayout(m_coverPagePicker);
+    pkLay->setContentsMargins(0, 4, 0, 0);
+    pkLay->setSpacing(10);
+    pkLay->addWidget(makeLabel(QStringLiteral("选择页面作为封面（点击图片即提取并设为当前封面，已保存过的页面会标「已保存」）"),
+                               QStringLiteral("SectionHint"), m_coverPagePicker));
+    m_coverPickHost = new QWidget(m_coverPagePicker);
+    m_coverPickHost->setObjectName(QStringLiteral("CoverPickHost"));
+    m_coverPickLayout = new FlowLayout(m_coverPickHost, 12, 12);
+    m_coverPickLayout->setContentsMargins(0, 0, 0, 0);
+    pkLay->addWidget(m_coverPickHost);
+    m_coverPagePicker->hide();
+    cpl->addWidget(m_coverPagePicker);
+
     m_coverPanel->hide();
     root->addWidget(m_coverPanel);
 
@@ -804,33 +820,23 @@ void BookDetailPage::buildUi()
     body->addWidget(infoCard, 2, Qt::AlignTop);
     root->addLayout(body);
 
-    // ---------- 单本漫画全本缩略图预览（章节渐进加载，点击缩略图直接开始阅读） ----------
+    // ---------- 单本漫画全本缩略图预览（铺满卡片宽度自动换行，随页面向下滚动；点击缩略图直接开始阅读） ----------
     m_previewCard = new QFrame(canvas);
     m_previewCard->setObjectName(QStringLiteral("Card"));
     auto *pv = new QVBoxLayout(m_previewCard);
     pv->setContentsMargins(24, 18, 24, 20);
-    pv->setSpacing(12);
+    pv->setSpacing(14);
     auto *pvHead = new QHBoxLayout;
     pvHead->setSpacing(10);
     pvHead->addWidget(makeLabel(QStringLiteral("全本预览"), QStringLiteral("SectionTitle"), m_previewCard));
     m_previewSummary = makeLabel(QString(), QStringLiteral("SectionHint"), m_previewCard);
     pvHead->addWidget(m_previewSummary, 1);
     pv->addLayout(pvHead);
-    m_previewScroll = new QScrollArea(m_previewCard);
-    m_previewScroll->setObjectName(QStringLiteral("PreviewScroll"));
-    m_previewScroll->setFrameShape(QFrame::NoFrame);
-    m_previewScroll->setWidgetResizable(true);
-    m_previewScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_previewScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    m_previewScroll->setFixedHeight(176);
-    m_previewStrip = new QWidget;
-    m_previewStrip->setObjectName(QStringLiteral("PreviewStrip"));
-    m_previewLayout = new QHBoxLayout(m_previewStrip);
+    m_previewHost = new QWidget(m_previewCard);
+    m_previewHost->setObjectName(QStringLiteral("PreviewHost"));
+    m_previewLayout = new FlowLayout(m_previewHost, 12, 12);
     m_previewLayout->setContentsMargins(0, 0, 0, 0);
-    m_previewLayout->setSpacing(10);
-    m_previewLayout->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    m_previewScroll->setWidget(m_previewStrip);
-    pv->addWidget(m_previewScroll);
+    pv->addWidget(m_previewHost);
     m_previewCard->hide();
     root->addWidget(m_previewCard);
 
@@ -887,6 +893,7 @@ bool BookDetailPage::loadBook(qint64 bookId)
     refreshReadingListButton();
     refreshTags();
     refreshOrgSection();
+    refreshPreview();
     refreshCoverPanel();
     verticalScrollBar()->setValue(0);
     return true;
@@ -1104,7 +1111,6 @@ void BookDetailPage::refreshFileInfo()
     if (!m_book)
         return;
     refreshMissingBanner();
-    refreshPreview();
     const Book &book = *m_book;
 
     m_infoType->setText(typeText(book.type));
@@ -1295,6 +1301,8 @@ void BookDetailPage::recheckSourceFile()
         m_book = *fresh;
     m_files = FileDao(*m_database).listByBook(m_bookId);
     refreshHeader();
+    refreshPreview();
+    refreshCoverPanel();
     if (r.ok) {
         emit bookChanged(m_bookId);
         emit messageRequested(r.message);
@@ -1355,6 +1363,8 @@ void BookDetailPage::changeSourceLocation()
         m_book = *fresh;
     m_files = FileDao(*m_database).listByBook(m_bookId);
     refreshHeader();
+    refreshPreview();
+    refreshCoverPanel();
     if (r.ok) {
         emit bookChanged(m_bookId);
         emit messageRequested(r.message);
@@ -1825,30 +1835,38 @@ void BookDetailPage::toggleCoverPanel()
 {
     if (!m_coverPanel)
         return;
-    const bool show = !m_coverPanel->isVisible();
-    m_coverPanel->setVisible(show);
-    if (show) {
-        refreshCoverPanel();
-        m_coverPanel->updateGeometry();
-    }
+    // 面板内容已在 loadBook / 封面变化时维护好，这里只切换可见性，不重建、不闪烁
+    m_coverPanel->setVisible(!m_coverPanel->isVisible());
 }
 
 void BookDetailPage::refreshCoverPanel()
 {
     if (!m_coverPanel || !m_coverPanelLayout || !m_database || !m_database->isOpen() || m_bookId <= 0)
         return;
+
+    // 整块重排时关闭重绘，避免旧卡片先隐藏、新卡片再出现造成闪一下
+    m_coverPanel->setUpdatesEnabled(false);
+
     m_covers = CoverDao(*m_database).listByBook(m_bookId);
     if (m_manageCoversBtn)
         m_manageCoversBtn->setText(QStringLiteral("封面管理（%1）").arg(m_covers.size()));
 
-    const bool canExtract = m_book && m_book->type == BookType::Comic && m_previewTotal > 0;
-    if (m_coverExtractRow) {
+    const bool canExtract = m_book && m_book->type == BookType::Comic && m_previewTotal > 0
+            && m_previewDoc != nullptr;
+    if (m_coverExtractRow)
         m_coverExtractRow->setVisible(canExtract);
-        if (m_coverPageSpin) {
-            const int old = m_coverPageSpin->value();
-            m_coverPageSpin->setRange(1, qMax(1, m_previewTotal));
-            m_coverPageSpin->setValue(qBound(1, old, qMax(1, m_previewTotal)));
-        }
+    if (!canExtract) {
+        if (m_coverPickTimer)
+            m_coverPickTimer->stop();
+        m_coverPickerExpanded = false;
+        if (m_coverPickLayout)
+            clearLayoutItems(m_coverPickLayout);
+        if (m_coverPagePicker)
+            m_coverPagePicker->hide();
+    }
+    if (m_coverPickerBtn) {
+        m_coverPickerBtn->setText(m_coverPickerExpanded ? QStringLiteral("收起页面选择")
+                                                        : QStringLiteral("从漫画页面选封面…"));
     }
 
     clearLayoutItems(m_coverPanelLayout);
@@ -1857,109 +1875,268 @@ void BookDetailPage::refreshCoverPanel()
                                 QStringLiteral("SectionHint"), m_coverPanelHost);
         empty->setWordWrap(true);
         m_coverPanelLayout->addWidget(empty);
-        return;
-    }
+    } else {
+        for (const BookCover &cover : m_covers) {
+            const bool active = m_book && !m_book->coverPath.isEmpty()
+                    && QDir::cleanPath(cover.path).compare(QDir::cleanPath(m_book->coverPath),
+                                                           Qt::CaseInsensitive) == 0;
+            auto *tile = new QFrame(m_coverPanelHost);
+            tile->setObjectName(QStringLiteral("CoverTile"));
+            tile->setProperty("active", active);
+            tile->setFixedWidth(150);
+            auto *tl = new QVBoxLayout(tile);
+            tl->setContentsMargins(10, 10, 10, 10);
+            tl->setSpacing(6);
 
-    for (const BookCover &cover : m_covers) {
-        const bool active = m_book && !m_book->coverPath.isEmpty()
-                && QDir::cleanPath(cover.path).compare(QDir::cleanPath(m_book->coverPath),
-                                                       Qt::CaseInsensitive) == 0;
-        auto *tile = new QFrame(m_coverPanelHost);
-        tile->setObjectName(QStringLiteral("CoverTile"));
-        tile->setProperty("active", active);
-        tile->setFixedWidth(150);
-        auto *tl = new QVBoxLayout(tile);
-        tl->setContentsMargins(10, 10, 10, 10);
-        tl->setSpacing(6);
+            auto *thumb = new QLabel(tile);
+            thumb->setObjectName(QStringLiteral("CoverTileThumb"));
+            thumb->setFixedSize(130, 180);
+            thumb->setAlignment(Qt::AlignCenter);
+            const QPixmap pm = scaledCoverPixmap(QImage(cover.path), 130, 180);
+            if (pm.isNull())
+                thumb->setText(QStringLiteral("封面文件丢失"));
+            else
+                thumb->setPixmap(pm);
+            tl->addWidget(thumb, 0, Qt::AlignHCenter);
 
-        auto *thumb = new QLabel(tile);
-        thumb->setObjectName(QStringLiteral("CoverTileThumb"));
-        thumb->setFixedSize(130, 180);
-        thumb->setAlignment(Qt::AlignCenter);
-        const QPixmap pm = scaledCoverPixmap(QImage(cover.path), 130, 180);
-        if (pm.isNull())
-            thumb->setText(QStringLiteral("封面文件丢失"));
-        else
-            thumb->setPixmap(pm);
-        tl->addWidget(thumb, 0, Qt::AlignHCenter);
+            QString srcText;
+            if (cover.source == QStringLiteral("auto")) {
+                srcText = cover.pageIndex > 0 ? QStringLiteral("自动提取 · 第 %1 页").arg(cover.pageIndex)
+                                              : QStringLiteral("自动提取");
+            } else if (cover.source == QStringLiteral("page")) {
+                srcText = QStringLiteral("提取自第 %1 页").arg(qMax(1, cover.pageIndex));
+            } else {
+                srcText = QStringLiteral("手动指定");
+            }
+            auto *meta = makeLabel(srcText, QStringLiteral("CoverTileMeta"), tile);
+            meta->setAlignment(Qt::AlignHCenter);
+            tl->addWidget(meta);
 
-        QString srcText;
-        if (cover.source == QStringLiteral("auto")) {
-            srcText = cover.pageIndex > 0 ? QStringLiteral("自动提取 · 第 %1 页").arg(cover.pageIndex)
-                                          : QStringLiteral("自动提取");
-        } else if (cover.source == QStringLiteral("page")) {
-            srcText = QStringLiteral("提取自第 %1 页").arg(qMax(1, cover.pageIndex));
-        } else {
-            srcText = QStringLiteral("手动指定");
+            if (active) {
+                auto *badge = makeLabel(QStringLiteral("当前封面"), QStringLiteral("CoverActiveBadge"), tile);
+                badge->setAlignment(Qt::AlignCenter);
+                badge->setFixedHeight(26);
+                tl->addWidget(badge);
+            } else {
+                auto *btns = new QHBoxLayout;
+                btns->setContentsMargins(0, 0, 0, 0);
+                btns->setSpacing(4);
+                auto *useBtn = new QPushButton(QStringLiteral("设为封面"), tile);
+                useBtn->setObjectName(QStringLiteral("CoverTileBtn"));
+                useBtn->setCursor(Qt::PointingHandCursor);
+                useBtn->setFocusPolicy(Qt::NoFocus);
+                useBtn->setFixedHeight(26);
+                connect(useBtn, &QPushButton::clicked, this, [this, id = cover.id] { setActiveCover(id); });
+                auto *delBtn = new QPushButton(QStringLiteral("删除"), tile);
+                delBtn->setObjectName(QStringLiteral("CoverTileBtn"));
+                delBtn->setCursor(Qt::PointingHandCursor);
+                delBtn->setFocusPolicy(Qt::NoFocus);
+                delBtn->setFixedHeight(26);
+                connect(delBtn, &QPushButton::clicked, this, [this, id = cover.id] { removeCover(id); });
+                btns->addWidget(useBtn, 1);
+                btns->addWidget(delBtn);
+                tl->addLayout(btns);
+            }
+            m_coverPanelLayout->addWidget(tile);
         }
-        auto *meta = makeLabel(srcText, QStringLiteral("CoverTileMeta"), tile);
-        meta->setAlignment(Qt::AlignHCenter);
-        tl->addWidget(meta);
-
-        if (active) {
-            auto *badge = makeLabel(QStringLiteral("当前封面"), QStringLiteral("CoverActiveBadge"), tile);
-            badge->setAlignment(Qt::AlignCenter);
-            badge->setFixedHeight(26);
-            tl->addWidget(badge);
-        } else {
-            auto *btns = new QHBoxLayout;
-            btns->setContentsMargins(0, 0, 0, 0);
-            btns->setSpacing(4);
-            auto *useBtn = new QPushButton(QStringLiteral("设为封面"), tile);
-            useBtn->setObjectName(QStringLiteral("CoverTileBtn"));
-            useBtn->setCursor(Qt::PointingHandCursor);
-            useBtn->setFocusPolicy(Qt::NoFocus);
-            useBtn->setFixedHeight(26);
-            connect(useBtn, &QPushButton::clicked, this, [this, id = cover.id] { setActiveCover(id); });
-            auto *delBtn = new QPushButton(QStringLiteral("删除"), tile);
-            delBtn->setObjectName(QStringLiteral("CoverTileBtn"));
-            delBtn->setCursor(Qt::PointingHandCursor);
-            delBtn->setFocusPolicy(Qt::NoFocus);
-            delBtn->setFixedHeight(26);
-            connect(delBtn, &QPushButton::clicked, this, [this, id = cover.id] { removeCover(id); });
-            btns->addWidget(useBtn, 1);
-            btns->addWidget(delBtn);
-            tl->addLayout(btns);
-        }
-        m_coverPanelLayout->addWidget(tile);
     }
     m_coverPanelHost->updateGeometry();
+
+    if (canExtract && m_coverPickerExpanded) {
+        buildCoverPagePicker();
+    } else {
+        if (m_coverPickTimer)
+            m_coverPickTimer->stop();
+        if (m_coverPickLayout)
+            clearLayoutItems(m_coverPickLayout);
+        if (m_coverPagePicker)
+            m_coverPagePicker->hide();
+        m_coverPickNext = 0;
+        m_coverPickTotal = 0;
+    }
+
+    m_coverPanel->setUpdatesEnabled(true);
+    m_coverPanel->update();
 }
 
-void BookDetailPage::extractCoverFromPage()
+void BookDetailPage::toggleCoverPagePicker()
 {
-    if (!m_book || m_book->type != BookType::Comic || m_coverPageSpin == nullptr)
+    if (!m_previewDoc || m_previewTotal <= 0 || !m_coverPagePicker) {
+        emit messageRequested(QStringLiteral("当前没有可读取的漫画页面"));
         return;
-    const BookFile *readable = nullptr;
-    for (const BookFile &file : m_files) {
-        if (ImportService::sourceExists(file)) {
-            readable = &file;
+    }
+    m_coverPickerExpanded = !m_coverPickerExpanded;
+    if (m_coverPickerExpanded) {
+        m_coverPagePicker->show();
+        if (m_coverPickerBtn)
+            m_coverPickerBtn->setText(QStringLiteral("收起页面选择"));
+        buildCoverPagePicker();
+    } else {
+        if (m_coverPickTimer)
+            m_coverPickTimer->stop();
+        if (m_coverPickLayout)
+            clearLayoutItems(m_coverPickLayout);
+        m_coverPagePicker->hide();
+        m_coverPickNext = 0;
+        if (m_coverPickerBtn)
+            m_coverPickerBtn->setText(QStringLiteral("从漫画页面选封面…"));
+    }
+}
+
+void BookDetailPage::clearCoverPicker()
+{
+    if (m_coverPickTimer)
+        m_coverPickTimer->stop();
+    if (m_coverPickLayout)
+        clearLayoutItems(m_coverPickLayout);
+    if (m_coverPagePicker)
+        m_coverPagePicker->hide();
+    m_coverPickerExpanded = false;
+    m_coverPickNext = 0;
+    m_coverPickTotal = 0;
+    if (m_coverPickerBtn)
+        m_coverPickerBtn->setText(QStringLiteral("从漫画页面选封面…"));
+}
+
+void BookDetailPage::buildCoverPagePicker()
+{
+    if (!m_coverPickLayout || !m_coverPickHost)
+        return;
+    if (m_coverPickTimer)
+        m_coverPickTimer->stop();
+    clearLayoutItems(m_coverPickLayout);
+    m_coverPickNext = 0;
+    m_coverPickTotal = m_previewDoc ? m_previewDoc->pageCount() : 0;
+    if (m_coverPickTotal <= 0) {
+        m_coverPagePicker->hide();
+        m_coverPickerExpanded = false;
+        return;
+    }
+    stepCoverPick();
+    if (m_coverPickNext < m_coverPickTotal)
+        m_coverPickTimer->start();
+}
+
+void BookDetailPage::stepCoverPick()
+{
+    if (!m_previewDoc || !m_coverPickLayout || !m_coverPickHost || m_coverPickNext >= m_coverPickTotal) {
+        if (m_coverPickTimer)
+            m_coverPickTimer->stop();
+        return;
+    }
+    const int page = m_coverPickNext + 1;
+    ++m_coverPickNext;
+    QString error;
+    const QImage img = m_previewDoc->image(page - 1, &error);
+
+    bool saved = false;
+    for (const BookCover &cover : m_covers) {
+        if (cover.source == QStringLiteral("page") && cover.pageIndex == page) {
+            saved = true;
             break;
         }
     }
-    if (!readable) {
-        emit messageRequested(QStringLiteral("原始文件不在，无法从漫画页面提取封面"));
+
+    auto *tile = new QFrame(m_coverPickHost);
+    tile->setObjectName(QStringLiteral("CoverPickTile"));
+    tile->setProperty("coverPickPage", page);
+    tile->setProperty("saved", saved);
+    tile->setAttribute(Qt::WA_Hover, true);
+    tile->setCursor(Qt::PointingHandCursor);
+    tile->setToolTip(saved ? QStringLiteral("第 %1 页 · 已有该页封面，点击切换为当前封面").arg(page)
+                           : QStringLiteral("第 %1 页 · 点击提取并设为当前封面").arg(page));
+    tile->installEventFilter(this);
+    auto *tl = new QVBoxLayout(tile);
+    tl->setContentsMargins(5, 5, 5, 5);
+    tl->setSpacing(4);
+
+    auto *thumb = new QLabel(tile);
+    thumb->setObjectName(QStringLiteral("CoverPickThumb"));
+    thumb->setFixedSize(116, 154);
+    thumb->setAlignment(Qt::AlignCenter);
+    thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    const QPixmap pm = scaledCoverPixmap(img, 116, 154);
+    if (pm.isNull())
+        thumb->setText(QStringLiteral("无法读取"));
+    else
+        thumb->setPixmap(pm);
+    tl->addWidget(thumb);
+
+    auto *pageLabel = makeLabel(saved ? QStringLiteral("第 %1 页 · 已保存").arg(page)
+                                      : QStringLiteral("第 %1 页").arg(page),
+                                QStringLiteral("CoverPickPage"), tile);
+    pageLabel->setAlignment(Qt::AlignCenter);
+    pageLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    tl->addWidget(pageLabel);
+
+    m_coverPickLayout->addWidget(tile);
+    m_coverPickHost->updateGeometry();
+    if (m_coverPickNext < m_coverPickTotal)
+        m_coverPickTimer->start();
+}
+
+void BookDetailPage::pickCoverFromPage(int page)
+{
+    if (page <= 0)
         return;
+    for (const BookCover &cover : m_covers) {
+        if (cover.source == QStringLiteral("page") && cover.pageIndex == page) {
+            // 已保存过的页面：直接切换为当前封面，并收起选择器看结果
+            m_coverPickerExpanded = false;
+            setActiveCover(cover.id);
+            return;
+        }
     }
-    ComicDocument doc;
+    extractCoverFromPage(page);
+}
+
+void BookDetailPage::extractCoverFromPage(int page)
+{
+    if (!m_book || m_book->type != BookType::Comic || page <= 0)
+        return;
     QString error;
-    const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
-    if (!doc.open(*readable, zipEncoding, &error)) {
-        emit messageRequested(QStringLiteral("无法打开漫画：%1").arg(error));
-        return;
+    QImage img;
+    if (m_previewDoc && page <= m_previewDoc->pageCount()) {
+        img = m_previewDoc->image(page - 1, &error);
+    } else {
+        const BookFile *readable = nullptr;
+        for (const BookFile &file : m_files) {
+            if (ImportService::sourceExists(file)) {
+                readable = &file;
+                break;
+            }
+        }
+        if (!readable) {
+            emit messageRequested(QStringLiteral("原始文件不在，无法从漫画页面提取封面"));
+            return;
+        }
+        ComicDocument doc;
+        const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
+        if (!doc.open(*readable, zipEncoding, &error)) {
+            emit messageRequested(QStringLiteral("无法打开漫画：%1").arg(error));
+            return;
+        }
+        if (page > doc.pageCount()) {
+            emit messageRequested(QStringLiteral("页号超出范围（共 %1 页）").arg(doc.pageCount()));
+            return;
+        }
+        img = doc.image(page - 1, &error);
     }
-    const int page = m_coverPageSpin->value();
-    if (page < 1 || page > doc.pageCount()) {
-        emit messageRequested(QStringLiteral("页号超出范围（共 %1 页）").arg(doc.pageCount()));
-        return;
-    }
-    const QImage img = doc.image(page - 1, &error);
     if (img.isNull()) {
         emit messageRequested(QStringLiteral("读取第 %1 页失败：%2").arg(page).arg(error));
         return;
     }
-    addCoverFromImage(img, QStringLiteral("page"), QStringLiteral("page"), page,
-                      QStringLiteral("已从第 %1 页提取封面").arg(page));
+    // 提取成功后自动收起页面选择，直接看到新封面进入封面列表
+    const bool wasExpanded = m_coverPickerExpanded;
+    m_coverPickerExpanded = false;
+    if (!addCoverFromImage(img, QStringLiteral("page"), QStringLiteral("page"), page,
+                           QStringLiteral("已从第 %1 页提取封面并设为当前封面").arg(page))) {
+        m_coverPickerExpanded = wasExpanded;
+        if (m_coverPickerBtn) {
+            m_coverPickerBtn->setText(m_coverPickerExpanded ? QStringLiteral("收起页面选择")
+                                                            : QStringLiteral("从漫画页面选封面…"));
+        }
+    }
 }
 
 void BookDetailPage::setActiveCover(qint64 coverId)
@@ -2030,6 +2207,7 @@ void BookDetailPage::removeCover(qint64 coverId)
 
 void BookDetailPage::clearPreview()
 {
+    clearCoverPicker();
     if (m_previewTimer)
         m_previewTimer->stop();
     if (m_previewDoc) {
@@ -2073,7 +2251,7 @@ void BookDetailPage::refreshPreview()
     m_previewDoc = doc;
     m_previewTotal = doc->pageCount();
     m_previewNext = 0;
-    m_previewSummary->setText(QStringLiteral("共 %1 页 · 点击缩略图直接开始阅读").arg(m_previewTotal));
+    m_previewSummary->setText(QStringLiteral("共 %1 页 · 缩略图铺满宽度并按页序排列，点击任意一页直接开始阅读").arg(m_previewTotal));
     m_previewCard->show();
     stepPreview();   // 先立刻出第 1 页，其余页由 0ms 定时器逐页补齐，避免大书卡住界面
     if (m_previewNext < m_previewTotal)
@@ -2082,7 +2260,7 @@ void BookDetailPage::refreshPreview()
 
 void BookDetailPage::stepPreview()
 {
-    if (!m_previewDoc || !m_previewLayout || !m_previewStrip)
+    if (!m_previewDoc || !m_previewLayout || !m_previewHost)
         return;
     if (m_previewNext >= m_previewTotal) {
         m_previewTimer->stop();
@@ -2092,23 +2270,24 @@ void BookDetailPage::stepPreview()
     QString error;
     const QImage img = m_previewDoc->image(index, &error);
 
-    auto *tile = new QFrame(m_previewStrip);
+    auto *tile = new QFrame(m_previewHost);
     tile->setObjectName(QStringLiteral("PreviewTile"));
     tile->setProperty("previewPage", index + 1);
     tile->setAttribute(Qt::WA_Hover, true);
     tile->setCursor(Qt::PointingHandCursor);
+    tile->setFixedWidth(142);
     tile->setToolTip(QStringLiteral("第 %1 页 · 点击开始阅读").arg(index + 1));
     tile->installEventFilter(this);
     auto *tl = new QVBoxLayout(tile);
-    tl->setContentsMargins(4, 4, 4, 4);
-    tl->setSpacing(4);
+    tl->setContentsMargins(6, 6, 6, 6);
+    tl->setSpacing(5);
 
     auto *thumb = new QLabel(tile);
     thumb->setObjectName(QStringLiteral("PreviewThumb"));
-    thumb->setFixedSize(92, 128);
+    thumb->setFixedSize(128, 172);
     thumb->setAlignment(Qt::AlignCenter);
     thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    const QPixmap pm = scaledCoverPixmap(img, 92, 128);
+    const QPixmap pm = scaledCoverPixmap(img, 128, 172);
     if (pm.isNull())
         thumb->setText(QStringLiteral("无法读取"));
     else
@@ -2122,7 +2301,7 @@ void BookDetailPage::stepPreview()
     tl->addWidget(pageLabel);
 
     m_previewLayout->addWidget(tile);
-    m_previewStrip->updateGeometry();
+    m_previewHost->updateGeometry();
     if (m_previewNext < m_previewTotal)
         m_previewTimer->start();
 }
@@ -2315,6 +2494,15 @@ bool BookDetailPage::eventFilter(QObject *watched, QEvent *event)
         auto *me = static_cast<QMouseEvent *>(event);
         if (me->button() == Qt::LeftButton && m_bookId > 0) {
             emit readRequested(m_bookId);
+            return true;
+        }
+    } else if (watched && watched->objectName() == QLatin1String("CoverPickTile")
+               && event->type() == QEvent::MouseButtonRelease) {
+        auto *me = static_cast<QMouseEvent *>(event);
+        if (me->button() == Qt::LeftButton) {
+            const int page = watched->property("coverPickPage").toInt();
+            if (page > 0)
+                pickCoverFromPage(page);
             return true;
         }
     } else if (watched == m_favoriteState && event->type() == QEvent::Resize) {

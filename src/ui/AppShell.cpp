@@ -507,19 +507,25 @@ QPushButton#CoverTileBtn {
     font-size: 11px;
 }
 QPushButton#CoverTileBtn:hover { background: #f1eee6; color: #1c1a15; }
-QSpinBox#CoverPageSpin {
-    border: 1px solid #e1dcd0;
-    background: #fdfcf9;
-    border-radius: 6px;
-    color: #1c1a15;
-    padding: 0 4px;
-    font-size: 12px;
+QFrame#CoverPickTile {
+    background: #f8f5ee;
+    border: 1px solid #e4ded2;
+    border-radius: 7px;
 }
-QSpinBox#CoverPageSpin::up-button, QSpinBox#CoverPageSpin::down-button {
-    width: 0px;
-    border: none;
-    background: transparent;
+QFrame#CoverPickTile:hover {
+    background: #fbf4e8;
+    border: 1px solid #c59a6b;
 }
+QFrame#CoverPickTile[saved="true"] {
+    border: 1px solid #d8b68e;
+}
+QLabel#CoverPickThumb {
+    background: #f1eee6;
+    border-radius: 4px;
+    color: #a39b8c;
+    font-size: 11px;
+}
+QLabel#CoverPickPage { color: #6b5a48; font-size: 11px; background: transparent; }
 QFrame#PreviewTile {
     background: transparent;
     border: 1px solid transparent;
@@ -536,9 +542,8 @@ QLabel#PreviewThumb {
     font-size: 11px;
 }
 QLabel#PreviewPage { color: #6b6458; font-size: 11px; background: transparent; }
-QScrollArea#PreviewScroll, QWidget#PreviewStrip, QWidget#CoverPanelHost {
+QWidget#PreviewHost, QWidget#CoverPanelHost, QWidget#CoverPickHost, QWidget#CoverPagePicker {
     background: transparent;
-    border: none;
 }
 QPushButton#PrimaryBtn:disabled { background: #d8cdbf; color: #fbfaf6; }
 
