@@ -9,6 +9,7 @@
 #include "../../app/AppSettings.h"
 #include "../../app/LibraryPaths.h"
 #include "../../import/ImportService.h"
+#include "../../import/ExportService.h"
 
 #include "data/BookDao.h"
 #include "data/ChapterDao.h"
@@ -40,6 +41,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPixmap>
@@ -571,8 +573,16 @@ void BookDetailPage::buildUi()
     m_revealBtn->setFocusPolicy(Qt::NoFocus);
     m_revealBtn->setFixedHeight(34);
     connect(m_revealBtn, &QPushButton::clicked, this, &BookDetailPage::revealInFolder);
+    m_exportBtn = new QPushButton(QStringLiteral("导出"), hero);
+    m_exportBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_exportBtn->setCursor(Qt::PointingHandCursor);
+    m_exportBtn->setFocusPolicy(Qt::NoFocus);
+    m_exportBtn->setFixedHeight(34);
+    m_exportBtn->setToolTip(QStringLiteral("直接导出原文件 / 默认导出为通用格式"));
+    connect(m_exportBtn, &QPushButton::clicked, this, &BookDetailPage::showExportMenu);
     actionRow->addWidget(m_readBtn);
     actionRow->addWidget(m_wantBtn);
+    actionRow->addWidget(m_exportBtn);
     actionRow->addWidget(m_revealBtn);
     actionRow->addStretch(1);
     col->addLayout(actionRow);
@@ -2474,6 +2484,54 @@ void BookDetailPage::revealInFolder()
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).isDir() ? path
                                                                          : QFileInfo(path).absolutePath()));
 #endif
+}
+
+void BookDetailPage::showExportMenu()
+{
+    if (!m_book || m_files.isEmpty()) {
+        emit messageRequested(QStringLiteral("这本书没有可导出的文件记录"));
+        return;
+    }
+    QMenu menu(this);
+    Theme::polishMenu(&menu);
+    QAction *directAct = menu.addAction(QStringLiteral("直接导出（原文件原样复制）…"));
+    QAction *defaultAct = menu.addAction(m_book->type == BookType::Novel
+                                             ? QStringLiteral("默认导出（UTF-8 文本 TXT）…")
+                                             : QStringLiteral("默认导出（CBZ 漫画包）…"));
+    QAction *picked = menu.exec(m_exportBtn->mapToGlobal(QPoint(0, m_exportBtn->height() + 4)));
+    if (!picked)
+        return;
+
+    QString title = m_book->title.trimmed();
+    if (title.isEmpty())
+        title = QStringLiteral("未命名");
+    static const QString bad = QStringLiteral("\\/:*?\"<>|\r\n\t");
+    for (QChar &c : title) {
+        if (bad.contains(c) || c.unicode() < 0x20)
+            c = QLatin1Char('_');
+    }
+
+    ExportService service;
+    ExportService::Result res;
+    if (picked == directAct) {
+        const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("选择直接导出的目标文件夹"),
+                                                              QDir::homePath());
+        if (dir.isEmpty())
+            return;
+        res = service.exportBook(*m_book, m_files, ExportService::Mode::Direct, dir);
+    } else {
+        const QString suffix = m_book->type == BookType::Novel ? QStringLiteral(".txt") : QStringLiteral(".cbz");
+        const QString filter = m_book->type == BookType::Novel
+                ? QStringLiteral("文本文件 (*.txt)") : QStringLiteral("CBZ 漫画包 (*.cbz)");
+        QString path = QFileDialog::getSaveFileName(this, QStringLiteral("选择默认导出的保存位置"),
+                                                    QDir::homePath() + QLatin1Char('/') + title + suffix, filter);
+        if (path.isEmpty())
+            return;
+        if (!path.endsWith(suffix, Qt::CaseInsensitive))
+            path += suffix;
+        res = service.exportBook(*m_book, m_files, ExportService::Mode::Default, path);
+    }
+    emit messageRequested(res.message);
 }
 
 bool BookDetailPage::eventFilter(QObject *watched, QEvent *event)

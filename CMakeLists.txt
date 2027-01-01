@@ -77,6 +77,8 @@ set(MOJUAN_IMPORT_SOURCES
     src/import/ImportService.cpp
     src/import/ImportQueue.h
     src/import/ImportQueue.cpp
+    src/import/ExportService.h
+    src/import/ExportService.cpp
 )
 
 # 第 11 步阅读内核：漫画 / 小说文件解析 + 跨页 / 进度换算（纯数据层，测试与导入共用）

@@ -115,6 +115,7 @@ private:
     void addCustomTag();
     void removeTag(qint64 tagId);
     void revealInFolder();
+    void showExportMenu();
     bool isTagAttached(const QString &name) const;
     QStringList smallTagPool() const;
 
@@ -154,6 +155,7 @@ private:
     QPushButton *m_readBtn = nullptr;
     QPushButton *m_wantBtn = nullptr;
     QPushButton *m_revealBtn = nullptr;
+    QPushButton *m_exportBtn = nullptr;
     bool m_inReadingList = false;
 
     // 简介卡片：只读视图 / 编辑视图

@@ -25,6 +25,8 @@
 #include "import/ImportQueue.h"
 #include "import/ImportService.h"
 #include "import/ZipArchive.h"
+#include "import/ExportService.h"
+#include "reading/ComicDocument.h"
 
 #include <QProcess>
 
@@ -200,6 +202,7 @@ private slots:
     void importRarArchive();
     void quarantineLogRecordsFailures();
     void backgroundQueueReportsProgress();
+    void exportDirectAndDefault();
     void realSamplesCorpus();
 };
 
@@ -1037,6 +1040,71 @@ void ImportTests::backgroundQueueReportsProgress()
     const ImportSummary summary = batchSpy.at(0).at(0).value<ImportSummary>();
     QCOMPARE(summary.imported(), 2);
     QCOMPARE(bookCount(db), 2);
+}
+
+void ImportTests::exportDirectAndDefault()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString srcDir = tmp.filePath(QStringLiteral("src/ExportComic"));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p10.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p2.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(srcDir + QStringLiteral("/p1.png"), makePng(Qt::blue)));
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QString error;
+    QVERIFY2(db.open(&error), qPrintable(error));
+    ImportService service(db, root);
+    const ImportResult imported = service.importOne(srcDir);
+    QVERIFY2(imported.status == ImportStatus::Imported, qPrintable(imported.message));
+
+    const std::optional<Book> book = BookDao(db).findById(imported.bookId);
+    QVERIFY(book.has_value());
+    const QList<BookFile> files = FileDao(db).listByBook(imported.bookId);
+    QCOMPARE(files.size(), 1);
+
+    const QString outDir = tmp.filePath(QStringLiteral("out"));
+    QVERIFY(QDir().mkpath(outDir));
+    ExportService exp;
+
+    // 直接导出：原文件夹原样复制
+    const ExportService::Result direct = exp.exportBook(*book, files, ExportService::Mode::Direct, outDir);
+    QVERIFY2(direct.ok, qPrintable(direct.message));
+    QVERIFY(QFileInfo::exists(direct.outputPath + QStringLiteral("/p1.png")));
+    QVERIFY(QFileInfo::exists(direct.outputPath + QStringLiteral("/p10.png")));
+
+    // 默认导出：CBZ，按页序 0001..0003
+    const ExportService::Result def = exp.exportBook(*book, files, ExportService::Mode::Default,
+                                                     outDir + QStringLiteral("/pack.cbz"));
+    QVERIFY2(def.ok, qPrintable(def.message));
+    QVERIFY(QFileInfo::exists(def.outputPath));
+    ZipArchive zip;
+    QVERIFY2(zip.open(def.outputPath, QStringLiteral("auto"), &error), qPrintable(error));
+    const QList<ZipArchive::Entry> entries = zip.imageEntries();
+    QCOMPARE(entries.size(), 3);
+    QCOMPARE(entries.at(0).name, QStringLiteral("0001.png"));
+    QCOMPARE(entries.at(2).name, QStringLiteral("0003.png"));
+    for (const ZipArchive::Entry &e : entries) {
+        QString rerr;
+        const QByteArray bytes = zip.read(e, 16 * 1024 * 1024, &rerr);
+        QVERIFY2(!bytes.isEmpty(), qPrintable(rerr));
+        QVERIFY(!QImage::fromData(bytes).isNull());
+    }
+    // 包可被漫画阅读内核正常打开
+    BookFile exported;
+    exported.kind = FileKind::Cbz;
+    exported.path = def.outputPath;
+    ComicDocument doc;
+    QVERIFY2(doc.open(exported, QStringLiteral("auto"), &error), qPrintable(error));
+    QCOMPARE(doc.pageCount(), 3);
+
+    // 目标同名已存在时追回 (2)，不覆盖
+    const ExportService::Result again = exp.exportBook(*book, files, ExportService::Mode::Default,
+                                                       outDir + QStringLiteral("/pack.cbz"));
+    QVERIFY2(again.ok, qPrintable(again.message));
+    QVERIFY(again.outputPath != def.outputPath);
+    QVERIFY(again.outputPath.contains(QStringLiteral("(2)")));
 }
 
 void ImportTests::realSamplesCorpus()
