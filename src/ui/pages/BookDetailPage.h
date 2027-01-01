@@ -5,6 +5,7 @@
 #include <QList>
 #include <QScrollArea>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
@@ -71,6 +72,8 @@ private:
     void refreshMissingBanner();            // 文件丢失提示条：丢失原因、原存储位置与恢复按钮
     void recheckSourceFile();               // 「重新检测」：文件还在原位置（或换盘符后）时刷新记录
     void changeSourceLocation();            // 「更改存储位置…」：文件移动到新位置 / 改名后重新关联
+    void acceptMismatchedSource();          // 「仍使用这个文件」：确认候选文件没放错，清除不符标记并关联
+    void refreshMetadataFromStore();        // F5：从书库重新读取本页元数据（保留滚动位置）
     void enterEditMode();
     void leaveEditMode();
     void saveChanges();
@@ -132,11 +135,22 @@ private:
     QPushButton *m_cancelEditBtn = nullptr;
     QPushButton *m_saveBtn = nullptr;
 
-    // 文件丢失提示条（位于封面卡片上方，只有原始文件找不到时才显示）
+    // 文件丢失 / 文件与元数据不符提示条（位于封面卡片上方，只有异常时才显示）
     QFrame *m_missingCard = nullptr;
+    QLabel *m_missingBadge = nullptr;
+    QLabel *m_missingTitle = nullptr;
     QLabel *m_missingPath = nullptr;
     QLabel *m_missingHint = nullptr;
+    QPushButton *m_recheckBtn = nullptr;
+    QPushButton *m_acceptMismatchBtn = nullptr;
+    QPushButton *m_changeSourceBtn = nullptr;
     bool m_sourceMissing = false;
+    bool m_sourceMismatch = false;
+
+    // 别名（搜索时书名 / 别名双向匹配）
+    QStringList m_aliases;
+    QLabel *m_aliasLabel = nullptr;
+    QLineEdit *m_aliasEdit = nullptr;
 
     // 文件信息区
     QLabel *m_infoType = nullptr;

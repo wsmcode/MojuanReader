@@ -1575,6 +1575,17 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
         makeMouseTransparent(title);
         titleRow->addWidget(title, 1);
 
+        if (book.sourceMismatch) {
+            auto *mismatchBadge = new QLabel(QStringLiteral("文件不符"), card);
+            mismatchBadge->setObjectName(QStringLiteral("MismatchBadge"));
+            mismatchBadge->setAlignment(Qt::AlignCenter);
+            mismatchBadge->setFixedHeight(20);
+            mismatchBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            mismatchBadge->setToolTip(QStringLiteral("重新检测时发现候选文件与元数据对不上，已标记并暂停阅读；点开简介页重新选择文件或确认使用"));
+            makeMouseTransparent(mismatchBadge);
+            titleRow->addWidget(mismatchBadge, 0, Qt::AlignVCenter);
+        }
+
         auto *badge = new QLabel(typeText(book.type), card);
         badge->setObjectName(book.type == BookType::Novel ? QStringLiteral("TypeBadge")
                                                            : QStringLiteral("TypeBadgeMuted"));
@@ -1646,6 +1657,17 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
         col->addWidget(path);
         col->addStretch(1);
         row->addLayout(col, 1);
+
+        if (book.sourceMismatch) {
+            auto *mismatchBadge = new QLabel(QStringLiteral("文件不符"), card);
+            mismatchBadge->setObjectName(QStringLiteral("MismatchBadge"));
+            mismatchBadge->setAlignment(Qt::AlignCenter);
+            mismatchBadge->setFixedHeight(20);
+            mismatchBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            mismatchBadge->setToolTip(QStringLiteral("重新检测时发现候选文件与元数据对不上，已标记并暂停阅读；点开简介页重新选择文件或确认使用"));
+            makeMouseTransparent(mismatchBadge);
+            row->addWidget(mismatchBadge, 0, Qt::AlignVCenter);
+        }
 
         auto *badge = new QLabel(typeText(book.type), card);
         badge->setObjectName(book.type == BookType::Novel ? QStringLiteral("TypeBadge")

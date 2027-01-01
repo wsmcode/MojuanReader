@@ -565,9 +565,8 @@ void ImportTests::sourceRelinkMissingAndMoved()
     const qint64 comicFileId = files0.first().id;
     const QString oldMd5 = files0.first().md5;
 
-    // 元数据与进度：重新关联后都必须保留
+    // 元数据与进度：重新关联后都必须保留（此时标题仍是 ComicA，和文件名对得上）
     Book book = *BookDao(db).findById(comicId);
-    book.title = QStringLiteral("我手动改过的书名");
     book.author = QStringLiteral("作者甲");
     book.favoriteLevel = 4;
     QVERIFY(BookDao(db).update(book));
@@ -601,12 +600,18 @@ void ImportTests::sourceRelinkMissingAndMoved()
     QVERIFY(refreshed.fileSize > 0);
     QCOMPARE(ChapterDao(db).listByBook(comicId).first().wordCount, 3);
     const Book afterRefresh = *BookDao(db).findById(comicId);
-    QCOMPARE(afterRefresh.title, QStringLiteral("我手动改过的书名"));
+    QCOMPARE(afterRefresh.title, QStringLiteral("ComicA"));
     QCOMPARE(afterRefresh.author, QStringLiteral("作者甲"));
     QCOMPARE(afterRefresh.favoriteLevel, 4);
+    QVERIFY(!afterRefresh.sourceMismatch);
     const ReadingProgress progAfterRefresh = *ReadingDao(db).progressFor(comicId);
     QCOMPARE(progAfterRefresh.pageCount, 3);
     QCOMPARE(progAfterRefresh.pageIndex, 1);
+
+    // 元数据被用户手动改名后，把移动后的文件夹也改成对应书名，重新关联仍应通过
+    Book renamedBook = *BookDao(db).findById(comicId);
+    renamedBook.title = QStringLiteral("我手动改过的书名");
+    QVERIFY(BookDao(db).update(renamedBook));
 
     // 3) 改错类型：给漫画文件夹选一个 txt 文件 -> 拒绝且不改记录
     const QString wrongPath = tmp.filePath(QStringLiteral("src/not_folder.txt"));
@@ -616,12 +621,13 @@ void ImportTests::sourceRelinkMissingAndMoved()
     QVERIFY(!r.error.isEmpty());
     QCOMPARE(FileDao(db).listByBook(comicId).first().path, refreshed.path);
 
-    // 4) 文件夹移动了位置，且只剩 1 页：更改存储位置应把记录指向新位置并把进度夹回有效范围
-    const QString movedDir = tmp.filePath(QStringLiteral("moved/ComicA-renamed"));
+    // 4) 文件夹移动了位置并改了名（改成和元数据一致的标题），且只剩 1 页：更改存储位置应把记录指向新位置并把进度夹回有效范围
+    const QString movedDir = tmp.filePath(QStringLiteral("moved/我手动改过的书名"));
     QVERIFY(writeBytes(movedDir + QStringLiteral("/only.png"), makePng(Qt::magenta)));
     QVERIFY(QDir(srcDir).removeRecursively());
     r = service.relocateBookSource(comicId, comicFileId, movedDir);
     QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(!r.mismatch);
     QVERIFY(r.relocated);
     QVERIFY(r.changed);
     QCOMPARE(r.unitCount, 1);
@@ -633,8 +639,61 @@ void ImportTests::sourceRelinkMissingAndMoved()
     QCOMPARE(progAfterMove.pageCount, 1);
     QCOMPARE(progAfterMove.pageIndex, 0);
     QCOMPARE(BookDao(db).findById(comicId)->title, QStringLiteral("我手动改过的书名"));
+    QVERIFY(!BookDao(db).findById(comicId)->sourceMismatch);
 
-    // 5) 同一份新内容的文件被另一本书引用时，不允许重复关联
+    // 4.5) 放错文件：新位置内容变了，且文件名解析出的标题与本书元数据对不上 -> 不覆盖原记录，而是标记这本书
+    const QString wrongDir = tmp.filePath(QStringLiteral("wrong/完全无关的另一本书"));
+    QVERIFY(writeBytes(wrongDir + QStringLiteral("/1.png"), makePng(Qt::gray, QSize(64, 96))));
+    r = service.relocateBookSource(comicId, comicFileId, wrongDir);
+    QVERIFY(!r.ok);
+    QVERIFY(r.mismatch);
+    QCOMPARE(r.candidateTitle, QStringLiteral("完全无关的另一本书"));
+    QVERIFY(r.error.contains(QStringLiteral("对不上")));
+    Book marked = *BookDao(db).findById(comicId);
+    QVERIFY(marked.sourceMismatch);
+    QCOMPARE(marked.sourceMismatchPath, QDir::cleanPath(QFileInfo(wrongDir).absoluteFilePath()));
+    QCOMPARE(marked.sourceMismatchNote, QStringLiteral("完全无关的另一本书"));
+    QCOMPARE(FileDao(db).listByBook(comicId).first().path, relocated.path);   // 原文件记录未被覆盖
+    QCOMPARE(FileDao(db).listByBook(comicId).first().md5, relocated.md5);
+    QCOMPARE(ChapterDao(db).listByBook(comicId).first().wordCount, 1);
+    QCOMPARE(ReadingDao(db).progressFor(comicId)->pageCount, 1);
+    // 其他元数据编辑（如作者）不能把不符标记覆盖掉
+    Book editedMarked = marked;
+    editedMarked.author = QStringLiteral("作者乙");
+    QVERIFY(BookDao(db).update(editedMarked));
+    QVERIFY(BookDao(db).findById(comicId)->sourceMismatch);
+
+    // 用户确认“仍使用这个文件”：强制关联并清除标记
+    r = service.acceptMismatchedSource(comicId);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(r.relocated);
+    QCOMPARE(r.unitCount, 1);
+    Book accepted = *BookDao(db).findById(comicId);
+    QVERIFY(!accepted.sourceMismatch);
+    QVERIFY(accepted.sourceMismatchPath.isEmpty());
+    QCOMPARE(accepted.title, QStringLiteral("我手动改过的书名"));
+    QCOMPARE(FileDao(db).listByBook(comicId).first().path, QDir::cleanPath(QFileInfo(wrongDir).absoluteFilePath()));
+    QCOMPARE(FileDao(db).listByBook(comicId).first().status, FileStatus::Ok);
+
+    // 4.6) 在“原位置”重新检测时又换成了对不上的内容：同样标记这本书、不刷新文件记录，不误当成本书继续读
+    const QString acceptedMd5 = FileDao(db).listByBook(comicId).first().md5;
+    QVERIFY(writeBytes(wrongDir + QStringLiteral("/1.png"), makePng(Qt::darkGray, QSize(64, 96))));
+    QVERIFY(writeBytes(wrongDir + QStringLiteral("/2.png"), makePng(Qt::cyan, QSize(64, 96))));
+    r = service.refreshBookSource(comicId);
+    QVERIFY(!r.ok);
+    QVERIFY(r.mismatch);
+    QCOMPARE(FileDao(db).listByBook(comicId).first().md5, acceptedMd5);
+    QCOMPARE(ChapterDao(db).listByBook(comicId).first().wordCount, 1);
+    QVERIFY(BookDao(db).findById(comicId)->sourceMismatch);
+    // 确认后真正刷新成新的 2 页
+    r = service.acceptMismatchedSource(comicId);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QCOMPARE(r.unitCount, 2);
+    QVERIFY(!BookDao(db).findById(comicId)->sourceMismatch);
+    QCOMPARE(ChapterDao(db).listByBook(comicId).first().wordCount, 2);
+    QVERIFY(FileDao(db).listByBook(comicId).first().md5 != acceptedMd5);
+
+    // 5) 同一份新内容的文件被另一本书引用时，不允许重复关联（且不会误标为不符）
     const QString otherDir = tmp.filePath(QStringLiteral("src/OtherBook"));
     QVERIFY(writeBytes(otherDir + QStringLiteral("/1.png"), makePng(Qt::blue, QSize(100, 150))));
     QVERIFY(writeBytes(otherDir + QStringLiteral("/2.png"), makePng(Qt::green)));
@@ -643,18 +702,18 @@ void ImportTests::sourceRelinkMissingAndMoved()
     QVERIFY2(otherImport.status == ImportStatus::Imported, qPrintable(otherImport.message));
     r = service.relocateBookSource(comicId, comicFileId, otherDir);
     QVERIFY(!r.ok);
+    QVERIFY(!r.mismatch);
     QVERIFY(r.error.contains(QStringLiteral("不能重复关联")));
-    QCOMPARE(FileDao(db).listByBook(comicId).first().path, relocated.path);
+    QVERIFY(!BookDao(db).findById(comicId)->sourceMismatch);
+    QCOMPARE(FileDao(db).listByBook(comicId).first().path, QDir::cleanPath(QFileInfo(wrongDir).absoluteFilePath()));
 
     // ---- TXT 小说：同一位置内容变化（章节 2 → 3 → 1）也能继续对接 ----
-    const QString txtPath = tmp.filePath(QStringLiteral("src/NovelA.txt"));
+    const QString txtPath = tmp.filePath(QStringLiteral("src/小说自定义标题.txt"));
     QVERIFY(writeBytes(txtPath, QByteArray("第一章 起点\r\n林深推开门。\r\n\r\n第二章 终点\r\n天亮了。\r\n")));
     const ImportResult novelImport = service.importOne(txtPath);
     QVERIFY2(novelImport.status == ImportStatus::Imported, qPrintable(novelImport.message));
     const qint64 novelId = novelImport.bookId;
-    Book novelBook = *BookDao(db).findById(novelId);
-    novelBook.title = QStringLiteral("小说自定义标题");
-    QVERIFY(BookDao(db).update(novelBook));
+    QCOMPARE(BookDao(db).findById(novelId)->title, QStringLiteral("小说自定义标题"));
     const QList<BookFile> novelFiles = FileDao(db).listByBook(novelId);
     ReadingProgress novelProg;
     novelProg.bookId = novelId;

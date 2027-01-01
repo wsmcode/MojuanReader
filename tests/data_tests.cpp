@@ -60,6 +60,7 @@ private slots:
 
     // DAO
     void bookCrudAndFilters();
+    void bookAliasesAndSearch();
     void fileDaoAndCascade();
     void chapterReplaceIsTransactional();
     void readingProgressUpsert();
@@ -303,6 +304,58 @@ void DataTests::bookCrudAndFilters()
     QVERIFY(!dao.remove(idC3));
     QCOMPARE(dao.count(), 3);
     Q_UNUSED(idN1);
+}
+
+// ======================= 别名（第 15 步） =======================
+
+void DataTests::bookAliasesAndSearch()
+{
+    Database db(newDbPath());
+    QVERIFY(db.open());
+    BookDao dao(db);
+    QString error;
+
+    Book a = makeBook(BookType::Novel, QStringLiteral("雾港来信"), QStringLiteral("林某"),
+                      QStringLiteral("2024"));
+    a.originalTitle = QStringLiteral("Letters from the Mist");
+    const qint64 idA = dao.insert(a, &error);
+    QVERIFY2(idA > 0, qPrintable(error));
+    const qint64 idB = dao.insert(makeBook(BookType::Comic, QStringLiteral("完全无关的另一本书")));
+    QVERIFY(idB > 0);
+
+    QVERIFY(dao.aliasesFor(idA).isEmpty());
+    QVERIFY(dao.setAliases(idA, { QStringLiteral(" 港湾 "), QStringLiteral("迷雾"),
+                                  QStringLiteral("港湾"), QStringLiteral("   "),
+                                  QStringLiteral("Harbor") }, &error));
+    // 去空、去重（同一条重复只保留第一次出现）
+    const QStringList stored = dao.aliasesFor(idA);
+    QCOMPARE(stored, (QStringList{ QStringLiteral("港湾"), QStringLiteral("迷雾"), QStringLiteral("Harbor") }));
+
+    auto titles = [&](const QString &keyword) {
+        ShelfQuery q;
+        q.search = keyword;
+        return stringsOf(dao.list(q, &error));
+    };
+    // 用别名搜索：中文别名 / 外文别名都能找到
+    QCOMPARE(titles(QStringLiteral("迷雾")), QStringList{ QStringLiteral("雾港来信") });
+    QCOMPARE(titles(QStringLiteral("harbor")), QStringList{ QStringLiteral("雾港来信") });   // LIKE 不区分 ASCII 大小写
+    // 书名 / 原名搜索仍然有效
+    QCOMPARE(titles(QStringLiteral("雾港")), QStringList{ QStringLiteral("雾港来信") });
+    QCOMPARE(titles(QStringLiteral("Mist")), QStringList{ QStringLiteral("雾港来信") });
+    QCOMPARE(titles(QStringLiteral("完全无关")), QStringList{ QStringLiteral("完全无关的另一本书") });
+    QVERIFY(titles(QStringLiteral("不存在")).isEmpty());
+
+    // 再次设置会整体替换
+    QVERIFY(dao.setAliases(idA, { QStringLiteral("新别名") }, &error));
+    QCOMPARE(dao.aliasesFor(idA), QStringList{ QStringLiteral("新别名") });
+    QVERIFY(titles(QStringLiteral("迷雾")).isEmpty());
+    QCOMPARE(titles(QStringLiteral("新别名")), QStringList{ QStringLiteral("雾港来信") });
+
+    // 删除条目级联清掉别名
+    QCOMPARE(scalarInt(db, QStringLiteral("SELECT COUNT(*) FROM book_aliases WHERE book_id = %1").arg(idA)), 1);
+    QVERIFY(dao.remove(idA));
+    QCOMPARE(scalarInt(db, QStringLiteral("SELECT COUNT(*) FROM book_aliases WHERE book_id = %1").arg(idA)), 0);
+    QVERIFY(dao.aliasesFor(idA).isEmpty());
 }
 
 // ======================= FileDao =======================

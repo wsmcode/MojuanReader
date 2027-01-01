@@ -217,7 +217,7 @@ MojuanReader/
   - 测试样本放在仓库外的 `F:\my\MojuanReader-testdata\samples`，只是待导入的原始文件，不是另一套书库，也不提交 Git。
 - `Database` 是普通类而非单例：构造时可指定路径与连接名（测试用 `QTemporaryDir` 里的临时库，互不干扰）。
 - 打开时设置 PRAGMA：`foreign_keys = ON`（级联删除依赖它）、`journal_mode = WAL`、`synchronous = NORMAL`、`busy_timeout = 5000`。
-- 版本管理：`PRAGMA user_version` 存 schema 版本（当前 `kSchemaVersion = 2`）。`migrate()` 发现版本低就按顺序升级，每段迁移放在一个事务里（建表 + 写版本号一起提交，失败整体回滚）；版本比程序高的库拒绝打开，避免把新数据写坏。加表 / 加列只需追加 `migrationV2()` / `migrationV3()` 并把版本加 1（v2 已按这个方式加上 `book_comic_modes`）。
+- 版本管理：`PRAGMA user_version` 存 schema 版本（当前 `kSchemaVersion = 4`）。`migrate()` 发现版本低就按顺序升级，每段迁移放在一个事务里（建表 + 写版本号一起提交，失败整体回滚）；版本比程序高的库拒绝打开，避免把新数据写坏。加表 / 加列只需追加 `migrationV2()` / `migrationV3()` / `migrationV4()` 并把版本加 1（v2 加 `book_comic_modes`，v3 加 books 的文件不符三列，v4 加 `book_aliases` 与两索引）。
 - `close()` 先让 `QSqlDatabase` 局部变量出作用域再 `removeDatabase()`，避免 Qt 的 “connection still in use” 警告。
 
 ### 2. 表结构（v2，16 张表）
@@ -242,7 +242,7 @@ MojuanReader/
 
 ### 3. DAO 分组
 
-- **`BookDao`**：`insert / update / remove / findById / list / count`。`list(const ShelfQuery&)` 是书架页与搜索的统一入口，一个 `ShelfQuery` 可以组合：类型（漫画/小说）、关键词（标题/原标题/作者/简介 `LIKE`，`% _ \` 已转义按字面匹配）、标签、合集、分类、只看收藏、排序（最近更新 / 最近添加 / 标题升序 / 出版时间新→旧 / 收藏级别 / 最近阅读）、`limit/offset` 分页；返回 `BookSummary`（条目 + 当前进度 + 文件数）。
+- **`BookDao`**：`insert / update / remove / findById / list / count`。`list(const ShelfQuery&)` 是书架页与搜索的统一入口，一个 `ShelfQuery` 可以组合：类型（漫画/小说）、关键词（标题/原标题/别名/作者/简介等 `LIKE`，`% _ \` 已转义按字面匹配）、标签、合集、分类、只看收藏、排序（最近更新 / 最近添加 / 标题升序 / 出版时间新→旧 / 收藏级别 / 最近阅读）、`limit/offset` 分页；返回 `BookSummary`（条目 + 当前进度 + 文件数）。
 - **`FileDao`**：文件增删改查、`findByMd5`（导入去重）、`findByPath`、`setStatus`（丢失 / 损坏隔离）。
 - **`ChapterDao`**：`add`、`replaceForBook`（整本替换：先删后插放在一个事务里，中途有任何一条失败就整体回滚、旧章节保留）、`listByBook`、`countByBook`。
 - **`ReadingDao`**：
@@ -371,7 +371,7 @@ ShelfPage::openInfo(bookId) --bookOpenRequested--> AppShell::showBookDetail(book
 - `AppShell` 的 `QStackedWidget` 在第 0 阅读 / 1 书架 / 2 设置之后，又加了第 3 页 `BookDetailPage`；进入简介时左侧导航仍高亮「书架」，`TopBar::setPage(3)` 只显示「返回书架」并隐藏搜索按钮。
 - `showPage(int index)` 只接受 0~2；简介页只能通过 `showBookDetail(bookId)`（书架卡片单击或右键「查看简介」）进入。返回时 `showPage(1)` 发现当前是简介页就调用 `reloadKeepingScroll()`，否则照旧 `reload()`。
 - **只读 / 编辑双视图**：标题 / 作者 / 简介输入框放在 `m_editView` 中，初始 `hide()`，所以默认页面只有 `QLabel#DescText` 正文显示；`enterEditMode()` 用 `QSignalBlocker` 从 `m_book` 回填三个输入框、隐藏只读视图与「编辑」按钮并聚焦标题全选；`leaveEditMode()` 反向切回，取消时不需要额外回滚（下次进入会重新回填）。保存前逐字段比较 `m_book`，完全没改就直接退出编辑态，不白写一次 `updated_at`。
-- **只读正文排版**：`m_descDisplay` 设了 `setTextFormat(Qt::PlainText)`，避免简介里出现 `<...>` 时被 `QLabel` 当富文本解析；`wordWrap(true)` + 默认 `Preferred` 尺寸策略让长段落自动折行并撑高卡片（不要设 `QSizePolicy::Ignored`，否则会丢掉 heightForWidth）。空简介显示弱提示“还没有简介，点击右上角「编辑」补上一段介绍。”，用动态属性 `empty` 切换弱色。
+- **只读正文排版**：`m_descDisplay` 使用 `Qt::RichText`，简介按 Markdown 渲染（`QTextDocument::setMarkdown(MarkdownDialectGitHub)` 后转 HTML 显示），内部链接可点击且正文可选中；`wordWrap(true)` + `Minimum` 尺寸策略让长段落自动折行并撑高卡片。空简介显示弱提示“还没有简介，点击右上角「编辑」补上一段介绍。”，用动态属性 `empty` 切换弱色。
 - **评分（修订三）**：5 个 `QToolButton#StarBtn`，悬停 `Enter / Leave` 事件用 `eventFilter` 做预览；点击第 N 颗写入 `favorite_level = N`，再次点击同一颗写回 0（未评分）。QSS 用动态属性 `filled` + `unpolish/polish` 切换金色 / 灰褐色；`FavoriteState` 用 `active` 属性区分“已评分 · N 星”和“未评分”。星级右侧的 `QPushButton#TextLinkBtn`「重置评分」在 `favoriteLevel > 0` 时可点，一键清零回未评分；该字段被书架“只看收藏 / 收藏优先”复用的历史语义留待收藏夹 UI 接入时拆分。
 - **已选标签 + 添加面板**：`refreshTags()` 只重建已选标签胶囊（`QPushButton#TagChip`，整块可点移除）；默认不显示任何候选池。点右上角 `m_addTagBtn`（「添加」/「收起」）切换 `m_addPanel`（`QFrame#TagAddPanel`）显示与否：面板里的 `m_poolHost + FlowLayout` 只放 `AppSettings` 当前类型的固定小池（`smallTagPool()` → `comicTagPool()/novelTagPool()`），每个 `PoolChip` 选中态 = 该书是否已有此标签，点击走 `togglePoolTag(name)` 调 `addTagByName(name, "genre")` 或 `removeTag()`；小池为空时面板只显示提示文案。`loadBook()` 切换书籍时先 `closeAddPanel()`，自定义输入框清空并折叠。
 - **自定义标签**：面板底部常驻虚线按钮 `m_customRevealBtn`（「＋ 自定义标签…」），点击才 `setCustomTagRowVisible(true)` 显示 `m_customRow`（`QLineEdit#Field` + 添加 / 取消）；回车或「添加」走 `addCustomTag()` → `addTagByName(name, "custom")`，成功后清空并保持输入焦点；重名时提示“已经有这个标签了”并全选；取消只折叠输入行。
@@ -589,7 +589,8 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
     - 文件移动 / 改名 / 换盘符：点「更改存储位置…」选择文件夹（漫画文件夹）或文件（ZIP/CBZ、TXT），校验类型与内容可读后把 `book_files.path` 指向新位置，并同步刷新 MD5 / 页数 / 章节；同一份内容已属于另一本书时拒绝重复关联。
     - 阅读进度保护：按整本百分比保留，漫画页数或小说章节数变少时把页码 / 章节序号夹回有效范围（TXT 章节整本替换后清空失效的 `chapter_id`，阅读窗口按章节序号 + 章内位置恢复）。
   - 右下角 Toast 重做：墨色 `#2b261f` 背景、14px 圆角、暖白文字、赭石小圆点前缀、淡赭石细描边与投影（`QGraphicsDropShadowEffect`），按纯文本字体宽度精确计算气泡宽高、长文案自动换行，不再使用旧白色直角框。
-  - 本轮实测：`MojuanDataTests` 23 项、`MojuanImportTests` 16 项（新增 `sourceRelinkMissingAndMoved`：漫画文件夹丢失 → 原位置内容变化重新检测 → 类型不符拒绝 → 移动到新位置且页数减少后进度夹回 → 重复文件拒绝 → TXT 章节 2→3→1 对接）、`MojuanReadingTests` 17 项全过；隔离测试书库截图核对文件丢失提示条、仍缺失时的 Toast、原位置放回不同内容后重新检测恢复、简繁按钮原地更新（双向）。
+  - 放错文件标记（重新检测保护）：`book_files` 增加来源不符记录（schema v3：`books.source_mismatch / source_mismatch_path / source_mismatch_note`）。`重新检测` / `更改存储位置` 关联到内容已变化（MD5 不同）的候选时，先按原始文件名解析候选标题，与本书标题 / 原名归一化比对；对不上则不覆盖原文件与进度，而是把这本书记为「文件与元数据不符」：简介页显示赭石提示条（候选位置、候选标题、本书标题）与「仍使用这个文件」「重新选择位置…」按钮，书架卡片与列表加「文件不符」角标，阅读入口拦截并提示；点击「仍使用这个文件」才以该文件重新校验并清标记。同一 MD5 移动改名、或标题匹配但页数 / 画质变化仍照常对接；候选文件属于另一本书时直接拒绝且不标记。
+  - 本轮实测：`MojuanDataTests` 24 项、`MojuanImportTests` 16 项（`sourceRelinkMissingAndMoved` 覆盖原位置重检、移动改名、放错文件标记 / 确认接受 / 重复拒绝、TXT 章节对接）、`MojuanReadingTests` 17 项全过；隔离测试书库截图核对文件丢失提示条、仍缺失时的 Toast、原位置放回不同内容后重新检测恢复、放错文件时简介页不符提示条 / 书架「文件不符」角标 / 确认后恢复、简繁按钮原地更新（双向）。
 - 第 14 步第二阶段剩余：动态分类按作者 / 年份 / 页数的更多条件、多封面管理。（“文件名读音”并非原始需求内容，已确认不做。）
 - 第 14 步 UI 修订：所有弹出菜单统一走 `Theme::menuStyle()/Theme::polishMenu()`（纸白圆角、淡赭石选中底与赭石字、透明圆角窗口），覆盖工具栏排序/筛选/导入、书架右键与子菜单、溢出菜单、设置页下拉；设置页「默认排序方式」由原生 QToolButton 改为 `GhostBtn` 按钮 + 纸白菜单，与页面按钮一致；书架新增常驻左侧导航栏（浏览全部 / 只看收藏、阅读状态、收藏夹树、手动分类树，支持 ＋ 新建与右键新建子级 / 删除）；简介页新增「阅读整理」区：未读 / 在读 / 已读完切换、收藏夹多选胶囊与现场新建收藏夹。
 - 第 14 步 UI 修订（书架侧栏增强）：书架导航栏暂时固定在右侧（不再支持拖动换边），可点标题行右侧 `‹` 收起成窄竖条，收起态显示 `›` 展开与 全 / ★ / 未 / 读 / 完 快捷筛选；收起状态持久化到 `AppSettings` 的 `shelf/sidebarCollapsed`。书架网格封面格按默认封面比例（236:332）随列宽联动高度（由 `ShelfPage::updateCoverHeights` 在重载 / 尺寸变化 / 页面切回时统一重算，避免阅读页与书架来回切换时布局错乱），收起/展开侧栏不再被拉扁或拉长；真实封面改为完整等比居中显示，不裁切图片，填不满的区域保持透明透出纸白底而不铺白边。
@@ -609,7 +610,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 8. ~~第 12 步 · 设置页（常用项接入真实设置）~~（已完成：通用 / 阅读 / 导入 / 隐私与高级已接入真实 `AppSettings`；启动页 `lastPage`、书库位置选择与恢复默认、测试用重置全部设置；外观主题 / 书架默认项 / 隐私模式仍如实占位待接）
 9. ~~第 13 步 · 导入补全~~（已完成：RAR / CBR / 7Z（7-Zip / UnRAR）、嵌套压缩包展开、拖拽导入、损坏文件隔离日志；剩余 EPUB、大文件分块 / 缓存策略留待后续）
 10. 第 14 步 · 书架完善（第一阶段已完成：标签组合筛选 AND/OR、阅读状态与收藏夹/手动分类筛选、收藏夹与手动分类树右键新建/加入、封面角标与进度条、阅读次数/文件大小排序、默认排序与视图持久化；第二阶段第一、二批已完成：封面提取规则 / 手动更换封面 / 出版时间编辑 / 全维度检索（标签与年份）/ 侧栏动态分类 / 独立「简繁」按钮（直接生效且原地刷新）/ 「批量编辑」勾选模式 / 导入与简介页「按文件名补全」+ 原始文件名随时可调回 / 原始文件丢失重新检测与更改存储位置；剩余：更多动态分类与多封面管理）
-11. 第 15 步 · 简介页完善：预览区、封面管理、导出 / 分集、别名、出版时间、Markdown 简介、F5 元数据刷新
+11. 第 15 步 · 简介页完善（第一批已完成：schema v4 `book_aliases` 别名系统 + 书架搜索书名 / 原名 / 别名双向匹配；简介支持 Markdown 富文本渲染（标题 / 加粗 / 斜体 / 列表 / 引用 / 代码 / 链接），编辑态新增别名输入、逗号 / 分号 / 换行分隔并去重；简介页 `F5` 刷新元数据并保留滚动位置；实测别名编辑保存与显示、Markdown 渲染、F5 提示、书架按别名搜索均通过；剩余：预览区、多封面管理、导出、分集）
 12. 第 16 步 · 合集系统（无序 / 有序合集、嵌套、跨合集移动、导入时创建）
 13. 第 17 步 · 编辑漫画（页面增删排序、单页编辑、图层、撤销重做、备份与版本回滚、图片编辑设置）
 14. 第 18 步 · 阅读窗口完善（时间/电量、亮度对比度背景色、自动翻页、G 跳页、[ ] 间距快捷键、摸鱼模式、广告页标记与跳过）

@@ -67,11 +67,13 @@ struct SourceRelinkResult
 {
     bool ok = false;
     bool missing = false;      // 记录的位置上找不到文件
+    bool mismatch = false;     // 候选文件与本书元数据对不上：已标记这本书，未改动原文件记录
     bool changed = false;      // 文件指纹、页数 / 章节与旧记录不同
     bool relocated = false;    // 改到了新的存储位置
     QString path;              // 检查或新指定的路径
     QString message;           // 成功时的结果说明
-    QString error;             // 失败原因
+    QString error;             // 失败原因（mismatch 时也写明对不上的原因）
+    QString candidateTitle;    // mismatch 时候选文件解析出的标题
     int unitCount = 0;         // 漫画页数 / 小说章节数
 };
 
@@ -114,11 +116,14 @@ public:
     SourceRelinkResult refreshBookSource(qint64 bookId, qint64 fileId = 0) const;
     // 文件移动到新位置：校验 newPath 后把文件记录改指向它，并刷新页数 / 章节 / 进度
     SourceRelinkResult relocateBookSource(qint64 bookId, qint64 fileId, const QString &newPath) const;
+    // 用户确认“仍使用这个文件”：用已记录的候选位置强制完成关联并清除不符标记
+    SourceRelinkResult acceptMismatchedSource(qint64 bookId) const;
 
 private:
     ImportResult importOneCore(const QString &path) const;
     SourceRelinkResult applyRelink(qint64 bookId, const Book &book, BookFile file,
-                                   const QString &path, bool locationChanged) const;
+                                   const QString &path, bool locationChanged,
+                                   bool acceptMismatch = false) const;
     void recordQuarantine(const QString &sourcePath, const QString &reason) const;
     ImportResult importFolder(const QString &dirPath) const;
     ImportResult importArchive(const QString &archivePath, const QString &extension) const;

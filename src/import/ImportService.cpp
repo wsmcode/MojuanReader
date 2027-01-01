@@ -606,8 +606,41 @@ SourceRelinkResult ImportService::relocateBookSource(qint64 bookId, qint64 fileI
     return applyRelink(bookId, *book, *target, clean, true);
 }
 
+SourceRelinkResult ImportService::acceptMismatchedSource(qint64 bookId) const
+{
+    SourceRelinkResult r;
+    if (!m_db.isOpen()) {
+        r.error = QStringLiteral("书库数据库未打开");
+        return r;
+    }
+    const std::optional<Book> book = BookDao(m_db).findById(bookId);
+    if (!book) {
+        r.error = QStringLiteral("找不到这本书（可能已被移出书库）");
+        return r;
+    }
+    if (!book->sourceMismatch || book->sourceMismatchPath.trimmed().isEmpty()) {
+        r.error = QStringLiteral("这本书当前没有被标记为文件与元数据不符");
+        return r;
+    }
+    const QList<BookFile> files = FileDao(m_db).listByBook(bookId);
+    if (files.isEmpty()) {
+        r.error = QStringLiteral("这本书没有文件记录，无法确认使用该文件");
+        return r;
+    }
+    const QString path = QDir::cleanPath(QFileInfo(book->sourceMismatchPath).absoluteFilePath());
+    r.path = path;
+    r.relocated = QDir::cleanPath(files.first().path) != path;
+    if (!QFileInfo::exists(path)) {
+        r.missing = true;
+        r.error = QStringLiteral("被标记的文件已经不在原来的候选位置，请重新选择存储位置");
+        return r;
+    }
+    return applyRelink(bookId, *book, files.first(), path, r.relocated, true);
+}
+
 SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, BookFile file,
-                                              const QString &path, bool locationChanged) const
+                                              const QString &path, bool locationChanged,
+                                              bool acceptMismatch) const
 {
     SourceRelinkResult r;
     r.path = path;
@@ -629,6 +662,40 @@ SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, B
                 ? QStringLiteral("这个文件已经关联到书库里的《%1》（条目 #%2），不能重复关联")
                       .arg(otherBook->title).arg(other.bookId)
                 : QStringLiteral("这个文件已经关联到书库里的另一本书（条目 #%1）").arg(other.bookId);
+        return r;
+    }
+
+    // 文件内容变了（MD5 与记录不同）时，先核对文件名解析出的标题是否对得上本书元数据：
+    // 对不上说明很可能是用户放错了文件 —— 不覆盖原记录，而是给这本书打上“文件不符”标记并暂停阅读。
+    // 同内容移动 / 改名（MD5 相同）不受影响；仅页数、画质变化但标题对得上也照常对接。
+    const bool contentChanged = !file.md5.isEmpty() && src.md5 != file.md5;
+    const QString stem = MetadataTools::rawStemFromPath(path, src.kind == FileKind::Folder);
+    const MetadataTools::FilenameInfo parsedName = MetadataTools::parseFilenameStem(stem);
+    const QString candidateTitle = parsedName.title.trimmed().isEmpty()
+            ? stem.trimmed() : parsedName.title.trimmed();
+    auto normalizedTitle = [](const QString &raw) {
+        const QString simplified = MetadataTools::toSimplified(raw).toLower();
+        QString out;
+        for (const QChar ch : simplified) {
+            if (ch.isLetterOrNumber())
+                out.append(ch);
+        }
+        return out;
+    };
+    const QString candNorm = normalizedTitle(candidateTitle);
+    const QString bookNorm = normalizedTitle(book.title);
+    const QString originalNorm = normalizedTitle(book.originalTitle);
+    const bool titleMatches = !candNorm.isEmpty()
+            && (candNorm == bookNorm || (!originalNorm.isEmpty() && candNorm == originalNorm));
+
+    if (contentChanged && !titleMatches && !acceptMismatch) {
+        BookDao(m_db).setSourceMismatch(bookId, true, path, candidateTitle, nullptr);
+        r.mismatch = true;
+        r.changed = true;
+        r.candidateTitle = candidateTitle;
+        r.error = QStringLiteral("候选文件《%1》与这本书的元数据《%2》对不上，已标记这本书并暂停阅读，原文件记录未改动")
+                .arg(candidateTitle, book.title);
+        r.message = r.error;
         return r;
     }
 
@@ -753,10 +820,13 @@ SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, B
         }
     }
 
+    BookDao(m_db).setSourceMismatch(bookId, false, QString(), QString(), nullptr);
     r.ok = true;
     r.changed = changed;
     r.unitCount = src.unitCount;
-    if (locationChanged && changed)
+    if (acceptMismatch && book.sourceMismatch)
+        r.message = QStringLiteral("已确认使用这个文件并清除不符标记，阅读已恢复（书名、封面和简介保持不变）");
+    else if (locationChanged && changed)
         r.message = QStringLiteral("已重新关联到新位置，并按当前文件更新了页数 / 章节（书名、封面和简介保持不变）");
     else if (locationChanged)
         r.message = QStringLiteral("已重新关联到新位置，文件内容与书库记录一致");

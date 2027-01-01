@@ -4,6 +4,7 @@
 #include "Database.h"
 
 #include <QSqlError>
+#include <QSet>
 #include <QSqlRecord>
 #include <QSqlQuery>
 #include <QStringList>
@@ -24,6 +25,9 @@ Book readBook(const QSqlRecord &rec)
     b.publishedOn = rec.value(QStringLiteral("published_on")).toString();
     b.sourceKey = rec.value(QStringLiteral("source_key")).toString();
     b.favoriteLevel = rec.value(QStringLiteral("favorite_level")).toInt();
+    b.sourceMismatch = rec.value(QStringLiteral("source_mismatch")).toInt() != 0;
+    b.sourceMismatchPath = rec.value(QStringLiteral("source_mismatch_path")).toString();
+    b.sourceMismatchNote = rec.value(QStringLiteral("source_mismatch_note")).toString();
     b.createdAt = rec.value(QStringLiteral("created_at")).toLongLong();
     b.updatedAt = rec.value(QStringLiteral("updated_at")).toLongLong();
     return b;
@@ -43,9 +47,11 @@ void buildWhere(const ShelfQuery &query, QStringList &where, QVariantList &binds
             "OR b.author LIKE ? ESCAPE '\\' OR b.description LIKE ? ESCAPE '\\' "
             "OR b.published_on LIKE ? ESCAPE '\\' "
             "OR EXISTS (SELECT 1 FROM book_tags sbt JOIN tags st ON st.id = sbt.tag_id "
-            "           WHERE sbt.book_id = b.id AND st.name LIKE ? ESCAPE '\\'))");
+            "           WHERE sbt.book_id = b.id AND st.name LIKE ? ESCAPE '\\') "
+            "OR EXISTS (SELECT 1 FROM book_aliases sba "
+            "           WHERE sba.book_id = b.id AND sba.alias LIKE ? ESCAPE '\\'))");
         const QString kw = QStringLiteral("%%1%").arg(DaoUtil::escapeLike(query.search.trimmed()));
-        binds << kw << kw << kw << kw << kw << kw;
+        binds << kw << kw << kw << kw << kw << kw << kw;
     }
     if (query.tagId > 0) {
         where << QStringLiteral("EXISTS (SELECT 1 FROM book_tags bt WHERE bt.book_id = b.id AND bt.tag_id = ?)");
@@ -172,6 +178,7 @@ bool BookDao::update(const Book &book, QString *error)
     q.prepare(QStringLiteral(
         "UPDATE books SET type = ?, title = ?, original_title = ?, author = ?, description = ?, "
         "                 cover_path = ?, published_on = ?, source_key = ?, favorite_level = ?, "
+        "                 source_mismatch = ?, source_mismatch_path = ?, source_mismatch_note = ?, "
         "                 updated_at = ? "
         "WHERE id = ?"));
     q.addBindValue(toDbString(book.type));
@@ -183,6 +190,9 @@ bool BookDao::update(const Book &book, QString *error)
     q.addBindValue(DaoUtil::text(book.publishedOn));
     q.addBindValue(book.sourceKey.isEmpty() ? QStringLiteral("local") : DaoUtil::text(book.sourceKey));
     q.addBindValue(book.favoriteLevel);
+    q.addBindValue(book.sourceMismatch ? 1 : 0);
+    q.addBindValue(DaoUtil::text(book.sourceMismatchPath));
+    q.addBindValue(DaoUtil::text(book.sourceMismatchNote));
     q.addBindValue(DaoUtil::now());
     q.addBindValue(book.id);
     if (!q.exec()) {
@@ -190,6 +200,28 @@ bool BookDao::update(const Book &book, QString *error)
         return false;
     }
     // 即使字段内容完全没变，SQLite 也会报告 1 行受影响；能执行到这里就说明条目存在
+    return q.numRowsAffected() > 0;
+}
+
+bool BookDao::setSourceMismatch(qint64 id, bool mismatch, const QString &path,
+                                const QString &note, QString *error)
+{
+    if (id <= 0) {
+        DaoUtil::setError(error, QStringLiteral("无效的条目 id"));
+        return false;
+    }
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral(
+        "UPDATE books SET source_mismatch = ?, source_mismatch_path = ?, source_mismatch_note = ? "
+        "WHERE id = ?"));
+    q.addBindValue(mismatch ? 1 : 0);
+    q.addBindValue(DaoUtil::text(mismatch ? path : QString()));
+    q.addBindValue(DaoUtil::text(mismatch ? note : QString()));
+    q.addBindValue(id);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
     return q.numRowsAffected() > 0;
 }
 
@@ -203,6 +235,77 @@ bool BookDao::remove(qint64 id, QString *error)
         return false;
     }
     return q.numRowsAffected() > 0;
+}
+
+QStringList BookDao::aliasesFor(qint64 bookId, QString *error) const
+{
+    QStringList aliases;
+    if (bookId <= 0)
+        return aliases;
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral("SELECT alias FROM book_aliases WHERE book_id = ? ORDER BY sort_order ASC, id ASC"));
+    q.addBindValue(bookId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return aliases;
+    }
+    while (q.next())
+        aliases << q.value(0).toString();
+    return aliases;
+}
+
+bool BookDao::setAliases(qint64 bookId, const QStringList &aliases, QString *error)
+{
+    if (bookId <= 0) {
+        DaoUtil::setError(error, QStringLiteral("无效的条目 id"));
+        return false;
+    }
+    QStringList cleaned;
+    QSet<QString> seen;
+    for (const QString &raw : aliases) {
+        const QString a = raw.trimmed();
+        if (a.isEmpty())
+            continue;
+        const QString key = a.toCaseFolded();
+        if (seen.contains(key))
+            continue;
+        seen.insert(key);
+        cleaned << a;
+    }
+    QSqlDatabase d = m_db.db();
+    if (!d.transaction()) {
+        DaoUtil::setError(error, d.lastError().text());
+        return false;
+    }
+    QSqlQuery del(d);
+    del.prepare(QStringLiteral("DELETE FROM book_aliases WHERE book_id = ?"));
+    del.addBindValue(bookId);
+    if (!del.exec()) {
+        DaoUtil::setError(error, del);
+        d.rollback();
+        return false;
+    }
+    QSqlQuery ins(d);
+    ins.prepare(QStringLiteral(
+        "INSERT INTO book_aliases (book_id, alias, sort_order, created_at) VALUES (?, ?, ?, ?)"));
+    const qint64 now = DaoUtil::now();
+    for (int i = 0; i < cleaned.size(); ++i) {
+        ins.bindValue(0, bookId);
+        ins.bindValue(1, cleaned.at(i));
+        ins.bindValue(2, i);
+        ins.bindValue(3, now);
+        if (!ins.exec()) {
+            DaoUtil::setError(error, ins);
+            d.rollback();
+            return false;
+        }
+    }
+    if (!d.commit()) {
+        DaoUtil::setError(error, d.lastError().text());
+        d.rollback();
+        return false;
+    }
+    return true;
 }
 
 std::optional<Book> BookDao::findById(qint64 id, QString *error) const

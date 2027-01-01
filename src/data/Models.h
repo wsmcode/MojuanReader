@@ -91,6 +91,10 @@ struct Book
     QString publishedOn;        // 出版时间，字符串（如 "2024-05"，允许只填到年月）
     QString sourceKey = QStringLiteral("local"); // 来源标识：local 本地；以后多平台用（预留）
     int favoriteLevel = 0;      // 收藏 / 评分：0 未收藏，1~5 星标等级
+    // 文件与元数据不符标记：重新检测 / 更改位置时发现候选文件与书名对不上，先标记这一本并暂停阅读，防止放错文件
+    bool sourceMismatch = false;
+    QString sourceMismatchPath; // 被怀疑放错的候选文件位置
+    QString sourceMismatchNote; // 候选文件解析出的标题（用于提示）
     qint64 createdAt = 0;
     qint64 updatedAt = 0;
 };

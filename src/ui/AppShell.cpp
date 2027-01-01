@@ -276,6 +276,12 @@ void AppShell::openReader(qint64 bookId)
         showToast(QStringLiteral("无法打开阅读窗口：书库数据库未打开"), 5000);
         return;
     }
+    // 文件与元数据不符（重新检测时发现可能放错文件）：这本书已暂停阅读，防止打开错误内容
+    if (const std::optional<Book> mismatchBook = BookDao(*m_database).findById(bookId);
+            mismatchBook && mismatchBook->sourceMismatch) {
+        showToast(QStringLiteral("《%1》已被标记为「文件与元数据不符」，已暂停阅读。\n请在简介页点「重新选择位置…」或「仍使用这个文件」确认后再阅读").arg(mismatchBook->title), 8000);
+        return;
+    }
     // 原始文件丢失：不打开空白阅读窗，提示原存储位置并引导去简介页重新对接
     const QList<BookFile> sourceFiles = FileDao(*m_database).listByBook(bookId);
     if (!sourceFiles.isEmpty()) {
@@ -379,6 +385,10 @@ QFrame#MissingCard {
     border: 1px solid #e2cba9;
     border-radius: 10px;
 }
+QFrame#MissingCard[state="mismatch"] {
+    background: #f4e3d2;
+    border: 1px solid #d39a64;
+}
 QLabel#MissingBadge {
     background: #9a5f2f;
     color: #fbfaf6;
@@ -389,8 +399,16 @@ QLabel#MissingBadge {
 QLabel#MissingTitle { color: #7a4a24; font-size: 13px; font-weight: 700; background: transparent; }
 QLabel#MissingPath  { color: #3b2f24; font-size: 12px; font-weight: 600; background: transparent; }
 QLabel#MissingHint  { color: #6b5a48; font-size: 11px; background: transparent; }
+QLabel#MismatchBadge {
+    background: #9a5f2f;
+    color: #fbfaf6;
+    border-radius: 4px;
+    padding: 0 6px;
+    font-size: 10px;
+}
 QLabel#FavoriteState   { color: #8c8578; font-size: 12px; background: transparent; }
 QLabel#FavoriteState[active="true"] { color: #865127; font-weight: 600; }
+QLabel#AliasLine { color: #865127; font-size: 12px; background: transparent; }
 QLabel#DescText {
     color: #2a2721;
     font-size: 13px;

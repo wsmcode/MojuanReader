@@ -211,6 +211,66 @@ bool Database::migrate(QString *error)
             return false;
         }
     }
+
+    // 迁移 2 -> 3：books 增加文件与元数据不符标记（source_mismatch / 候选位置 / 候选标题）
+    if (version < 3) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV3();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v3 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 3"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(d.lastError().text()));
+            d.rollback();
+            return false;
+        }
+    }
+
+    // 迁移 3 -> 4：书籍别名表（搜索时书名与别名双向匹配）
+    if (version < 4) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV4();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v4 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 4"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(d.lastError().text()));
+            d.rollback();
+            return false;
+        }
+    }
     return true;
 }
 
@@ -405,5 +465,33 @@ QStringList Database::migrationV2()
                 updated_at INTEGER NOT NULL DEFAULT 0
             )
         )SQL"),
+    };
+}
+
+QStringList Database::migrationV3()
+{
+    // v3：文件与元数据不符时标记这一本书（暂停阅读，等待用户重新选文件或确认仍使用）
+    return {
+        QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch INTEGER NOT NULL DEFAULT 0"),
+        QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch_path TEXT NOT NULL DEFAULT ''"),
+        QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch_note TEXT NOT NULL DEFAULT ''"),
+    };
+}
+
+QStringList Database::migrationV4()
+{
+    // v4：书名别名（搜索时书名 / 原名 / 别名双向匹配；删除条目时级联删除）
+    return {
+        QStringLiteral(R"SQL(
+            CREATE TABLE book_aliases (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                book_id    INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                alias      TEXT    NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL DEFAULT 0
+            )
+        )SQL"),
+        QStringLiteral("CREATE INDEX idx_book_aliases_book ON book_aliases(book_id)"),
+        QStringLiteral("CREATE INDEX idx_book_aliases_alias ON book_aliases(alias)"),
     };
 }

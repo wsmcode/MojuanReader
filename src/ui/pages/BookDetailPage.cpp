@@ -19,6 +19,9 @@
 #include "data/TagCatalog.h"
 #include "import/MetadataTools.h"
 
+#include <QRegularExpression>
+#include <QShortcut>
+#include <QTextDocument>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDialog>
@@ -171,30 +174,39 @@ void BookDetailPage::buildUi()
     missingLay->setSpacing(7);
     auto *missingHead = new QHBoxLayout;
     missingHead->setSpacing(9);
-    auto *missingBadge = new QLabel(QStringLiteral("!"), m_missingCard);
-    missingBadge->setObjectName(QStringLiteral("MissingBadge"));
-    missingBadge->setAlignment(Qt::AlignCenter);
-    missingBadge->setFixedSize(22, 22);
-    missingBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    missingHead->addWidget(missingBadge, 0, Qt::AlignVCenter);
-    missingHead->addWidget(makeLabel(QStringLiteral("文件丢失"), QStringLiteral("MissingTitle"), m_missingCard), 0, Qt::AlignVCenter);
+    m_missingBadge = new QLabel(QStringLiteral("!"), m_missingCard);
+    m_missingBadge->setObjectName(QStringLiteral("MissingBadge"));
+    m_missingBadge->setAlignment(Qt::AlignCenter);
+    m_missingBadge->setFixedSize(22, 22);
+    m_missingBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    missingHead->addWidget(m_missingBadge, 0, Qt::AlignVCenter);
+    m_missingTitle = makeLabel(QStringLiteral("文件丢失"), QStringLiteral("MissingTitle"), m_missingCard);
+    missingHead->addWidget(m_missingTitle, 0, Qt::AlignVCenter);
     missingHead->addStretch(1);
-    auto *recheckBtn = new QPushButton(QStringLiteral("重新检测"), m_missingCard);
-    recheckBtn->setObjectName(QStringLiteral("GhostBtn"));
-    recheckBtn->setCursor(Qt::PointingHandCursor);
-    recheckBtn->setFocusPolicy(Qt::NoFocus);
-    recheckBtn->setFixedHeight(30);
-    recheckBtn->setToolTip(QStringLiteral("移动硬盘 / U 盘重新接入后点这里，检查原存储位置并刷新文件记录"));
-    connect(recheckBtn, &QPushButton::clicked, this, &BookDetailPage::recheckSourceFile);
-    missingHead->addWidget(recheckBtn);
-    auto *changeSourceBtn = new QPushButton(QStringLiteral("更改存储位置…"), m_missingCard);
-    changeSourceBtn->setObjectName(QStringLiteral("GhostBtn"));
-    changeSourceBtn->setCursor(Qt::PointingHandCursor);
-    changeSourceBtn->setFocusPolicy(Qt::NoFocus);
-    changeSourceBtn->setFixedHeight(30);
-    changeSourceBtn->setToolTip(QStringLiteral("文件被移动、改名或换了盘符时，选择它现在所在的位置重新关联"));
-    connect(changeSourceBtn, &QPushButton::clicked, this, &BookDetailPage::changeSourceLocation);
-    missingHead->addWidget(changeSourceBtn);
+    m_recheckBtn = new QPushButton(QStringLiteral("重新检测"), m_missingCard);
+    m_recheckBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_recheckBtn->setCursor(Qt::PointingHandCursor);
+    m_recheckBtn->setFocusPolicy(Qt::NoFocus);
+    m_recheckBtn->setFixedHeight(30);
+    m_recheckBtn->setToolTip(QStringLiteral("移动硬盘 / U 盘重新接入后点这里，检查原存储位置并刷新文件记录"));
+    connect(m_recheckBtn, &QPushButton::clicked, this, &BookDetailPage::recheckSourceFile);
+    missingHead->addWidget(m_recheckBtn);
+    m_acceptMismatchBtn = new QPushButton(QStringLiteral("仍使用这个文件"), m_missingCard);
+    m_acceptMismatchBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_acceptMismatchBtn->setCursor(Qt::PointingHandCursor);
+    m_acceptMismatchBtn->setFocusPolicy(Qt::NoFocus);
+    m_acceptMismatchBtn->setFixedHeight(30);
+    m_acceptMismatchBtn->setToolTip(QStringLiteral("确认没有放错文件（例如手动改过书名或文件名不同），清除标记并恢复阅读"));
+    connect(m_acceptMismatchBtn, &QPushButton::clicked, this, &BookDetailPage::acceptMismatchedSource);
+    missingHead->addWidget(m_acceptMismatchBtn);
+    m_changeSourceBtn = new QPushButton(QStringLiteral("更改存储位置…"), m_missingCard);
+    m_changeSourceBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_changeSourceBtn->setCursor(Qt::PointingHandCursor);
+    m_changeSourceBtn->setFocusPolicy(Qt::NoFocus);
+    m_changeSourceBtn->setFixedHeight(30);
+    m_changeSourceBtn->setToolTip(QStringLiteral("文件被移动、改名或换了盘符时，选择它现在所在的位置重新关联"));
+    connect(m_changeSourceBtn, &QPushButton::clicked, this, &BookDetailPage::changeSourceLocation);
+    missingHead->addWidget(m_changeSourceBtn);
     missingLay->addLayout(missingHead);
     m_missingPath = makeLabel(QString(), QStringLiteral("MissingPath"), m_missingCard);
     m_missingPath->setWordWrap(true);
@@ -269,6 +281,12 @@ void BookDetailPage::buildUi()
     m_metaLineLabel = makeLabel(QString(), QStringLiteral("DetailMeta"), hero);
     m_metaLineLabel->setWordWrap(true);
     col->addWidget(m_metaLineLabel);
+
+    m_aliasLabel = makeLabel(QString(), QStringLiteral("AliasLine"), hero);
+    m_aliasLabel->setWordWrap(true);
+    m_aliasLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_aliasLabel->hide();
+    col->addWidget(m_aliasLabel);
 
     col->addSpacing(4);
     auto *starRow = new QHBoxLayout;
@@ -536,7 +554,7 @@ void BookDetailPage::buildUi()
     m_editBtn->setCursor(Qt::PointingHandCursor);
     m_editBtn->setFocusPolicy(Qt::NoFocus);
     m_editBtn->setFixedHeight(30);
-    m_editBtn->setToolTip(QStringLiteral("编辑标题、作者与简介"));
+    m_editBtn->setToolTip(QStringLiteral("编辑标题、别名、作者与简介（简介支持 Markdown，F5 刷新元数据）"));
     connect(m_editBtn, &QPushButton::clicked, this, &BookDetailPage::enterEditMode);
     introHead->addWidget(m_editBtn);
     el->addLayout(introHead);
@@ -547,10 +565,12 @@ void BookDetailPage::buildUi()
     readLay->setContentsMargins(0, 0, 0, 0);
     readLay->setSpacing(0);
     m_descDisplay = makeLabel(QString(), QStringLiteral("DescText"), m_readView);
-    m_descDisplay->setTextFormat(Qt::PlainText);
+    m_descDisplay->setTextFormat(Qt::RichText);   // 简介支持 Markdown，渲染成富文本显示
     m_descDisplay->setWordWrap(true);
-    m_descDisplay->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_descDisplay->setOpenExternalLinks(true);
+    m_descDisplay->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
     m_descDisplay->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_descDisplay->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     readLay->addWidget(m_descDisplay);
     readLay->addStretch(1);
 
@@ -585,6 +605,14 @@ void BookDetailPage::buildUi()
     m_titleEdit->setPlaceholderText(QStringLiteral("输入书名"));
     m_titleEdit->setFixedHeight(34);
     fl->addWidget(m_titleEdit);
+
+    fl->addSpacing(2);
+    fl->addWidget(makeLabel(QStringLiteral("别名"), QStringLiteral("FieldLabel"), m_editView));
+    m_aliasEdit = new QLineEdit(m_editView);
+    m_aliasEdit->setObjectName(QStringLiteral("Field"));
+    m_aliasEdit->setPlaceholderText(QStringLiteral("其他名字 / 外文名，多个用逗号分隔；搜索时可用别名找到这本书"));
+    m_aliasEdit->setFixedHeight(34);
+    fl->addWidget(m_aliasEdit);
 
     fl->addSpacing(2);
     fl->addWidget(makeLabel(QStringLiteral("作者"), QStringLiteral("FieldLabel"), m_editView));
@@ -679,6 +707,11 @@ void BookDetailPage::buildUi()
     body->addWidget(infoCard, 2, Qt::AlignTop);
     root->addLayout(body);
     root->addStretch(1);
+
+    // F5：从书库重新读取本页元数据（简介页内生效，保留滚动位置）
+    auto *refreshShortcut = new QShortcut(QKeySequence(Qt::Key_F5), this);
+    refreshShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(refreshShortcut, &QShortcut::activated, this, &BookDetailPage::refreshMetadataFromStore);
 }
 
 bool BookDetailPage::loadBook(qint64 bookId)
@@ -702,6 +735,7 @@ bool BookDetailPage::loadBook(qint64 bookId)
     }
     m_book = *book;
     m_files = FileDao(*m_database).listByBook(bookId);
+    m_aliases = BookDao(*m_database).aliasesFor(bookId);
     m_inReadingList = ReadingDao(*m_database).isInReadingList(bookId);
 
     // 先把编辑框填好，但始终回到只读视图
@@ -710,10 +744,12 @@ bool BookDetailPage::loadBook(qint64 bookId)
         const QSignalBlocker b2(m_authorEdit);
         const QSignalBlocker b3(m_publishedEdit);
         const QSignalBlocker b4(m_descEdit);
+        const QSignalBlocker b5(m_aliasEdit);
         m_titleEdit->setText(m_book->title);
         m_authorEdit->setText(m_book->author);
         m_publishedEdit->setText(m_book->publishedOn);
         m_descEdit->setPlainText(m_book->description);
+        m_aliasEdit->setText(m_aliases.join(QStringLiteral("，")));
     }
     leaveEditMode();
     refreshHeader();
@@ -877,6 +913,12 @@ void BookDetailPage::refreshHeader()
         meta << QStringLiteral("原名：%1").arg(book.originalTitle);
     m_metaLineLabel->setText(meta.isEmpty() ? QStringLiteral("暂无作者与出版信息")
                                             : meta.join(QStringLiteral("  ·  ")));
+    if (m_aliasLabel) {
+        m_aliasLabel->setText(m_aliases.isEmpty() ? QString()
+                                                  : QStringLiteral("别名：%1").arg(m_aliases.join(QStringLiteral(" · "))));
+        m_aliasLabel->setToolTip(m_aliases.join(QStringLiteral("\n")));
+        m_aliasLabel->setVisible(!m_aliases.isEmpty());
+    }
 
     m_cover->setTitle(book.title);
     if (!book.coverPath.isEmpty()) {
@@ -897,13 +939,32 @@ void BookDetailPage::refreshReadView()
         return;
     const QString text = m_book->description;
     const bool empty = text.trimmed().isEmpty();
-    m_descDisplay->setText(empty ? QStringLiteral("还没有简介，点击右上角「编辑」补上一段介绍。") : text);
+    if (empty) {
+        m_descDisplay->setText(QStringLiteral("还没有简介，点击右上角「编辑」补上一段介绍。"));
+    } else {
+        // Markdown -> 富文本：支持标题、加粗、斜体、列表、引用、代码、链接；单个换行按 Markdown 规则处理
+        QTextDocument doc;
+        doc.setDefaultFont(m_descDisplay->font());
+        doc.setMarkdown(text, QTextDocument::MarkdownDialectGitHub);
+        m_descDisplay->setText(doc.toHtml());
+    }
     if (m_descDisplay->property("empty").toBool() != empty) {
         m_descDisplay->setProperty("empty", empty);
         m_descDisplay->style()->unpolish(m_descDisplay);
         m_descDisplay->style()->polish(m_descDisplay);
         m_descDisplay->update();
     }
+}
+
+void BookDetailPage::refreshMetadataFromStore()
+{
+    if (m_bookId <= 0 || !m_database || !m_database->isOpen())
+        return;
+    const int keepScroll = verticalScrollBar()->value();
+    if (!loadBook(m_bookId))
+        return;
+    verticalScrollBar()->setValue(keepScroll);
+    emit messageRequested(QStringLiteral("已刷新元数据（F5）"));
 }
 
 void BookDetailPage::refreshFileInfo()
@@ -991,11 +1052,44 @@ void BookDetailPage::refreshMissingBanner()
         }
     }
 
-    const bool missing = !m_files.isEmpty() && !sourceFileAvailable();
+    const bool mismatch = m_book && m_book->sourceMismatch;
+    const bool missing = !mismatch && !m_files.isEmpty() && !sourceFileAvailable();
+    m_sourceMismatch = mismatch;
     m_sourceMissing = missing;
-    m_missingCard->setVisible(missing);
+    m_missingCard->setVisible(mismatch || missing);
+    const QString state = mismatch ? QStringLiteral("mismatch") : (missing ? QStringLiteral("missing") : QString());
+    if (m_missingCard->property("state").toString() != state) {
+        m_missingCard->setProperty("state", state);
+        m_missingCard->style()->unpolish(m_missingCard);
+        m_missingCard->style()->polish(m_missingCard);
+        m_missingCard->update();
+    }
 
-    if (missing) {
+    if (mismatch) {
+        const QString candPath = m_book->sourceMismatchPath.trimmed().isEmpty()
+                ? (m_files.isEmpty() ? QString() : m_files.first().path)
+                : m_book->sourceMismatchPath;
+        const QString native = candPath.trimmed().isEmpty()
+                ? QStringLiteral("（没有记录候选位置）")
+                : QDir::toNativeSeparators(candPath);
+        m_missingTitle->setText(QStringLiteral("文件与元数据不符 · 已标记"));
+        m_missingPath->setText(QStringLiteral("候选文件位置：%1").arg(native));
+        m_missingPath->setToolTip(native);
+        const QString candTitle = m_book->sourceMismatchNote.trimmed().isEmpty()
+                ? QStringLiteral("未知") : m_book->sourceMismatchNote.trimmed();
+        m_missingHint->setText(QStringLiteral(
+            "这个位置的文件是《%1》，和本书元数据《%2》对不上，已标记这本书并暂停阅读，防止放错文件。\n"
+            "请点「重新选择位置…」选择正确的文件；如果确认它就是这本书（例如手动改过书名或文件名不同），点「仍使用这个文件」。")
+            .arg(candTitle, m_book->title));
+        m_recheckBtn->hide();
+        m_acceptMismatchBtn->show();
+        m_changeSourceBtn->setText(QStringLiteral("重新选择位置…"));
+        const bool candExists = !candPath.trimmed().isEmpty() && QFileInfo::exists(candPath);
+        m_acceptMismatchBtn->setEnabled(candExists);
+        m_acceptMismatchBtn->setToolTip(candExists
+                ? QStringLiteral("确认没有放错文件（例如手动改过书名或文件名不同），清除标记并恢复阅读")
+                : QStringLiteral("候选文件已不在该位置，请点「重新选择位置…」重新选择"));
+    } else if (missing) {
         const BookFile *bad = &m_files.first();
         int missingCount = 0;
         for (const BookFile &file : m_files) {
@@ -1011,21 +1105,28 @@ void BookDetailPage::refreshMissingBanner()
         QString pathLine = QStringLiteral("丢失前的存储位置：%1").arg(native);
         if (missingCount > 1)
             pathLine += QStringLiteral("（共 %1 个文件找不到）").arg(missingCount);
+        m_missingTitle->setText(QStringLiteral("文件丢失"));
         m_missingPath->setText(pathLine);
         m_missingPath->setToolTip(native);
         m_missingHint->setText(QStringLiteral(
             "可能是移动硬盘 / U 盘没有接入，或者文件被移动、改名了。重新接入原存储位置后点「重新检测」；"
             "如果文件换了位置，点「更改存储位置…」指向它现在所在的地方。\n"
-            "重新关联只更新文件记录，不改书名、简介、封面和书签；即使文件标题、画质或页数 / 章节和之前不同，也会按当前文件对接后继续阅读。"));
+            "重新关联只更新文件记录，不改书名、简介、封面和书签；如果原位置的文件和元数据对不上，会先标记这本书并暂停阅读，防止放错文件。"));
+        m_recheckBtn->show();
+        m_acceptMismatchBtn->hide();
+        m_changeSourceBtn->setText(QStringLiteral("更改存储位置…"));
     }
 
+    const bool blocked = mismatch || missing;
     if (m_readBtn) {
-        m_readBtn->setEnabled(!missing);
-        m_readBtn->setToolTip(missing ? QStringLiteral("文件丢失，请先重新检测或更改存储位置") : QString());
+        m_readBtn->setEnabled(!blocked);
+        m_readBtn->setToolTip(mismatch ? QStringLiteral("文件与元数据不符，已暂停阅读，请先重新选择文件或确认使用该文件")
+                                       : (missing ? QStringLiteral("文件丢失，请先重新检测或更改存储位置") : QString()));
     }
     if (m_revealBtn) {
-        m_revealBtn->setEnabled(!missing);
-        m_revealBtn->setToolTip(missing ? QStringLiteral("文件丢失，原存储位置当前无法访问") : QString());
+        m_revealBtn->setEnabled(!blocked);
+        m_revealBtn->setToolTip(mismatch ? QStringLiteral("候选文件与元数据不符，已暂停打开")
+                                         : (missing ? QStringLiteral("文件丢失，原存储位置当前无法访问") : QString()));
     }
 }
 
@@ -1042,11 +1143,16 @@ void BookDetailPage::recheckSourceFile()
         root = LibraryPaths::defaultRoot();
     ImportService service(*m_database, root, ImportOptions());
     const SourceRelinkResult r = service.refreshBookSource(m_bookId, m_files.first().id);
+    if (const std::optional<Book> fresh = BookDao(*m_database).findById(m_bookId))
+        m_book = *fresh;
     m_files = FileDao(*m_database).listByBook(m_bookId);
     refreshHeader();
     if (r.ok) {
         emit bookChanged(m_bookId);
         emit messageRequested(r.message);
+    } else if (r.mismatch) {
+        emit bookChanged(m_bookId);
+        emit messageRequested(r.error);
     } else if (r.missing) {
         const QString native = r.path.isEmpty() ? QStringLiteral("（空）") : QDir::toNativeSeparators(r.path);
         emit messageRequested(QStringLiteral("仍未找到文件。丢失前的存储位置：%1。接入移动硬盘 / U 盘后可再点「重新检测」；文件已移动请点「更改存储位置…」").arg(native));
@@ -1064,21 +1170,26 @@ void BookDetailPage::changeSourceLocation()
         return;
     }
     const BookFile file = m_files.first();
-    QString startDir = QFileInfo(file.path).absolutePath();
+    QString startDir;
+    if (m_book && m_book->sourceMismatch && !m_book->sourceMismatchPath.trimmed().isEmpty())
+        startDir = QFileInfo(m_book->sourceMismatchPath).absolutePath();
+    if (startDir.isEmpty())
+        startDir = QFileInfo(file.path).absolutePath();
     if (startDir.isEmpty() || !QDir(startDir).exists())
         startDir = QDir::homePath();
 
     QString selected;
+    const bool reselect = m_book && m_book->sourceMismatch;
     if (file.kind == FileKind::Folder) {
         selected = QFileDialog::getExistingDirectory(
-                this, QStringLiteral("选择漫画文件夹现在的位置"), startDir);
+                this, reselect ? QStringLiteral("重新选择漫画文件夹") : QStringLiteral("选择漫画文件夹现在的位置"), startDir);
     } else if (file.kind == FileKind::Txt) {
         selected = QFileDialog::getOpenFileName(
-                this, QStringLiteral("选择 TXT 小说现在的位置"), startDir,
+                this, reselect ? QStringLiteral("重新选择 TXT 小说文件") : QStringLiteral("选择 TXT 小说现在的位置"), startDir,
                 QStringLiteral("TXT 文本 (*.txt)"));
     } else if (file.kind == FileKind::Zip || file.kind == FileKind::Cbz) {
         selected = QFileDialog::getOpenFileName(
-                this, QStringLiteral("选择漫画压缩包现在的位置"), startDir,
+                this, reselect ? QStringLiteral("重新选择漫画压缩包") : QStringLiteral("选择漫画压缩包现在的位置"), startDir,
                 QStringLiteral("漫画压缩包 (*.zip *.cbz)"));
     } else {
         emit messageRequested(QStringLiteral("暂不支持重新关联这种文件类型"));
@@ -1092,14 +1203,43 @@ void BookDetailPage::changeSourceLocation()
         root = LibraryPaths::defaultRoot();
     ImportService service(*m_database, root, ImportOptions());
     const SourceRelinkResult r = service.relocateBookSource(m_bookId, file.id, selected);
-    if (!r.ok) {
-        emit messageRequested(QStringLiteral("无法重新关联：%1").arg(r.error));
-        return;
-    }
+    if (const std::optional<Book> fresh = BookDao(*m_database).findById(m_bookId))
+        m_book = *fresh;
     m_files = FileDao(*m_database).listByBook(m_bookId);
     refreshHeader();
-    emit bookChanged(m_bookId);
-    emit messageRequested(r.message);
+    if (r.ok) {
+        emit bookChanged(m_bookId);
+        emit messageRequested(r.message);
+    } else if (r.mismatch) {
+        emit bookChanged(m_bookId);
+        emit messageRequested(r.error);
+    } else {
+        emit messageRequested(QStringLiteral("无法重新关联：%1").arg(r.error));
+    }
+}
+
+void BookDetailPage::acceptMismatchedSource()
+{
+    if (!m_database || !m_database->isOpen() || m_bookId <= 0)
+        return;
+    QString root = m_settings ? m_settings->libraryRoot() : QString();
+    if (root.isEmpty())
+        root = LibraryPaths::defaultRoot();
+    ImportService service(*m_database, root, ImportOptions());
+    const SourceRelinkResult r = service.acceptMismatchedSource(m_bookId);
+    if (const std::optional<Book> fresh = BookDao(*m_database).findById(m_bookId))
+        m_book = *fresh;
+    m_files = FileDao(*m_database).listByBook(m_bookId);
+    refreshHeader();
+    if (r.ok) {
+        emit bookChanged(m_bookId);
+        emit messageRequested(r.message);
+    } else if (r.mismatch) {
+        emit bookChanged(m_bookId);
+        emit messageRequested(r.error);
+    } else {
+        emit messageRequested(QStringLiteral("无法使用这个文件：%1").arg(r.error));
+    }
 }
 
 void BookDetailPage::refreshStars()
@@ -1410,6 +1550,26 @@ void BookDetailPage::saveChanges()
     const QString publishedOn = m_publishedEdit->text().trimmed();
     const QString description = m_descEdit->toPlainText();
 
+    // 别名：逗号 / 分号 / 顿号 / 换行分隔，去空去重（不区分大小写）
+    QStringList newAliases;
+    const QString aliasRaw = m_aliasEdit->text();
+    const QStringList parts = aliasRaw.split(QRegularExpression(QStringLiteral("[，,;；、\\n]+")), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        const QString alias = part.trimmed();
+        if (alias.isEmpty())
+            continue;
+        bool duplicate = false;
+        for (const QString &existing : newAliases) {
+            if (existing.compare(alias, Qt::CaseInsensitive) == 0) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate)
+            newAliases << alias;
+    }
+    const bool aliasesChanged = newAliases != m_aliases;
+
     Book updated = *m_book;
     updated.title = title;
     updated.author = author;
@@ -1420,7 +1580,8 @@ void BookDetailPage::saveChanges()
     if (updated.title == m_book->title
             && updated.author == m_book->author
             && updated.publishedOn == m_book->publishedOn
-            && updated.description == m_book->description) {
+            && updated.description == m_book->description
+            && !aliasesChanged) {
         leaveEditMode();
         return;
     }
@@ -1430,6 +1591,12 @@ void BookDetailPage::saveChanges()
         emit messageRequested(QStringLiteral("保存失败：%1").arg(error));
         return;
     }
+    if (aliasesChanged && !BookDao(*m_database).setAliases(m_bookId, newAliases, &error)) {
+        emit messageRequested(QStringLiteral("保存别名失败：%1").arg(error));
+        return;
+    }
+    if (aliasesChanged)
+        m_aliases = newAliases;
     *m_book = updated;
     leaveEditMode();
     refreshHeader();
