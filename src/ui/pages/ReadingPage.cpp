@@ -1,5 +1,6 @@
 #include "ReadingPage.h"
 
+#include "../CoverCache.h"
 #include "../CoverPlaceholder.h"
 #include "../ReadingStatsWidgets.h"
 #include "../Theme.h"
@@ -172,7 +173,7 @@ CoverPlaceholder *makeBookCover(const Book &book, QWidget *parent, const QSize &
     auto *cover = new CoverPlaceholder(book.title, parent);
     cover->setFixedSize(size);
     if (!book.coverPath.isEmpty()) {
-        const QPixmap pixmap(book.coverPath);
+        const QPixmap pixmap = CoverCache::load(book.coverPath);
         if (!pixmap.isNull())
             cover->setCoverPixmap(pixmap);
     }

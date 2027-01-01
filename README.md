@@ -524,13 +524,17 @@ $env:Path = "$qt;$mingw;$ninja;$env:Path"
 
 Qt Creator 也可以直接打开 `CMakeLists.txt`，选择 Qt 6.7.3 MinGW 64-bit 套件。ZIP/CBZ 解压需要 zlib：CMake 优先用 `find_package(ZLIB)`，找不到时自动从 MinGW 编译器目录反推 sysroot 里的 `zlib.h / libz.a`，无需手动配置。
 
-运行自动化测试（数据层 21 个 + 导入 9 个 + 阅读内核 17 个用例）：
+运行自动化测试（数据层 27 个 + 导入 18 个 + 阅读内核 17 个 + 封面缓存 2 个用例）：
 
 ```powershell
 # 直接在带 Qt DLL 的 PATH 下运行；也可以先 cd build 再 ctest --output-on-failure
+$env:QT_QPA_PLATFORM = "offscreen"
 .\build\MojuanDataTests.exe
 .\build\MojuanImportTests.exe
 .\build\MojuanReadingTests.exe
+.\build\MojuanCacheTests.exe
+# 或统一通过 CTest 跑全部 4 组测试
+ctest --test-dir .\build --output-on-failure
 ```
 
 ## Git
@@ -648,7 +652,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 15. ~~第 19 步 · 设置页剩余项 + 多套主题 / 自定义配色 + 隐私模式 / 密码管理器~~（已完成：纸白 / 暖纸 / 夜墨主题实时切换、6 个强调色预设 + 自定义十六进制色、界面字号 10~28 实时缩放；统一 `Theme` 动态调色 + `processQss` 角色感知重映射（含内联 QSS / 菜单 / 对话框 / 标题栏工具栏毛玻璃）；隐私模式隐藏封面与阅读历史；应用密码启动锁（盐 + 哈希））
 16. ~~第 20 步 · 阅读页统计完善（热力图 / 时长分布 / 月报 / 待读拖拽排序）~~（已完成：`ReadingDao` 新增按天时间范围、24 小时与 Top 书聚合查询；新增自绘 `HeatmapWidget / HourDistributionWidget` 与主题一致的悬停提示；阅读页新增全宽热力图、时段分布、月报（`‹ ›` 切月、本月指标、常读 Top 4）；待读清单支持按住拖动手柄排序、筛选下保持另一类型槽位、展开全部 / 收起；`MojuanDataTests` 27、`MojuanImportTests` 18、`MojuanReadingTests` 17 全过）
 17. ~~第 21 步 · 全局快捷键统一 + 多语言与简繁 + 引导 / 无障碍 / 响应式~~（已完成：统一快捷键与快捷键一览、溢出菜单真实动作、界面简繁切换 `zh-Hans / zh-Hant`、首次启动四步新手引导、高对比度模式、书架键盘焦点导航与 2~4 列响应式网格、阅读统计窄宽堆叠；`MojuanImportTests` 18 / `MojuanDataTests` 27 / `MojuanReadingTests` 17 全过）
-18. 第 22 步 · 性能缓存优化与测试 / CI
+18. ~~第 22 步 · 性能缓存优化与测试 / CI~~（已完成：`CoverCache` 封面原图 64MB LRU 内存缓存（路径 + 大小 + 修改时间失效）；`CoverPlaceholder` 按控件尺寸缓存缩放结果，悬停 / 焦点重绘不再重复平滑缩放；新增 `MojuanCacheTests` 与 `.github/workflows/ci.yml`（Windows MSYS2 MINGW64 + Qt6，构建并运行全部 4 组 CTest））
 19. 靠后阶段：内容源设置与多平台接入 → WebDAV / 云同步 / 移动端预留 → AI 接入（按 `docs/ai-api-design.md` 分阶段实现）与插件 / 脚本 / API 暴露
 - 第 16 步修复（合并/拆分后标题与简介）：schema v7 为 chapters 增加独立元数据列（description / author / original_title / published_on），合并为分集时把主书与每个单集书籍各自的标题/简介/作者等存到对应章节；拆出时新书直接用自己的章节元数据，不再拼成「原书名 · 分集名」也不再丢简介，旧合并书按原书简介分段与分集顺序回退还原（原书只剩一集时也还原为该集自己的标题与简介）；合并标题生成时去掉末尾纯数字编号，避免 xkcd_Geek_Collection_01/02/03 合并后残留 _0。真实书库已恢复 8 本受损书籍的标题与简介（改动前备份 mojuan_backup_before_restore_s46.db）；实机验证合并 2 集再拆出，标题/简介/作者/原名全部还原。
 
@@ -688,3 +692,10 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
   - **统一页面画布与书卡底色**：`#PageCanvas` 改为透明，不再用经过主题变换的矩形底色铺满；书架卡片自绘的 `Theme::paper()` 与 FramelessWindow 自绘的圆角纸面成为同一层颜色，纸白 / 暖纸 / 夜墨三套主题下卡片与背板完全一致，同时露出窗口右上 / 右下圆角（修复设置页右上、右下变直角的问题）。
   - **精简溢出菜单**：移除“添加当前到待读”“收藏当前书籍”两个不属于全局菜单的操作，仅保留导入、隐私模式、新手引导、快捷键一览、关于墨卷；`Alt+W` 与 `Ctrl+D` 快捷键在对应页面仍可用。
   - **关闭按钮悬停圆角**：`TitleBar::WinButton` 绘制悬停 / 按下背景时按标题栏上圆角路径裁剪，关闭按钮贴右上角的红色悬停底不再把无边框窗口圆角盖成直角。
+
+- 第 22 步（性能缓存优化与测试 / CI）：
+  - **封面原图 LRU 缓存**：新增 `src/ui/CoverCache.h/.cpp`，以「路径 + 文件大小 + 修改时间」为键缓存解码后的封面 `QPixmap`，上限 64 MB（按像素字节数计成本，超出按 LRU 淘汰；单张超过上限一半不缓存；损坏 / 缺失文件不污染缓存）；书架网格 / 列表、阅读页、简介页的封面加载统一走 `CoverCache::load()`，避免页面切换或重建卡片时重复读盘解码；应用退出例程清空静态缓存，避免 `QPixmap` 晚于 GUI 平台释放。
+  - **封面缩放结果缓存**：`CoverPlaceholder` 新增 `scaledCover()`，按控件尺寸与源图 `cacheKey` 缓存 `SmoothTransformation` 结果；悬停 / 焦点框重绘时不再每次都整图重新平滑缩放；`setCoverPixmap()` 替换封面时自动失效。
+  - **自动化测试**：新增 `tests/cache_tests.cpp` / `MojuanCacheTests`，覆盖首次加载入缓存、二次读取命中同一底层数据不重复解码、替换文件后失效重载、缺失 / 损坏文件不缓存、清空后计数与占用归零；CMake 注册 `cache_tests` 到 CTest。
+  - **CI**：新增 `.github/workflows/ci.yml`，在 `windows-latest` 的 MSYS2 MINGW64 环境安装 GCC / CMake / Ninja / Qt6 / zlib，Release 配置构建后以 `QT_QPA_PLATFORM=offscreen` 运行全部 4 组 CTest（`data_tests / import_tests / reading_tests / cache_tests`）。
+  - **验证**：本地 `ctest` 4/4 全过；`MojuanCacheTests` 输出 4 passed（含 init / cleanup）；Release 构建实机启动阅读页与书架页，封面显示与缓存命中前一致。

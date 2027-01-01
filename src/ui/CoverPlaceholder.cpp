@@ -44,7 +44,24 @@ void CoverPlaceholder::setTitle(const QString &title)
 void CoverPlaceholder::setCoverPixmap(const QPixmap &pixmap)
 {
     m_cover = pixmap;
+    m_scaledCover = QPixmap();
+    m_scaledFor = QSize();
+    m_scaledSource = 0;
     update();
+}
+
+const QPixmap &CoverPlaceholder::scaledCover() const
+{
+    if (m_cover.isNull())
+        return m_scaledCover;
+    const QSize target = size();
+    const qint64 sourceKey = m_cover.cacheKey();
+    if (m_scaledCover.isNull() || m_scaledFor != target || m_scaledSource != sourceKey) {
+        m_scaledCover = m_cover.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        m_scaledFor = target;
+        m_scaledSource = sourceKey;
+    }
+    return m_scaledCover;
 }
 
 void CoverPlaceholder::paintEvent(QPaintEvent *event)
@@ -106,8 +123,7 @@ void CoverPlaceholder::paintEvent(QPaintEvent *event)
     if (!m_cover.isNull()) {
         // 真实封面：完整等比居中显示，不裁切；填不满的地方不铺底色，保持透明，
         // 让下面的纸白 / 卡片背景自然透出来，避免出现额外白边
-        const QPixmap scaled = m_cover.scaled(size(), Qt::KeepAspectRatio,
-                                              Qt::SmoothTransformation);
+        const QPixmap &scaled = scaledCover();
         const QRectF target((width() - scaled.width()) / 2.0,
                             (height() - scaled.height()) / 2.0,
                             scaled.width(), scaled.height());

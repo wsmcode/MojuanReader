@@ -108,6 +108,8 @@ qt_add_executable(MojuanReader WIN32
     src/ui/FramelessWindow.cpp
     src/ui/TitleBar.h
     src/ui/TitleBar.cpp
+    src/ui/CoverCache.h
+    src/ui/CoverCache.cpp
     src/ui/CoverPlaceholder.h
     src/ui/CoverPlaceholder.cpp
     src/ui/SideBar.h
@@ -171,6 +173,17 @@ target_include_directories(MojuanReadingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR
 target_link_libraries(MojuanReadingTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test ZLIB::ZLIB)
 
 add_test(NAME reading_tests COMMAND MojuanReadingTests)
+
+# ---------- 自动化测试（第 22 步：封面内存缓存与失效） ----------
+qt_add_executable(MojuanCacheTests
+    tests/cache_tests.cpp
+    src/ui/CoverCache.h
+    src/ui/CoverCache.cpp
+)
+target_include_directories(MojuanCacheTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(MojuanCacheTests PRIVATE Qt6::Gui Qt6::Test)
+
+add_test(NAME cache_tests COMMAND MojuanCacheTests)
 
 # ---------- 命令行导入工具（第 7 步：界面导入按钮未接前的验收 / 批量导入入口） ----------
 qt_add_executable(MojuanImportTool

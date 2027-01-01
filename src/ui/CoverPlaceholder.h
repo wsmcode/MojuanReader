@@ -27,8 +27,13 @@ protected:
 
 private:
     void paintPlaceholder(QPainter &p, qreal radius);
+    const QPixmap &scaledCover() const;
 
     QString m_title;
     int m_tintIndex = 0;   // 按标题稳定地挑一个暖调淡色，让封面有细微差别
     QPixmap m_cover;
+    // 第 22 步性能优化：按控件尺寸缓存缩放结果，悬停 / 焦点重绘时不重复 SmoothTransformation
+    mutable QPixmap m_scaledCover;
+    mutable QSize m_scaledFor;
+    mutable qint64 m_scaledSource = 0;
 };

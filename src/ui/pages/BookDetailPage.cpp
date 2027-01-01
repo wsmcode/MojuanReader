@@ -1,5 +1,6 @@
 #include "BookDetailPage.h"
 
+#include "../CoverCache.h"
 #include "../CoverPlaceholder.h"
 #include "../FlowLayout.h"
 #include "../Glyphs.h"
@@ -1167,7 +1168,7 @@ void BookDetailPage::refreshHeader()
 
     m_cover->setTitle(book.title);
     if (!book.coverPath.isEmpty()) {
-        const QPixmap pixmap(book.coverPath);
+        const QPixmap pixmap = CoverCache::load(book.coverPath);
         m_cover->setCoverPixmap(pixmap);
     } else {
         m_cover->setCoverPixmap(QPixmap());

@@ -1,6 +1,7 @@
 #include "ShelfPage.h"
 
 #include "../PaperDialog.h"
+#include "../CoverCache.h"
 #include "../CoverPlaceholder.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
@@ -272,7 +273,7 @@ QWidget *makeCoverTile(const ShelfPage::ShelfEntry &entry, QWidget *parent)
     auto *cover = new CoverPlaceholder(book.title, tile);
     cover->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     if (!book.coverPath.isEmpty()) {
-        const QPixmap pixmap(book.coverPath);
+        const QPixmap pixmap = CoverCache::load(book.coverPath);
         if (!pixmap.isNull())
             cover->setCoverPixmap(pixmap);
     }
@@ -1706,7 +1707,7 @@ QWidget *ShelfPage::makeCover(const ShelfEntry &entry, QWidget *parent, const QS
     cover->setFixedSize(size);
     const QString coverPath = entry.summary.book.coverPath;
     if (!coverPath.isEmpty()) {
-        const QPixmap pixmap(coverPath);
+        const QPixmap pixmap = CoverCache::load(coverPath);
         if (!pixmap.isNull())
             cover->setCoverPixmap(pixmap);
     }
