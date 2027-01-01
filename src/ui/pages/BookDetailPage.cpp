@@ -603,7 +603,7 @@ void BookDetailPage::buildUi()
     epl->setSpacing(12);
     auto *epHead = new QHBoxLayout;
     epHead->setSpacing(10);
-    epHead->addWidget(makeLabel(QStringLiteral("分集管理"), QStringLiteral("SectionTitle"), m_episodePanel));
+    epHead->addWidget(makeLabel(QStringLiteral("选集"), QStringLiteral("SectionTitle"), m_episodePanel));
     m_episodeSummary = makeLabel(QString(), QStringLiteral("SectionHint"), m_episodePanel);
     m_episodeSummary->setWordWrap(true);
     epHead->addWidget(m_episodeSummary, 1);
@@ -2567,11 +2567,18 @@ void BookDetailPage::refreshEpisodePanel()
             m_episodeBtn->setVisible(false);
         return;
     }
-    if (m_episodeBtn)
-        m_episodeBtn->setVisible(true);
+    const bool multiEpisode = m_files.size() > 1;
+    if (m_episodeBtn) {
+        m_episodeBtn->setVisible(multiEpisode);
+        m_episodeBtn->setText(QStringLiteral("选集（%1）").arg(m_files.size()));
+    }
+    if (!multiEpisode) {
+        m_episodePanel->hide();
+        return;
+    }
 
     m_episodePanel->setUpdatesEnabled(false);
-    m_episodeSummary->setText(QStringLiteral("共 %1 集 · 按顺序连续阅读，集名显示在阅读窗口底部").arg(m_files.size()));
+    m_episodeSummary->setText(QStringLiteral("共 %1 集 · 按顺序连续阅读").arg(m_files.size()));
     clearLayoutItems(m_episodeRowsLayout);
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(m_bookId);
     auto titleFor = [&](const BookFile &file, int index) {

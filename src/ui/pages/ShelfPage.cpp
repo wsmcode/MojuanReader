@@ -13,6 +13,7 @@
 #include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
 #include "import/MetadataTools.h"
+#include "import/ZipArchive.h"
 #include "app/AppSettings.h"
 
 #include <QApplication>
@@ -20,6 +21,7 @@
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QDesktopServices>
+#include <QDateTime>
 #include <QDialog>
 #include <QDir>
 #include <QEasingCurve>
@@ -47,6 +49,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QStyle>
 #include <QTimer>
@@ -608,11 +611,9 @@ void ShelfPage::buildBatchBar(QWidget *parent)
     connect(clearBtn, &QPushButton::clicked, this, &ShelfPage::clearBatchSelection);
     m_batchSelectButtons = { selectAllBtn, clearBtn };
 
-    QPushButton *toTradBtn = makeBtn(QStringLiteral("转为繁体"), QStringLiteral("把勾选书的标题与作者转为繁体"));
-    QPushButton *toSimpBtn = makeBtn(QStringLiteral("转为简体"), QStringLiteral("把勾选书的标题与作者转为简体"));
-    connect(toTradBtn, &QPushButton::clicked, this, [this] { convertSelectedTitles(true); });
-    connect(toSimpBtn, &QPushButton::clicked, this, [this] { convertSelectedTitles(false); });
-    m_batchSelectionButtons = { toTradBtn, toSimpBtn };
+    QPushButton *mergeBtn = makeBtn(QStringLiteral("合并为分集"), QStringLiteral("把勾选的漫画合并成一本多分集漫画"));
+    connect(mergeBtn, &QPushButton::clicked, this, &ShelfPage::mergeSelectedEpisodes);
+    m_batchSelectionButtons = { mergeBtn };
 
     QPushButton *doneBtn = makeBtn(QStringLiteral("完成"), QStringLiteral("退出批量编辑"));
     doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
@@ -2001,6 +2002,153 @@ void ShelfPage::toggleScriptConversion()
     if (simpChanges > tradChanges)
         toTraditional = false;
     convertVisibleTitles(toTraditional);
+}
+
+void ShelfPage::mergeSelectedEpisodes()
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    if (m_batchSelected.size() < 2) {
+        emit messageRequested(QStringLiteral("至少勾选两本漫画才能合并为分集"));
+        return;
+    }
+    BookDao bookDao(*m_database);
+    QList<Book> books;
+    for (qint64 id : m_batchSelected) {
+        const std::optional<Book> found = bookDao.findById(id);
+        if (found)
+            books.append(*found);
+    }
+    for (const Book &b : books) {
+        if (b.type != BookType::Comic) {
+            emit messageRequested(QStringLiteral("只有漫画可以合并为分集（《%1》不是漫画）").arg(b.title));
+            return;
+        }
+    }
+    if (books.size() < 2) {
+        emit messageRequested(QStringLiteral("至少勾选两本漫画才能合并为分集"));
+        return;
+    }
+    // 按导入先后（id）排，先导入的作为主书籍，其余依次追加为分集（与多数阅读器“先加的第 1 集”一致）
+    std::sort(books.begin(), books.end(), [](const Book &a, const Book &b) {
+        return a.id < b.id;
+    });
+    const Book target = books.first();
+    const QList<BookFile> targetFiles = FileDao(*m_database).listByBook(target.id);
+    const QList<Chapter> targetChapters = ChapterDao(*m_database).listByBook(target.id);
+
+    QSqlDatabase db = m_database->db();
+    if (!db.transaction()) {
+        emit messageRequested(QStringLiteral("合并分集失败：%1").arg(db.lastError().text()));
+        return;
+    }
+    QSqlQuery q(db);
+    int nextOrder = 0;
+    for (const BookFile &f : targetFiles)
+        nextOrder = qMax(nextOrder, f.sortOrder + 1);
+    int nextIndex = targetChapters.size();
+    // 主书籍只有一集时把“全一话”改成书名，作为第 1 集标题
+    if (targetChapters.size() == 1
+            && (targetChapters.first().title == QStringLiteral("全一话")
+                || targetChapters.first().title.trimmed().isEmpty())) {
+        q.prepare(QStringLiteral("UPDATE chapters SET title = ? WHERE id = ?"));
+        q.addBindValue(target.title.trimmed().isEmpty() ? QStringLiteral("第 1 集") : target.title.trimmed());
+        q.addBindValue(targetChapters.first().id);
+        if (!q.exec()) {
+            db.rollback();
+            emit messageRequested(QStringLiteral("合并分集失败：%1").arg(q.lastError().text()));
+            return;
+        }
+    }
+    int addedEpisodes = 0;
+    QStringList coverFilesToDelete;
+    const QString coversDir = QDir(m_libraryRoot).filePath(QStringLiteral("covers"));
+    for (int bi = 1; bi < books.size(); ++bi) {
+        const Book &src = books.at(bi);
+        const QList<BookFile> srcFiles = FileDao(*m_database).listByBook(src.id);
+        const QList<Chapter> srcChapters = ChapterDao(*m_database).listByBook(src.id);
+        if (srcFiles.isEmpty())
+            continue;
+        // 记录需要清理的封面文件（书库 covers/ 下）
+        if (!src.coverPath.isEmpty() && QDir::cleanPath(src.coverPath).startsWith(QDir::cleanPath(coversDir) + QLatin1Char('/')))
+            coverFilesToDelete << src.coverPath;
+        for (const BookCover &c : CoverDao(*m_database).listByBook(src.id)) {
+            if (!c.path.isEmpty() && QDir::cleanPath(c.path).startsWith(QDir::cleanPath(coversDir) + QLatin1Char('/')))
+                coverFilesToDelete << c.path;
+        }
+        for (const BookFile &f : srcFiles) {
+            q.prepare(QStringLiteral("UPDATE book_files SET book_id = ?, sort_order = ? WHERE id = ? AND book_id = ?"));
+            q.addBindValue(target.id);
+            q.addBindValue(nextOrder++);
+            q.addBindValue(f.id);
+            q.addBindValue(src.id);
+            if (!q.exec() || q.numRowsAffected() != 1) {
+                db.rollback();
+                emit messageRequested(QStringLiteral("合并分集失败：无法转移文件记录"));
+                return;
+            }
+        }
+        if (srcChapters.isEmpty()) {
+            Chapter c;
+            c.bookId = target.id;
+            c.fileId = srcFiles.first().id;
+            c.indexNo = ++nextIndex;
+            c.title = src.title;
+            c.wordCount = 0;
+            QString cerr;
+            if (ChapterDao(*m_database).add(c, &cerr) <= 0) {
+                db.rollback();
+                emit messageRequested(QStringLiteral("合并分集失败：%1").arg(cerr));
+                return;
+            }
+        } else {
+            for (const Chapter &c : srcChapters) {
+                QString title = c.title.trimmed();
+                if (title.isEmpty() || title == QStringLiteral("全一话"))
+                    title = src.title.trimmed().isEmpty() ? QStringLiteral("分集") : src.title.trimmed();
+                q.prepare(QStringLiteral("UPDATE chapters SET book_id = ?, index_no = ?, title = ? WHERE id = ? AND book_id = ?"));
+                q.addBindValue(target.id);
+                q.addBindValue(++nextIndex);
+                q.addBindValue(title);
+                q.addBindValue(c.id);
+                q.addBindValue(src.id);
+                if (!q.exec()) {
+                    db.rollback();
+                    emit messageRequested(QStringLiteral("合并分集失败：无法转移章节记录"));
+                    return;
+                }
+            }
+        }
+        ++addedEpisodes;
+        q.prepare(QStringLiteral("DELETE FROM books WHERE id = ?"));
+        q.addBindValue(src.id);
+        if (!q.exec()) {
+            db.rollback();
+            emit messageRequested(QStringLiteral("合并分集失败：%1").arg(q.lastError().text()));
+            return;
+        }
+    }
+    q.prepare(QStringLiteral("UPDATE books SET updated_at = ? WHERE id = ?"));
+    q.addBindValue(QDateTime::currentSecsSinceEpoch());
+    q.addBindValue(target.id);
+    q.exec();
+    if (!db.commit()) {
+        db.rollback();
+        emit messageRequested(QStringLiteral("保存合并结果失败：%1").arg(db.lastError().text()));
+        return;
+    }
+    for (const QString &path : coverFilesToDelete) {
+        if (QFileInfo::exists(path))
+            QFile::remove(path);
+    }
+    if (addedEpisodes <= 0) {
+        emit messageRequested(QStringLiteral("勾选的漫画没有可合并的文件"));
+        return;
+    }
+    setBatchMode(false);
+    reload();
+    emit messageRequested(QStringLiteral("已合并为《%1》的分集（共 %2 集）")
+                              .arg(target.title).arg(FileDao(*m_database).listByBook(target.id).size()));
 }
 
 void ShelfPage::convertSelectedTitles(bool toTraditional)

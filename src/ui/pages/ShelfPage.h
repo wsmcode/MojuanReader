@@ -85,10 +85,11 @@ public:
     // toggleScriptConversion：按一下自动判断当前列表以简/繁为主，直接切换成另一侧
     void convertVisibleTitles(bool toTraditional);
     void toggleScriptConversion();
-    // 批量编辑模式：进入后点击卡片改为勾选，可对选中的书批量转繁 / 转简
+    // 批量编辑模式：进入后点击卡片改为勾选，可把选中的多本漫画合并为多分集漫画
     bool batchMode() const { return m_batchMode; }
     void setBatchMode(bool enabled);
     void convertSelectedTitles(bool toTraditional);
+    void mergeSelectedEpisodes();
 
 public slots:
     void reload();
