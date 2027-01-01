@@ -564,20 +564,9 @@ QPushButton#EpisodePill {
 }
 QPushButton#EpisodePill:hover { border-color: #b98b5e; background: #f7efe2; }
 QPushButton#EpisodePill:checked { background: #9a5f2f; border-color: #9a5f2f; }
-QFrame#EpisodeSelectedBar {
-    background: #f9f6ef;
-    border: 1px solid #e6dfd2;
-    border-radius: 10px;
-}
-QLabel#EpisodeBarTitle { color: #241f18; font-size: 14px; font-weight: 600; background: transparent; }
-QPushButton#EpisodeBarBtn {
-    background: #fbfaf6;
-    border: 1px solid #d9cfbd;
-    border-radius: 7px;
-    color: #6b5a48;
-    font-size: 12px;
-    padding: 4px 12px;
-}
+QFrame#EpisodeSelectedBar { background: transparent; border: none; }
+QLabel#EpisodeBarTitle { color: #241f18; font-size: 13px; font-weight: 600; background: transparent; }
+QPushButton#EpisodeBarBtn { background: #fbfaf6; border: 1px solid #d9cfbd; border-radius: 6px; color: #6b5a48; font-size: 11px; padding: 2px 9px; }
 QPushButton#EpisodeBarBtn:hover { border-color: #b98b5e; color: #5a412a; background: #f7efe2; }
 QPushButton#EpisodeBarBtn:disabled { color: #c3bbac; border-color: #e8e1d5; }
 QFrame#EpisodeCard {
@@ -588,7 +577,7 @@ QFrame#EpisodeCard {
 QFrame#EpisodeCard:hover { border-color: #cdb79d; background: #faf6ee; }
 QFrame#EpisodeCard[selected="true"] { border: 2px solid #c47a2c; background: #f7ecdd; }
 QLabel#EpisodeCardThumb { background: #f1ece2; border-radius: 8px; color: #9a9182; font-size: 11px; }
-QLabel#EpisodeCardIndex { color: #9a5f2f; font-size: 15px; font-weight: 700; background: transparent; }
+QLabel#EpisodeCardIndex { color: #9a5f2f; font-size: 14px; font-weight: 700; background: transparent; }
 QLabel#EpisodeCardTitle { color: #241f18; font-size: 13px; font-weight: 600; background: transparent; }
 QPushButton#EpisodeCardBtn {
     border: none;
@@ -609,16 +598,15 @@ QFrame#EpisodeCoverCard {
 QFrame#EpisodeCoverCard:hover { border-color: #cdb79d; }
 QFrame#EpisodeCoverCard[selected="true"] { background: #9a5f2f; border: 2px solid #9a5f2f; }
 QLabel#EpisodeCoverThumb { background: #e9e2d5; border-radius: 8px; color: #9a9182; font-size: 11px; }
-QLabel#EpisodeCoverIndex { color: #9a5f2f; font-size: 15px; font-weight: 700; background: transparent; }
+QLabel#EpisodeCoverIndex { color: #9a5f2f; font-size: 14px; font-weight: 700; background: transparent; }
 QLabel#EpisodeCoverTitle { color: #241f18; font-size: 12px; font-weight: 600; background: transparent; }
 QLabel#EpisodeCoverMeta { color: #8c8578; font-size: 11px; background: transparent; }
 QLabel#EpisodeCoverIndex[selected="true"] { color: #fbfaf6; }
 QLabel#EpisodeCoverTitle[selected="true"] { color: #fbfaf6; }
 QLabel#EpisodeCoverMeta[selected="true"] { color: #f1dfc9; }
 QFrame#EpisodeList {
-    background: #f9f6ef;
-    border: 1px solid #e6dfd2;
-    border-radius: 10px;
+    background: transparent;
+    border: none;
 }
 QFrame#EpisodeRow {
     background: transparent;

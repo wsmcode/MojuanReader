@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Sql Test Concurrent)
 
 # zlib：ZIP/CBZ 的 deflate 解压用。常规环境让 CMake 找；MinGW 套件里 libz.a 在 sysroot 下，
 # 这里从 C++ 编译器位置反推 sysroot 作为兜底，避免再让用户手动填路径。
@@ -127,7 +127,7 @@ qt_add_executable(MojuanReader WIN32
 )
 
 target_include_directories(MojuanReader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(MojuanReader PRIVATE Qt6::Widgets Qt6::Sql ZLIB::ZLIB)
+target_link_libraries(MojuanReader PRIVATE Qt6::Widgets Qt6::Sql Qt6::Concurrent ZLIB::ZLIB)
 
 # ---------- 自动化测试（第 6 步：数据层 + AppSettings） ----------
 enable_testing()

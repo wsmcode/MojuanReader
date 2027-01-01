@@ -47,6 +47,10 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QPointer>
+#include <QTimer>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QPixmap>
 #include <QProcess>
 #include <QPushButton>
@@ -57,6 +61,8 @@
 #include <QStyle>
 #include <QToolButton>
 #include <QTimer>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -2655,32 +2661,47 @@ void BookDetailPage::refreshEpisodePanel()
         m_selectedEpisodeFileId = m_files.first().id;
     }
 
-    // 读取每集第一页作为封面缩略图（缓存到本页生命周期；缺失或损坏时用占位块）
-    auto thumbFor = [&](const BookFile &file) -> QPixmap {
-        if (m_episodeThumbCache.contains(file.id))
-            return m_episodeThumbCache.value(file.id);
-        QPixmap px;
-        ComicDocument doc;
-        QString err;
-        const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
-        if (doc.open(file, zipEncoding, &err) && doc.pageCount() > 0) {
-            const QImage img = doc.image(0, &err);
-            if (!img.isNull())
-                px = QPixmap::fromImage(img);
+    // 分集首图缩略图：后台线程读取解码，界面只应用结果，避免切换视图时一卡一卡
+    auto applyPixmapToLabel = [](QLabel *label, const QPixmap &src, const QSize &size) {
+        if (!label)
+            return;
+        if (src.isNull()) {
+            label->setText(QStringLiteral("无封面"));
+            label->setProperty("empty", true);
+            return;
         }
-        m_episodeThumbCache.insert(file.id, px);
-        return px;
-    };
-    auto coverPixmap = [&](const BookFile &file, const QSize &size) -> QPixmap {
-        QPixmap src = thumbFor(file);
-        if (src.isNull())
-            return QPixmap();
         QPixmap scaled = src.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
         const int x = qMax(0, (scaled.width() - size.width()) / 2);
         const int y = qMax(0, (scaled.height() - size.height()) / 2);
-        return scaled.copy(x, y, size.width(), size.height());
+        label->setProperty("empty", false);
+        label->setPixmap(scaled.copy(x, y, size.width(), size.height()));
     };
-
+    const QString thumbZipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
+    auto scheduleThumb = [this, applyPixmapToLabel, thumbZipEncoding](QLabel *label, const BookFile &file, const QSize &size) {
+        if (m_episodeThumbCache.contains(file.id)) {
+            applyPixmapToLabel(label, m_episodeThumbCache.value(file.id), size);
+            return;
+        }
+        QPointer<QLabel> guard(label);
+        const qint64 fid = file.id;
+        auto *watcher = new QFutureWatcher<QImage>(this);
+        connect(watcher, &QFutureWatcher<QImage>::finished, this,
+                [this, watcher, guard, fid, size, applyPixmapToLabel] {
+            const QImage img = watcher->result();
+            watcher->deleteLater();
+            const QPixmap px = img.isNull() ? QPixmap() : QPixmap::fromImage(img);
+            m_episodeThumbCache.insert(fid, px);
+            if (guard)
+                applyPixmapToLabel(guard.data(), px, size);
+        });
+        watcher->setFuture(QtConcurrent::run([file, thumbZipEncoding]() -> QImage {
+            ComicDocument doc;
+            QString err;
+            if (doc.open(file, thumbZipEncoding, &err) && doc.pageCount() > 0)
+                return doc.image(0, &err);
+            return QImage();
+        }));
+    };
     auto doMove = [this](qint64 fid, int delta) {
         QString error;
         if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
@@ -2716,7 +2737,7 @@ void BookDetailPage::refreshEpisodePanel()
         b->setObjectName(QStringLiteral("EpisodeBarBtn"));
         b->setCursor(Qt::PointingHandCursor);
         b->setFocusPolicy(Qt::NoFocus);
-        b->setFixedHeight(30);
+        b->setFixedHeight(24);
         b->setToolTip(tip);
         return b;
     };
@@ -2727,7 +2748,7 @@ void BookDetailPage::refreshEpisodePanel()
         auto *bar = new QFrame(parent);
         bar->setObjectName(QStringLiteral("EpisodeSelectedBar"));
         auto *bl = new QHBoxLayout(bar);
-        bl->setContentsMargins(14, 10, 10, 10);
+        bl->setContentsMargins(2, 6, 0, 0);
         bl->setSpacing(8);
         auto *infoCol = new QVBoxLayout;
         infoCol->setContentsMargins(0, 0, 0, 0);
@@ -2825,23 +2846,23 @@ void BookDetailPage::refreshEpisodePanel()
             pill->setChecked(selected);
             pill->setCursor(Qt::PointingHandCursor);
             pill->setFocusPolicy(Qt::NoFocus);
-            pill->setFixedHeight(56);
-            pill->setMinimumWidth(112);
+            pill->setFixedHeight(40);
+            pill->setMinimumWidth(82);
             auto *pl = new QVBoxLayout(pill);
-            pl->setContentsMargins(14, 9, 12, 6);
+            pl->setContentsMargins(10, 4, 8, 2);
             pl->setSpacing(0);
             auto *main = new QLabel(QStringLiteral("第%1集").arg(i + 1), pill);
             main->setObjectName(QStringLiteral("EpisodePillMain"));
             main->setAlignment(Qt::AlignCenter);
             main->setAttribute(Qt::WA_TransparentForMouseEvents);
-            main->setStyleSheet(selected ? QStringLiteral("color:#fbfaf6;font-size:15px;font-weight:600;background:transparent;")
-                                         : QStringLiteral("color:#6b5a48;font-size:15px;font-weight:600;background:transparent;"));
+            main->setStyleSheet(selected ? QStringLiteral("color:#fbfaf6;font-size:13px;font-weight:600;background:transparent;")
+                                         : QStringLiteral("color:#6b5a48;font-size:13px;font-weight:600;background:transparent;"));
             auto *sub = new QLabel(pagesFor(file) > 0 ? QStringLiteral("%1P").arg(pagesFor(file)) : QString(), pill);
             sub->setObjectName(QStringLiteral("EpisodePillSub"));
             sub->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             sub->setAttribute(Qt::WA_TransparentForMouseEvents);
-            sub->setStyleSheet(selected ? QStringLiteral("color:#f3e2cc;font-size:10px;background:transparent;")
-                                        : QStringLiteral("color:#a39a8a;font-size:10px;background:transparent;"));
+            sub->setStyleSheet(selected ? QStringLiteral("color:#f3e2cc;font-size:9px;background:transparent;")
+                                        : QStringLiteral("color:#a39a8a;font-size:9px;background:transparent;"));
             pl->addWidget(main);
             pl->addWidget(sub, 0, Qt::AlignRight);
             const qint64 fid = file.id;
@@ -2877,13 +2898,7 @@ void BookDetailPage::refreshEpisodePanel()
             thumb->setObjectName(QStringLiteral("EpisodeCardThumb"));
             thumb->setFixedSize(68, 68);
             thumb->setAlignment(Qt::AlignCenter);
-            const QPixmap px = coverPixmap(file, QSize(68, 68));
-            if (px.isNull()) {
-                thumb->setText(QStringLiteral("无封面"));
-                thumb->setProperty("empty", true);
-            } else {
-                thumb->setPixmap(px);
-            }
+            scheduleThumb(thumb, file, QSize(68, 68));
             top->addWidget(thumb);
             auto *info = new QVBoxLayout;
             info->setContentsMargins(0, 0, 0, 0);
@@ -2997,13 +3012,7 @@ void BookDetailPage::refreshEpisodePanel()
             cover->setObjectName(QStringLiteral("EpisodeCoverThumb"));
             cover->setFixedSize(150, 182);
             cover->setAlignment(Qt::AlignCenter);
-            const QPixmap px = coverPixmap(file, QSize(150, 182));
-            if (px.isNull()) {
-                cover->setText(QStringLiteral("无封面"));
-                cover->setProperty("empty", true);
-            } else {
-                cover->setPixmap(px);
-            }
+            scheduleThumb(cover, file, QSize(150, 182));
             cl->addWidget(cover);
             auto *idx = makeLabel(QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0')),
                                   QStringLiteral("EpisodeCoverIndex"), card);
