@@ -33,6 +33,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -78,6 +79,20 @@ protected:
         QFrame::leaveEvent(event);
         if (hoverChanged)
             hoverChanged(false);
+    }
+};
+
+class ClickableEpisodeCard : public QFrame
+{
+public:
+    using QFrame::QFrame;
+    std::function<void()> clicked;
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        QFrame::mouseReleaseEvent(event);
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && clicked)
+            clicked();
     }
 };
 
@@ -625,6 +640,29 @@ void BookDetailPage::buildUi()
     epTitleCol->addWidget(m_episodeSummary);
     epHead->addLayout(epTitleCol);
     epHead->addStretch(1);
+    const QStringList viewNames = { QStringLiteral("紧凑"), QStringLiteral("卡片"), QStringLiteral("封面") };
+    const QStringList viewTips = { QStringLiteral("图一：胶囊式分集列表（默认）"),
+                                   QStringLiteral("图二：带封面缩略图的卡片网格"),
+                                   QStringLiteral("图三：横向封面卡片") };
+    for (int i = 0; i < viewNames.size(); ++i) {
+        auto *vb = new QPushButton(viewNames.at(i), m_episodePanel);
+        vb->setObjectName(QStringLiteral("EpisodeViewBtn"));
+        vb->setCheckable(true);
+        vb->setChecked(i == m_episodeViewMode);
+        vb->setCursor(Qt::PointingHandCursor);
+        vb->setFocusPolicy(Qt::NoFocus);
+        vb->setFixedHeight(26);
+        vb->setToolTip(viewTips.at(i));
+        m_episodeViewBtns.append(vb);
+        epHead->addWidget(vb);
+        connect(vb, &QPushButton::clicked, this, [this, i] {
+            m_episodeViewMode = i;
+            for (int k = 0; k < m_episodeViewBtns.size(); ++k)
+                m_episodeViewBtns.at(k)->setChecked(k == i);
+            refreshEpisodePanel();
+        });
+    }
+    epHead->addSpacing(8);
     auto makeLinkBtn = [&](const QString &text, const QString &tip) {
         auto *b = new QPushButton(text, m_episodePanel);
         b->setObjectName(QStringLiteral("TextLinkBtn"));
@@ -998,6 +1036,8 @@ void BookDetailPage::refreshOrgSection()
     const QList<FavoriteFolder> folders = org.listFavoriteFolders();
     if (folders.isEmpty()) {
         auto *empty = makeLabel(QStringLiteral("还没有收藏夹"), QStringLiteral("RowMeta"), m_folderHost);
+        empty->setFixedHeight(24);
+        empty->setAlignment(Qt::AlignVCenter);
         m_folderLayout->addWidget(empty);
     }
     for (const FavoriteFolder &f : folders) {
@@ -1016,7 +1056,7 @@ void BookDetailPage::refreshOrgSection()
         m_folderLayout->addWidget(chip);
     }
     auto *newBtn = new QPushButton(QStringLiteral("＋ 新建收藏夹"), m_folderHost);
-    newBtn->setObjectName(QStringLiteral("CustomTagBtn"));
+    newBtn->setObjectName(QStringLiteral("PoolChip"));
     newBtn->setCursor(Qt::PointingHandCursor);
     newBtn->setFocusPolicy(Qt::NoFocus);
     newBtn->setFixedHeight(24);
@@ -2578,6 +2618,8 @@ void BookDetailPage::refreshEpisodePanel()
         m_episodePanel->hide();
         return;
     }
+    for (int k = 0; k < m_episodeViewBtns.size(); ++k)
+        m_episodeViewBtns.at(k)->setChecked(k == m_episodeViewMode);
 
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(m_bookId);
     auto titleFor = [&](const BookFile &file, int index) {
@@ -2597,199 +2639,403 @@ void BookDetailPage::refreshEpisodePanel()
         }
         return 0;
     };
-
     int totalPages = 0;
     for (const BookFile &f : m_files)
         totalPages += pagesFor(f);
+
+    int selectedIndex = -1;
+    for (int i = 0; i < m_files.size(); ++i) {
+        if (m_files.at(i).id == m_selectedEpisodeFileId) {
+            selectedIndex = i;
+            break;
+        }
+    }
+    if (selectedIndex < 0) {
+        selectedIndex = 0;
+        m_selectedEpisodeFileId = m_files.first().id;
+    }
+
+    // 读取每集第一页作为封面缩略图（缓存到本页生命周期；缺失或损坏时用占位块）
+    auto thumbFor = [&](const BookFile &file) -> QPixmap {
+        if (m_episodeThumbCache.contains(file.id))
+            return m_episodeThumbCache.value(file.id);
+        QPixmap px;
+        ComicDocument doc;
+        QString err;
+        const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
+        if (doc.open(file, zipEncoding, &err) && doc.pageCount() > 0) {
+            const QImage img = doc.image(0, &err);
+            if (!img.isNull())
+                px = QPixmap::fromImage(img);
+        }
+        m_episodeThumbCache.insert(file.id, px);
+        return px;
+    };
+    auto coverPixmap = [&](const BookFile &file, const QSize &size) -> QPixmap {
+        QPixmap src = thumbFor(file);
+        if (src.isNull())
+            return QPixmap();
+        QPixmap scaled = src.scaled(size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        const int x = qMax(0, (scaled.width() - size.width()) / 2);
+        const int y = qMax(0, (scaled.height() - size.height()) / 2);
+        return scaled.copy(x, y, size.width(), size.height());
+    };
+
+    auto doMove = [this](qint64 fid, int delta) {
+        QString error;
+        if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
+                .moveEpisode(m_bookId, fid, delta, &error))
+            emit messageRequested(QStringLiteral("调整顺序失败：%1").arg(error));
+        m_files = FileDao(*m_database).listByBook(m_bookId);
+        refreshPreview();
+        refreshEpisodePanel();
+        emit bookChanged(m_bookId);
+    };
+    auto doDetach = [this](qint64 fid) { detachEpisode(fid); };
+    auto doRename = [this](qint64 fid, const QString &raw, QLabel *titleLabel) {
+        const QString newName = raw.trimmed();
+        if (newName.isEmpty()) {
+            emit messageRequested(QStringLiteral("分集名称不能为空"));
+            return false;
+        }
+        QString error;
+        if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
+                .renameEpisode(m_bookId, fid, newName, &error)) {
+            emit messageRequested(QStringLiteral("改名失败：%1").arg(error));
+            return false;
+        }
+        if (titleLabel)
+            titleLabel->setText(newName);
+        refreshEpisodePanel();
+        emit bookChanged(m_bookId);
+        emit messageRequested(QStringLiteral("已把这一集改名为「%1」").arg(newName));
+        return true;
+    };
+    auto makeBarBtn = [](const QString &text, const QString &tip, QWidget *parent) {
+        auto *b = new QPushButton(text, parent);
+        b->setObjectName(QStringLiteral("EpisodeBarBtn"));
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setFixedHeight(30);
+        b->setToolTip(tip);
+        return b;
+    };
+
+    // 图一 / 图三的选中集操作条：左侧显示当前选中集，右侧是上移/下移/改名/移出
+    auto buildSelectedBar = [&](QWidget *parent) -> QWidget * {
+        const BookFile &sel = m_files.at(selectedIndex);
+        auto *bar = new QFrame(parent);
+        bar->setObjectName(QStringLiteral("EpisodeSelectedBar"));
+        auto *bl = new QHBoxLayout(bar);
+        bl->setContentsMargins(14, 10, 10, 10);
+        bl->setSpacing(8);
+        auto *infoCol = new QVBoxLayout;
+        infoCol->setContentsMargins(0, 0, 0, 0);
+        infoCol->setSpacing(2);
+        auto *title = makeLabel(titleFor(sel, selectedIndex), QStringLiteral("EpisodeBarTitle"), bar);
+        infoCol->addWidget(title);
+        auto *meta = makeLabel(QStringLiteral("第 %1 集 · %2 · %3 页")
+                                   .arg(selectedIndex + 1)
+                                   .arg(sel.kind == FileKind::Folder ? QStringLiteral("文件夹") : QStringLiteral("CBZ"))
+                                   .arg(pagesFor(sel)),
+                               QStringLiteral("EpisodeMeta"), bar);
+        infoCol->addWidget(meta);
+        auto *editRow = new QWidget(bar);
+        editRow->setObjectName(QStringLiteral("EpisodeHost"));
+        auto *el = new QHBoxLayout(editRow);
+        el->setContentsMargins(0, 2, 0, 0);
+        el->setSpacing(6);
+        auto *edit = new QLineEdit(editRow);
+        edit->setObjectName(QStringLiteral("EpisodeEdit"));
+        edit->setText(titleFor(sel, selectedIndex));
+        edit->setFixedHeight(28);
+        edit->setMaximumWidth(320);
+        auto *saveBtn = new QPushButton(QStringLiteral("保存"), editRow);
+        saveBtn->setObjectName(QStringLiteral("PrimarySmallBtn"));
+        saveBtn->setCursor(Qt::PointingHandCursor);
+        saveBtn->setFocusPolicy(Qt::NoFocus);
+        saveBtn->setFixedHeight(26);
+        auto *cancelBtn = makeBarBtn(QStringLiteral("取消"), QStringLiteral("取消改名"), editRow);
+        cancelBtn->setFixedHeight(26);
+        el->addWidget(edit, 1);
+        el->addWidget(saveBtn);
+        el->addWidget(cancelBtn);
+        editRow->hide();
+        infoCol->addWidget(editRow);
+        bl->addLayout(infoCol, 1);
+
+        const qint64 fid = sel.id;
+        auto *upBtn = makeBarBtn(QStringLiteral("↑ 上移"), QStringLiteral("与上一集交换顺序"), bar);
+        upBtn->setEnabled(selectedIndex > 0);
+        auto *downBtn = makeBarBtn(QStringLiteral("↓ 下移"), QStringLiteral("与下一集交换顺序"), bar);
+        downBtn->setEnabled(selectedIndex + 1 < m_files.size());
+        auto *renameBtn = makeBarBtn(QStringLiteral("改名"), QStringLiteral("修改这一集在列表中显示的名称"), bar);
+        auto *outBtn = makeBarBtn(QStringLiteral("移出"), QStringLiteral("移出为独立书籍；不会删除文件"), bar);
+        connect(upBtn, &QPushButton::clicked, this, [doMove, fid] { doMove(fid, -1); });
+        connect(downBtn, &QPushButton::clicked, this, [doMove, fid] { doMove(fid, 1); });
+        connect(outBtn, &QPushButton::clicked, this, [doDetach, fid] { doDetach(fid); });
+        connect(renameBtn, &QPushButton::clicked, this, [title, meta, editRow, edit, renameBtn, upBtn, downBtn, outBtn] {
+            title->hide();
+            meta->hide();
+            renameBtn->hide();
+            upBtn->hide();
+            downBtn->hide();
+            outBtn->hide();
+            editRow->show();
+            edit->setFocus();
+            edit->selectAll();
+        });
+        auto finishEdit = [title, meta, editRow, renameBtn, upBtn, downBtn, outBtn] {
+            editRow->hide();
+            title->show();
+            meta->show();
+            renameBtn->show();
+            upBtn->show();
+            downBtn->show();
+            outBtn->show();
+        };
+        connect(saveBtn, &QPushButton::clicked, this, [doRename, fid, edit, title] { doRename(fid, edit->text(), title); });
+        connect(edit, &QLineEdit::returnPressed, this, [doRename, fid, edit, title] { doRename(fid, edit->text(), title); });
+        connect(cancelBtn, &QPushButton::clicked, this, finishEdit);
+        bl->addWidget(upBtn);
+        bl->addWidget(downBtn);
+        bl->addWidget(renameBtn);
+        bl->addWidget(outBtn);
+        return bar;
+    };
 
     m_episodePanel->setUpdatesEnabled(false);
     m_episodePanel->show();
     m_episodeSummary->setText(QStringLiteral("%1 集 · %2 页").arg(m_files.size()).arg(totalPages));
     clearLayoutItems(m_episodeRowsLayout);
 
-    for (int i = 0; i < m_files.size(); ++i) {
-        const BookFile &file = m_files.at(i);
-        auto *row = new EpisodeRowFrame(m_episodeRowsHost);
-        row->setObjectName(QStringLiteral("EpisodeRow"));
-        row->setFixedHeight(54);
-        auto *rl = new QHBoxLayout(row);
-        rl->setContentsMargins(14, 0, 8, 0);
-        rl->setSpacing(10);
-        auto *idx = makeLabel(QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0')),
-                              QStringLiteral("EpisodeIndex"), row);
-        idx->setFixedWidth(26);
-        idx->setAlignment(Qt::AlignCenter);
-        rl->addWidget(idx);
-
-        auto *mid = new QVBoxLayout;
-        mid->setContentsMargins(0, 0, 0, 0);
-        mid->setSpacing(1);
-        auto *title = makeLabel(titleFor(file, i), QStringLiteral("EpisodeTitle"), row);
-        title->setWordWrap(false);
-        mid->addWidget(title);
-        QStringList metaParts;
-        switch (file.kind) {
-        case FileKind::Folder: metaParts << QStringLiteral("文件夹"); break;
-        case FileKind::Zip: metaParts << QStringLiteral("ZIP"); break;
-        case FileKind::Cbz: metaParts << QStringLiteral("CBZ"); break;
-        default: metaParts << QStringLiteral("文件"); break;
+    if (m_episodeViewMode == 0) {
+        // 图一（默认）：胶囊式分集选择行 + 当前选中集操作条
+        auto *chipsHost = new QWidget(m_episodeRowsHost);
+        chipsHost->setObjectName(QStringLiteral("EpisodeHost"));
+        auto *flow = new FlowLayout(chipsHost, 10, 10);
+        flow->setContentsMargins(0, 0, 0, 0);
+        for (int i = 0; i < m_files.size(); ++i) {
+            const BookFile &file = m_files.at(i);
+            const bool selected = (i == selectedIndex);
+            auto *pill = new QPushButton(chipsHost);
+            pill->setObjectName(QStringLiteral("EpisodePill"));
+            pill->setProperty("selected", selected);
+            pill->setCheckable(true);
+            pill->setChecked(selected);
+            pill->setCursor(Qt::PointingHandCursor);
+            pill->setFocusPolicy(Qt::NoFocus);
+            pill->setFixedHeight(56);
+            pill->setMinimumWidth(112);
+            auto *pl = new QVBoxLayout(pill);
+            pl->setContentsMargins(14, 9, 12, 6);
+            pl->setSpacing(0);
+            auto *main = new QLabel(QStringLiteral("第%1集").arg(i + 1), pill);
+            main->setObjectName(QStringLiteral("EpisodePillMain"));
+            main->setAlignment(Qt::AlignCenter);
+            main->setAttribute(Qt::WA_TransparentForMouseEvents);
+            main->setStyleSheet(selected ? QStringLiteral("color:#fbfaf6;font-size:15px;font-weight:600;background:transparent;")
+                                         : QStringLiteral("color:#6b5a48;font-size:15px;font-weight:600;background:transparent;"));
+            auto *sub = new QLabel(pagesFor(file) > 0 ? QStringLiteral("%1P").arg(pagesFor(file)) : QString(), pill);
+            sub->setObjectName(QStringLiteral("EpisodePillSub"));
+            sub->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            sub->setAttribute(Qt::WA_TransparentForMouseEvents);
+            sub->setStyleSheet(selected ? QStringLiteral("color:#f3e2cc;font-size:10px;background:transparent;")
+                                        : QStringLiteral("color:#a39a8a;font-size:10px;background:transparent;"));
+            pl->addWidget(main);
+            pl->addWidget(sub, 0, Qt::AlignRight);
+            const qint64 fid = file.id;
+            connect(pill, &QPushButton::clicked, this, [this, fid] {
+                m_selectedEpisodeFileId = fid;
+                refreshEpisodePanel();
+            });
+            flow->addWidget(pill);
         }
-        if (!QFileInfo::exists(file.path))
-            metaParts << QStringLiteral("文件丢失");
-        auto *meta = makeLabel(metaParts.join(QStringLiteral(" · ")), QStringLiteral("EpisodeMeta"), row);
-        mid->addWidget(meta);
-
-        // 行内改名：点「改名」后在原行展开输入框，不弹原生对话框
-        auto *editRow = new QWidget(row);
-        editRow->setObjectName(QStringLiteral("EpisodeHost"));
-        auto *el = new QHBoxLayout(editRow);
-        el->setContentsMargins(0, 0, 0, 0);
-        el->setSpacing(6);
-        auto *edit = new QLineEdit(editRow);
-        edit->setObjectName(QStringLiteral("EpisodeEdit"));
-        edit->setFixedHeight(28);
-        edit->setText(titleFor(file, i));
-        edit->setMaxLength(120);
-        auto *saveBtn = new QPushButton(QStringLiteral("保存"), editRow);
-        saveBtn->setObjectName(QStringLiteral("PrimarySmallBtn"));
-        saveBtn->setCursor(Qt::PointingHandCursor);
-        saveBtn->setFocusPolicy(Qt::NoFocus);
-        saveBtn->setFixedHeight(26);
-        auto *cancelBtn = new QPushButton(QStringLiteral("取消"), editRow);
-        cancelBtn->setObjectName(QStringLiteral("EpisodeActionBtn"));
-        cancelBtn->setCursor(Qt::PointingHandCursor);
-        cancelBtn->setFocusPolicy(Qt::NoFocus);
-        cancelBtn->setFixedHeight(26);
-        el->addWidget(edit, 1);
-        el->addWidget(saveBtn);
-        el->addWidget(cancelBtn);
-        editRow->hide();
-        mid->addWidget(editRow);
-        rl->addLayout(mid, 1);
-
-        const int pg = pagesFor(file);
-        if (pg > 0) {
-            auto *pageLabel = makeLabel(QStringLiteral("%1 页").arg(pg), QStringLiteral("EpisodePages"), row);
-            pageLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            rl->addWidget(pageLabel);
-        }
-
-        // 操作区：默认只露出「⋯」，鼠标悬停或点开后展示紧凑操作，避免每行重复堆一串按钮
-        auto *actionsHost = new QWidget(row);
-        actionsHost->setObjectName(QStringLiteral("EpisodeHost"));
-        auto *al = new QHBoxLayout(actionsHost);
-        al->setContentsMargins(0, 0, 0, 0);
-        al->setSpacing(0);
-        const qint64 fid = file.id;
-        auto makeAction = [&](const QString &text, const QString &tip) {
-            auto *btn = new QPushButton(text, actionsHost);
-            btn->setObjectName(QStringLiteral("EpisodeActionBtn"));
-            btn->setCursor(Qt::PointingHandCursor);
-            btn->setFocusPolicy(Qt::NoFocus);
-            btn->setFixedHeight(26);
-            btn->setToolTip(tip);
-            return btn;
-        };
-        auto *upBtn = makeAction(QStringLiteral("上移"), QStringLiteral("与上一集交换顺序"));
-        upBtn->setEnabled(i > 0);
-        auto *downBtn = makeAction(QStringLiteral("下移"), QStringLiteral("与下一集交换顺序"));
-        downBtn->setEnabled(i + 1 < m_files.size());
-        auto *renameBtn = makeAction(QStringLiteral("改名"), QStringLiteral("修改这一集在列表中显示的名称"));
-        auto *outBtn = makeAction(QStringLiteral("移出"), QStringLiteral("移出为独立书籍；不会删除文件"));
-        for (QPushButton *b : {upBtn, downBtn, renameBtn, outBtn}) {
-            b->hide();
-            al->addWidget(b);
-        }
-        rl->addWidget(actionsHost);
-
-        auto *moreBtn = new QPushButton(QStringLiteral("⋯"), row);
-        moreBtn->setObjectName(QStringLiteral("EpisodeMoreBtn"));
-        moreBtn->setCursor(Qt::PointingHandCursor);
-        moreBtn->setFocusPolicy(Qt::NoFocus);
-        moreBtn->setFixedSize(24, 26);
-        moreBtn->setToolTip(QStringLiteral("上移 / 下移 / 改名 / 移出"));
-        rl->addWidget(moreBtn);
-
-        auto pinned = std::make_shared<bool>(false);
-        auto showActions = [upBtn, downBtn, renameBtn, outBtn](bool show) {
-            for (QPushButton *b : {upBtn, downBtn, renameBtn, outBtn})
-                b->setVisible(show);
-        };
-        row->hoverChanged = [pinned, showActions](bool inside) {
-            if (!*pinned)
-                showActions(inside);
-        };
-        connect(moreBtn, &QPushButton::clicked, this, [pinned, showActions, upBtn] {
-            *pinned = !*pinned;
-            showActions(*pinned);
-            Q_UNUSED(upBtn);
-        });
-
-        connect(upBtn, &QPushButton::clicked, this, [this, fid] {
-            QString error;
-            if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
-                    .moveEpisode(m_bookId, fid, -1, &error))
-                emit messageRequested(QStringLiteral("调整顺序失败：%1").arg(error));
-            m_files = FileDao(*m_database).listByBook(m_bookId);
-            refreshPreview();
-            refreshEpisodePanel();
-            emit bookChanged(m_bookId);
-        });
-        connect(downBtn, &QPushButton::clicked, this, [this, fid] {
-            QString error;
-            if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
-                    .moveEpisode(m_bookId, fid, 1, &error))
-                emit messageRequested(QStringLiteral("调整顺序失败：%1").arg(error));
-            m_files = FileDao(*m_database).listByBook(m_bookId);
-            refreshPreview();
-            refreshEpisodePanel();
-            emit bookChanged(m_bookId);
-        });
-        connect(renameBtn, &QPushButton::clicked, this, [title, meta, editRow, edit, pinned, showActions] {
-            *pinned = true;
-            showActions(true);
-            title->hide();
-            meta->hide();
-            editRow->show();
-            edit->setFocus();
-            edit->selectAll();
-        });
-        auto finishEdit = [title, meta, editRow, showActions] {
+        m_episodeRowsLayout->addWidget(chipsHost);
+        m_episodeRowsLayout->addWidget(buildSelectedBar(m_episodeRowsHost));
+    } else if (m_episodeViewMode == 1) {
+        // 图二：带封面缩略图的四列卡片网格
+        auto *gridHost = new QWidget(m_episodeRowsHost);
+        gridHost->setObjectName(QStringLiteral("EpisodeHost"));
+        auto *grid = new QGridLayout(gridHost);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(12);
+        grid->setVerticalSpacing(12);
+        for (int i = 0; i < m_files.size(); ++i) {
+            const BookFile &file = m_files.at(i);
+            const bool selected = (i == selectedIndex);
+            auto *card = new ClickableEpisodeCard(gridHost);
+            card->setObjectName(QStringLiteral("EpisodeCard"));
+            card->setProperty("selected", selected);
+            card->setCursor(Qt::PointingHandCursor);
+            auto *cl = new QVBoxLayout(card);
+            cl->setContentsMargins(12, 10, 12, 8);
+            cl->setSpacing(8);
+            auto *top = new QHBoxLayout;
+            top->setSpacing(12);
+            auto *thumb = new QLabel(card);
+            thumb->setObjectName(QStringLiteral("EpisodeCardThumb"));
+            thumb->setFixedSize(68, 68);
+            thumb->setAlignment(Qt::AlignCenter);
+            const QPixmap px = coverPixmap(file, QSize(68, 68));
+            if (px.isNull()) {
+                thumb->setText(QStringLiteral("无封面"));
+                thumb->setProperty("empty", true);
+            } else {
+                thumb->setPixmap(px);
+            }
+            top->addWidget(thumb);
+            auto *info = new QVBoxLayout;
+            info->setContentsMargins(0, 0, 0, 0);
+            info->setSpacing(1);
+            auto *idx = makeLabel(QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0')),
+                                  QStringLiteral("EpisodeCardIndex"), card);
+            info->addWidget(idx);
+            const QString rawTitle = titleFor(file, i);
+            auto *title = makeLabel(QFontMetrics(font()).elidedText(rawTitle, Qt::ElideRight, 150),
+                                    QStringLiteral("EpisodeCardTitle"), card);
+            title->setToolTip(rawTitle);
+            info->addWidget(title);
+            const QString metaText = pagesFor(file) > 0 ? QStringLiteral("%1页").arg(pagesFor(file))
+                                                        : (file.kind == FileKind::Folder ? QStringLiteral("文件夹") : QStringLiteral("漫画"));
+            info->addWidget(makeLabel(metaText, QStringLiteral("EpisodeMeta"), card));
+            auto *editRow = new QWidget(card);
+            editRow->setObjectName(QStringLiteral("EpisodeHost"));
+            auto *el = new QHBoxLayout(editRow);
+            el->setContentsMargins(0, 0, 0, 0);
+            el->setSpacing(4);
+            auto *edit = new QLineEdit(editRow);
+            edit->setObjectName(QStringLiteral("EpisodeEdit"));
+            edit->setFixedHeight(26);
+            edit->setText(rawTitle);
+            auto *saveBtn = makeBarBtn(QStringLiteral("保存"), QStringLiteral("保存分集名称"), editRow);
+            saveBtn->setObjectName(QStringLiteral("PrimarySmallBtn"));
+            saveBtn->setFixedHeight(26);
+            auto *cancelBtn = makeBarBtn(QStringLiteral("取消"), QStringLiteral("取消改名"), editRow);
+            cancelBtn->setFixedHeight(26);
+            el->addWidget(edit, 1);
+            el->addWidget(saveBtn);
+            el->addWidget(cancelBtn);
             editRow->hide();
-            title->show();
-            meta->show();
-            showActions(false);
-        };
-        auto doRename = [this, fid, edit, title, finishEdit] {
-            const QString newName = edit->text().trimmed();
-            if (newName.isEmpty()) {
-                emit messageRequested(QStringLiteral("分集名称不能为空"));
-                return;
-            }
-            QString error;
-            if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
-                    .renameEpisode(m_bookId, fid, newName, &error)) {
-                emit messageRequested(QStringLiteral("改名失败：%1").arg(error));
-                return;
-            }
-            title->setText(newName);
-            finishEdit();
-            refreshEpisodePanel();
-            emit bookChanged(m_bookId);
-            emit messageRequested(QStringLiteral("已把这一集改名为「%1」").arg(newName));
-        };
-        connect(saveBtn, &QPushButton::clicked, this, doRename);
-        connect(edit, &QLineEdit::returnPressed, this, doRename);
-        connect(cancelBtn, &QPushButton::clicked, this, finishEdit);
-        connect(outBtn, &QPushButton::clicked, this, [this, fid] { detachEpisode(fid); });
+            info->addWidget(editRow);
+            top->addLayout(info, 1);
+            cl->addLayout(top);
 
-        m_episodeRowsLayout->addWidget(row);
-        if (i + 1 < m_files.size()) {
-            auto *line = new QFrame(m_episodeRowsHost);
-            line->setObjectName(QStringLiteral("EpisodeDivider"));
-            line->setFixedHeight(1);
-            m_episodeRowsLayout->addWidget(line);
+            auto *acts = new QHBoxLayout;
+            acts->setSpacing(2);
+            acts->addStretch(1);
+            const qint64 fid = file.id;
+            auto *upBtn = makeBarBtn(QStringLiteral("↑ 上移"), QStringLiteral("与上一集交换顺序"), card);
+            upBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
+            upBtn->setEnabled(i > 0);
+            auto *downBtn = makeBarBtn(QStringLiteral("↓ 下移"), QStringLiteral("与下一集交换顺序"), card);
+            downBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
+            downBtn->setEnabled(i + 1 < m_files.size());
+            auto *renameBtn = makeBarBtn(QStringLiteral("改名"), QStringLiteral("修改分集名称"), card);
+            renameBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
+            auto *outBtn = makeBarBtn(QStringLiteral("移出"), QStringLiteral("移出为独立书籍；不会删除文件"), card);
+            outBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
+            for (QPushButton *b : {upBtn, downBtn, renameBtn, outBtn}) {
+                b->setFixedHeight(24);
+                acts->addWidget(b);
+            }
+            cl->addLayout(acts);
+            connect(upBtn, &QPushButton::clicked, this, [doMove, fid] { doMove(fid, -1); });
+            connect(downBtn, &QPushButton::clicked, this, [doMove, fid] { doMove(fid, 1); });
+            connect(outBtn, &QPushButton::clicked, this, [doDetach, fid] { doDetach(fid); });
+            connect(renameBtn, &QPushButton::clicked, this, [title, editRow, edit] {
+                title->hide();
+                editRow->show();
+                edit->setFocus();
+                edit->selectAll();
+            });
+            auto finishEdit = [title, editRow] { editRow->hide(); title->show(); };
+            connect(saveBtn, &QPushButton::clicked, this, [doRename, fid, edit, title, finishEdit] {
+                if (doRename(fid, edit->text(), title))
+                    finishEdit();
+            });
+            connect(edit, &QLineEdit::returnPressed, this, [doRename, fid, edit, title, finishEdit] {
+                if (doRename(fid, edit->text(), title))
+                    finishEdit();
+            });
+            connect(cancelBtn, &QPushButton::clicked, this, finishEdit);
+            card->clicked = [this, fid] {
+                m_selectedEpisodeFileId = fid;
+                refreshEpisodePanel();
+            };
+            grid->addWidget(card, i / 4, i % 4);
         }
+        for (int col = 0; col < 4; ++col)
+            grid->setColumnStretch(col, 1);
+        m_episodeRowsLayout->addWidget(gridHost);
+    } else {
+        // 图三：横向封面大卡片
+        auto *scroll = new QScrollArea(m_episodeRowsHost);
+        scroll->setObjectName(QStringLiteral("EpisodeCoverScroll"));
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setFixedHeight(258);
+        auto *host = new QWidget;
+        host->setObjectName(QStringLiteral("EpisodeHost"));
+        auto *hl = new QHBoxLayout(host);
+        hl->setContentsMargins(0, 0, 0, 6);
+        hl->setSpacing(12);
+        for (int i = 0; i < m_files.size(); ++i) {
+            const BookFile &file = m_files.at(i);
+            const bool selected = (i == selectedIndex);
+            auto *card = new ClickableEpisodeCard(host);
+            card->setObjectName(QStringLiteral("EpisodeCoverCard"));
+            card->setProperty("selected", selected);
+            card->setCursor(Qt::PointingHandCursor);
+            card->setFixedWidth(166);
+            auto *cl = new QVBoxLayout(card);
+            cl->setContentsMargins(8, 8, 8, 10);
+            cl->setSpacing(3);
+            auto *cover = new QLabel(card);
+            cover->setObjectName(QStringLiteral("EpisodeCoverThumb"));
+            cover->setFixedSize(150, 182);
+            cover->setAlignment(Qt::AlignCenter);
+            const QPixmap px = coverPixmap(file, QSize(150, 182));
+            if (px.isNull()) {
+                cover->setText(QStringLiteral("无封面"));
+                cover->setProperty("empty", true);
+            } else {
+                cover->setPixmap(px);
+            }
+            cl->addWidget(cover);
+            auto *idx = makeLabel(QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0')),
+                                  QStringLiteral("EpisodeCoverIndex"), card);
+            idx->setProperty("selected", selected);
+            if (selected)
+                idx->setStyleSheet(QStringLiteral("color:#fbfaf6;background:transparent;"));
+            cl->addWidget(idx);
+            const QString rawTitle = titleFor(file, i);
+            auto *title = makeLabel(QFontMetrics(font()).elidedText(rawTitle, Qt::ElideRight, 145),
+                                    QStringLiteral("EpisodeCoverTitle"), card);
+            title->setProperty("selected", selected);
+            if (selected)
+                title->setStyleSheet(QStringLiteral("color:#fbfaf6;background:transparent;"));
+            title->setToolTip(rawTitle);
+            cl->addWidget(title);
+            auto *meta = makeLabel(pagesFor(file) > 0 ? QStringLiteral("%1 页").arg(pagesFor(file)) : QStringLiteral("漫画"),
+                                   QStringLiteral("EpisodeCoverMeta"), card);
+            meta->setProperty("selected", selected);
+            if (selected)
+                meta->setStyleSheet(QStringLiteral("color:#f1dfc9;background:transparent;"));
+            cl->addWidget(meta);
+            const qint64 fid = file.id;
+            card->clicked = [this, fid] {
+                m_selectedEpisodeFileId = fid;
+                refreshEpisodePanel();
+            };
+            hl->addWidget(card);
+        }
+        hl->addStretch(1);
+        scroll->setWidget(host);
+        m_episodeRowsLayout->addWidget(scroll);
+        m_episodeRowsLayout->addWidget(buildSelectedBar(m_episodeRowsHost));
     }
     m_episodePanel->setUpdatesEnabled(true);
     m_episodePanel->updateGeometry();
