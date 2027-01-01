@@ -2242,8 +2242,19 @@ void ShelfPage::mergeSelectedEpisodes()
             return;
         }
     }
-    q.prepare(QStringLiteral("UPDATE books SET title = ?, updated_at = ? WHERE id = ?"));
+    // 合并各分集的简介（去重、保持分集顺序），避免合并后只剩第一话的简介
+    QStringList descriptions;
+    for (const Book &b : books) {
+        const QString d = b.description.trimmed();
+        if (!d.isEmpty() && !descriptions.contains(d))
+            descriptions << d;
+    }
+    QString mergedDescription = descriptions.isEmpty() ? target.description : descriptions.join(QStringLiteral("\n\n"));
+    if (mergedDescription.isNull())
+        mergedDescription = QStringLiteral("");
+    q.prepare(QStringLiteral("UPDATE books SET title = ?, description = ?, updated_at = ? WHERE id = ?"));
     q.addBindValue(mergedTitle);
+    q.addBindValue(mergedDescription);
     q.addBindValue(QDateTime::currentSecsSinceEpoch());
     q.addBindValue(target.id);
     if (!q.exec()) {
