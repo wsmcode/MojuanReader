@@ -99,6 +99,14 @@ private:
     void positionReaderWindow(ReadingWindow *reader);
     void onReaderClosed(qint64 bookId);
 
+    // 第 21 步：统一快捷键动作（同一份动作同时供快捷键、溢出菜单与快捷键一览使用）
+    void installShortcuts();
+    void triggerImportShortcut();
+    void triggerAddWantRead();
+    void togglePrivacyShortcut();
+    void triggerFavoriteShortcut();
+    void triggerShelfViewShortcut(bool grid);
+
     Database *m_database = nullptr;
     AppSettings *m_settings = nullptr;
     QString m_libraryRoot;

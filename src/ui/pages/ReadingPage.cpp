@@ -11,6 +11,7 @@
 #include "data/ReadingDao.h"
 
 #include <QApplication>
+#include <QBoxLayout>
 #include <QDate>
 #include <QDateTime>
 #include <QEnterEvent>
@@ -33,6 +34,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include "../L10n.h"
 
 namespace {
 
@@ -55,7 +57,7 @@ QLabel *makeLabel(const QString &text, const QString &objectName, QWidget *paren
 
 QString typeText(BookType type)
 {
-    return type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+    return type == BookType::Novel ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"));
 }
 
 QString typeBadgeObject(bool novel)
@@ -97,16 +99,16 @@ void clearLayout(QLayout *layout)
 QString formatDurationShort(qint64 seconds)
 {
     if (seconds <= 0)
-        return QStringLiteral("0 分钟");
+        return L10n::ui(QStringLiteral("0 分钟"));
     if (seconds < 60)
-        return QStringLiteral("%1 秒").arg(seconds);
+        return L10n::ui(QStringLiteral("%1 秒")).arg(seconds);
     const qint64 minutes = seconds / 60;
     if (minutes < 60)
-        return QStringLiteral("%1 分钟").arg(minutes);
+        return L10n::ui(QStringLiteral("%1 分钟")).arg(minutes);
     const qint64 hours = minutes / 60;
     const qint64 rest = minutes % 60;
-    return rest > 0 ? QStringLiteral("%1 小时 %2 分").arg(hours).arg(rest)
-                    : QStringLiteral("%1 小时").arg(hours);
+    return rest > 0 ? L10n::ui(QStringLiteral("%1 小时 %2 分")).arg(hours).arg(rest)
+                    : L10n::ui(QStringLiteral("%1 小时")).arg(hours);
 }
 
 QString formatHistoryTime(qint64 secs)
@@ -117,50 +119,50 @@ QString formatHistoryTime(qint64 secs)
     const QDate date = dt.date();
     const QDate today = QDate::currentDate();
     if (date == today)
-        return QStringLiteral("今天 %1").arg(dt.toString(QStringLiteral("HH:mm")));
+        return L10n::ui(QStringLiteral("今天 %1")).arg(dt.toString(QStringLiteral("HH:mm")));
     if (date == today.addDays(-1))
-        return QStringLiteral("昨天 %1").arg(dt.toString(QStringLiteral("HH:mm")));
+        return L10n::ui(QStringLiteral("昨天 %1")).arg(dt.toString(QStringLiteral("HH:mm")));
     if (date.year() == today.year())
-        return dt.toString(QStringLiteral("M 月 d 日 HH:mm"));
+        return dt.toString(L10n::ui(QStringLiteral("M 月 d 日 HH:mm")));
     return dt.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
 }
 
 QString monthTitleText(const QDate &month)
 {
-    return QStringLiteral("%1 年 %2 月").arg(month.year()).arg(month.month());
+    return L10n::ui(QStringLiteral("%1 年 %2 月")).arg(month.year()).arg(month.month());
 }
 
 QString continueMeta(const Book &book, const ReadingProgress &p)
 {
     const int pct = qBound(0, qRound(p.percent), 100);
     if (p.finished)
-        return QStringLiteral("已读完 · 100%");
+        return L10n::ui(QStringLiteral("已读完 · 100%"));
     if (book.type == BookType::Novel) {
         if (p.chapterIndex > 0)
-            return QStringLiteral("第 %1 章 · 已读 %2%").arg(p.chapterIndex + 1).arg(pct);
-        return QStringLiteral("已读 %1%").arg(pct);
+            return L10n::ui(QStringLiteral("第 %1 章 · 已读 %2%")).arg(p.chapterIndex + 1).arg(pct);
+        return L10n::ui(QStringLiteral("已读 %1%")).arg(pct);
     }
     if (p.pageCount > 0) {
         const int current = qBound(1, p.pageIndex + 1, p.pageCount);
         if (p.chapterIndex > 0)
-            return QStringLiteral("第 %1 集 · 第 %2 / %3 页 · 已读 %4%")
+            return L10n::ui(QStringLiteral("第 %1 集 · 第 %2 / %3 页 · 已读 %4%"))
                     .arg(p.chapterIndex + 1).arg(current).arg(p.pageCount).arg(pct);
-        return QStringLiteral("第 %1 / %2 页 · 已读 %3%").arg(current).arg(p.pageCount).arg(pct);
+        return L10n::ui(QStringLiteral("第 %1 / %2 页 · 已读 %3%")).arg(current).arg(p.pageCount).arg(pct);
     }
-    return QStringLiteral("已读 %1%").arg(pct);
+    return L10n::ui(QStringLiteral("已读 %1%")).arg(pct);
 }
 
 QString readingListMeta(BookType type, bool hasProgress, const ReadingProgress &progress)
 {
     QString state;
     if (!hasProgress) {
-        state = QStringLiteral("未开始");
+        state = L10n::ui(QStringLiteral("未开始"));
     } else if (progress.finished) {
-        state = QStringLiteral("已读完");
+        state = L10n::ui(QStringLiteral("已读完"));
     } else {
         const int pct = qBound(0, qRound(progress.percent), 100);
         const bool started = pct > 0 || progress.pageIndex > 0 || progress.chapterIndex > 0;
-        state = started ? QStringLiteral("已读 %1%").arg(pct) : QStringLiteral("未开始");
+        state = started ? L10n::ui(QStringLiteral("已读 %1%")).arg(pct) : L10n::ui(QStringLiteral("未开始"));
     }
     return QStringLiteral("%1 · %2").arg(typeText(type), state);
 }
@@ -585,8 +587,8 @@ ReadingPage::ReadingPage(Database *database, QWidget *parent)
 
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
-    titleCol->addWidget(makeLabel(QStringLiteral("阅读"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("继续上次的进度 · 漫画和小说都在同一个阅读空间里"),
+    titleCol->addWidget(makeLabel(L10n::ui(QStringLiteral("阅读")), QStringLiteral("PageTitle"), canvas));
+    titleCol->addWidget(makeLabel(L10n::ui(QStringLiteral("继续上次的进度 · 漫画和小说都在同一个阅读空间里")),
                                   QStringLiteral("PageSub"), canvas));
     header->addLayout(titleCol);
     header->addStretch(1);
@@ -597,9 +599,9 @@ ReadingPage::ReadingPage(Database *database, QWidget *parent)
     chipLay->setSpacing(2);
     struct ChipDef { QString label; std::optional<BookType> type; };
     const QList<ChipDef> chipDefs = {
-        { QStringLiteral("全部"), std::nullopt },
-        { QStringLiteral("漫画"), BookType::Comic },
-        { QStringLiteral("小说"), BookType::Novel },
+        { L10n::ui(QStringLiteral("全部")), std::nullopt },
+        { L10n::ui(QStringLiteral("漫画")), BookType::Comic },
+        { L10n::ui(QStringLiteral("小说")), BookType::Novel },
     };
     for (const ChipDef &def : chipDefs) {
         auto *chip = new QPushButton(def.label, chips);
@@ -643,6 +645,36 @@ void ReadingPage::setTypeFilter(std::optional<BookType> type)
     reload();
 }
 
+bool ReadingPage::addMostRecentToReadingList()
+{
+    if (!m_database || !m_database->isOpen()) {
+        emit messageRequested(L10n::ui(QStringLiteral("书库数据库未打开，无法加入待读")));
+        return false;
+    }
+    QString error;
+    const QList<ContinueEntry> entries = queryContinue(&error);
+    if (entries.isEmpty()) {
+        emit messageRequested(error.isEmpty()
+                              ? L10n::ui(QStringLiteral("当前没有正在阅读的书；先从书架打开一本书开始阅读吧"))
+                              : L10n::ui(QStringLiteral("读取继续阅读失败：%1")).arg(error));
+        return false;
+    }
+    const qint64 bookId = entries.first().summary.book.id;
+    const QString title = entries.first().summary.book.title;
+    ReadingDao reading(*m_database);
+    if (reading.isInReadingList(bookId)) {
+        emit messageRequested(L10n::ui(QStringLiteral("《%1》已经在待读清单里了")).arg(title));
+        return true;
+    }
+    if (!reading.addToReadingList(bookId, &error)) {
+        emit messageRequested(L10n::ui(QStringLiteral("加入待读失败：%1")).arg(error));
+        return false;
+    }
+    emit messageRequested(L10n::ui(QStringLiteral("已加入待读清单：《%1》")).arg(title));
+    reloadKeepingScroll();
+    return true;
+}
+
 bool ReadingPage::openMostRecent()
 {
     QString error;
@@ -665,7 +697,7 @@ QList<ReadingPage::ContinueEntry> ReadingPage::queryContinue(QString *error) con
     QList<ContinueEntry> entries;
     if (!m_database || !m_database->isOpen()) {
         if (error)
-            *error = QStringLiteral("书库数据库未打开");
+            *error = L10n::ui(QStringLiteral("书库数据库未打开"));
         return entries;
     }
 
@@ -699,7 +731,7 @@ QList<ReadingPage::ReadingListEntry> ReadingPage::queryReadingList(QString *erro
     QList<ReadingListEntry> entries;
     if (!m_database || !m_database->isOpen()) {
         if (error)
-            *error = QStringLiteral("书库数据库未打开");
+            *error = L10n::ui(QStringLiteral("书库数据库未打开"));
         return entries;
     }
 
@@ -731,7 +763,7 @@ QList<HistoryItem> ReadingPage::queryHistory(QString *error) const
     QList<HistoryItem> items;
     if (!m_database || !m_database->isOpen()) {
         if (error)
-            *error = QStringLiteral("书库数据库未打开");
+            *error = L10n::ui(QStringLiteral("书库数据库未打开"));
         return items;
     }
 
@@ -754,8 +786,8 @@ void ReadingPage::reload()
     clearLayout(m_bodyLayout);
 
     if (!m_database || !m_database->isOpen()) {
-        m_bodyLayout->addWidget(makeErrorCard(QStringLiteral("阅读页暂时读不到书库"),
-                                              QStringLiteral("书库数据库未打开，请检查书库位置后重启应用。"),
+        m_bodyLayout->addWidget(makeErrorCard(L10n::ui(QStringLiteral("阅读页暂时读不到书库")),
+                                              L10n::ui(QStringLiteral("书库数据库未打开，请检查书库位置后重启应用。")),
                                               m_bodyHost));
         m_bodyLayout->activate();
         viewport()->update();
@@ -862,15 +894,15 @@ QWidget *ReadingPage::makeErrorCard(const QString &title, const QString &hint, Q
 void ReadingPage::buildContinueSection(const QList<ContinueEntry> &entries, const QString &error)
 {
     auto *head = new QHBoxLayout;
-    head->addWidget(makeLabel(QStringLiteral("继续阅读"), QStringLiteral("SectionTitle"), m_bodyHost));
+    head->addWidget(makeLabel(L10n::ui(QStringLiteral("继续阅读")), QStringLiteral("SectionTitle"), m_bodyHost));
     head->addSpacing(8);
-    head->addWidget(makeLabel(QStringLiteral("按最近阅读时间排序 · 点击卡片直接开始阅读"),
+    head->addWidget(makeLabel(L10n::ui(QStringLiteral("按最近阅读时间排序 · 点击卡片直接开始阅读")),
                               QStringLiteral("SectionHint"), m_bodyHost));
     head->addStretch(1);
     m_bodyLayout->addLayout(head);
 
     if (!error.isEmpty()) {
-        m_bodyLayout->addWidget(makeErrorCard(QStringLiteral("读取继续阅读失败"), error, m_bodyHost));
+        m_bodyLayout->addWidget(makeErrorCard(L10n::ui(QStringLiteral("读取继续阅读失败")), error, m_bodyHost));
         return;
     }
 
@@ -884,12 +916,12 @@ void ReadingPage::buildContinueSection(const QList<ContinueEntry> &entries, cons
         auto *col = new QVBoxLayout;
         col->setSpacing(6);
         col->addStretch(1);
-        col->addWidget(makeLabel(QStringLiteral("还没有阅读进度"), QStringLiteral("CardTitle"), card));
-        col->addWidget(makeLabel(QStringLiteral("从书架挑一本开始阅读，读过的书会按最近进度出现在这里。"),
+        col->addWidget(makeLabel(L10n::ui(QStringLiteral("还没有阅读进度")), QStringLiteral("CardTitle"), card));
+        col->addWidget(makeLabel(L10n::ui(QStringLiteral("从书架挑一本开始阅读，读过的书会按最近进度出现在这里。")),
                                  QStringLiteral("SectionHint"), card));
         col->addStretch(1);
         hl->addLayout(col, 1);
-        auto *goShelfBtn = new QPushButton(QStringLiteral("去书架挑一本"), card);
+        auto *goShelfBtn = new QPushButton(L10n::ui(QStringLiteral("去书架挑一本")), card);
         goShelfBtn->setObjectName(QStringLiteral("GhostBtn"));
         goShelfBtn->setCursor(Qt::PointingHandCursor);
         goShelfBtn->setFocusPolicy(Qt::NoFocus);
@@ -917,7 +949,7 @@ void ReadingPage::buildContinueSection(const QList<ContinueEntry> &entries, cons
         auto *card = new ClickableCard(book.id, gridHost);
         card->setObjectName(QStringLiteral("Card"));
         card->setFixedHeight(156);
-        card->setToolTip(QStringLiteral("查看《%1》的简介").arg(book.title));
+        card->setToolTip(L10n::ui(QStringLiteral("查看《%1》的简介")).arg(book.title));
         auto *cl = new QHBoxLayout(card);
         cl->setContentsMargins(16, 16, 18, 16);
         cl->setSpacing(16);
@@ -975,24 +1007,24 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
 
     auto *wantHead = new QHBoxLayout;
     wantHead->setSpacing(8);
-    wantHead->addWidget(makeLabel(QStringLiteral("待读清单"), QStringLiteral("SectionTitle"), wantCard));
-    wantHead->addWidget(makeLabel(QStringLiteral("共 %1 本").arg(list.size()), QStringLiteral("SectionHint"), wantCard));
+    wantHead->addWidget(makeLabel(L10n::ui(QStringLiteral("待读清单")), QStringLiteral("SectionTitle"), wantCard));
+    wantHead->addWidget(makeLabel(L10n::ui(QStringLiteral("共 %1 本")).arg(list.size()), QStringLiteral("SectionHint"), wantCard));
     wantHead->addStretch(1);
-    wantHead->addWidget(makeLabel(QStringLiteral("按住拖动排序 · 点 × 移出"),
+    wantHead->addWidget(makeLabel(L10n::ui(QStringLiteral("按住拖动排序 · 点 × 移出")),
                                   QStringLiteral("SectionHint"), wantCard));
     wantLay->addLayout(wantHead);
 
     if (!listError.isEmpty()) {
-        auto *err = makeLabel(QStringLiteral("读取待读清单失败：%1").arg(listError),
+        auto *err = makeLabel(L10n::ui(QStringLiteral("读取待读清单失败：%1")).arg(listError),
                               QStringLiteral("SectionHint"), wantCard);
         err->setWordWrap(true);
         wantLay->addWidget(err);
     } else if (list.isEmpty()) {
         wantLay->addStretch(1);
-        auto *emptyTitle = makeLabel(QStringLiteral("待读清单是空的"), QStringLiteral("CardTitle"), wantCard);
+        auto *emptyTitle = makeLabel(L10n::ui(QStringLiteral("待读清单是空的")), QStringLiteral("CardTitle"), wantCard);
         emptyTitle->setAlignment(Qt::AlignCenter);
         wantLay->addWidget(emptyTitle);
-        auto *emptyHint = makeLabel(QStringLiteral("在简介页点「加入待读」，或用顶部「添加待读」从书库里挑一本。"),
+        auto *emptyHint = makeLabel(L10n::ui(QStringLiteral("在简介页点「加入待读」，或用顶部「添加待读」从书库里挑一本。")),
                                     QStringLiteral("SectionHint"), wantCard);
         emptyHint->setAlignment(Qt::AlignCenter);
         emptyHint->setWordWrap(true);
@@ -1006,7 +1038,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             auto *row = new DragRow(entry.book.id, rowsHost);
             row->setObjectName(QStringLiteral("ReadingRow"));
             row->setFixedHeight(60);
-            row->setToolTip(QStringLiteral("点击继续阅读 · 按住拖动调整顺序"));
+            row->setToolTip(L10n::ui(QStringLiteral("点击继续阅读 · 按住拖动调整顺序")));
             auto *rl = new QHBoxLayout(row);
             rl->setContentsMargins(4, 4, 6, 4);
             rl->setSpacing(8);
@@ -1039,18 +1071,18 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             removeBtn->setFixedSize(24, 24);
             removeBtn->setCursor(Qt::PointingHandCursor);
             removeBtn->setFocusPolicy(Qt::NoFocus);
-            removeBtn->setToolTip(QStringLiteral("移出待读清单"));
+            removeBtn->setToolTip(L10n::ui(QStringLiteral("移出待读清单")));
             const qint64 bookId = entry.book.id;
             connect(removeBtn, &QToolButton::clicked, this, [this, bookId] {
                 if (!m_database || !m_database->isOpen())
                     return;
                 QString error;
                 if (!ReadingDao(*m_database).removeFromReadingList(bookId, &error)) {
-                    emit messageRequested(QStringLiteral("移出待读清单失败：%1").arg(error));
+                    emit messageRequested(L10n::ui(QStringLiteral("移出待读清单失败：%1")).arg(error));
                     return;
                 }
                 reloadKeepingScroll();
-                emit messageRequested(QStringLiteral("已移出待读清单"));
+                emit messageRequested(L10n::ui(QStringLiteral("已移出待读清单")));
             });
             rl->addWidget(removeBtn, 0, Qt::AlignVCenter);
 
@@ -1088,19 +1120,19 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
                 merged.append(newVisible.at(k++));
             QString error;
             if (!dao.reorderReadingList(merged, &error)) {
-                emit messageRequested(QStringLiteral("待读排序保存失败：%1").arg(error));
+                emit messageRequested(L10n::ui(QStringLiteral("待读排序保存失败：%1")).arg(error));
                 reloadKeepingScroll();
                 return;
             }
             reloadKeepingScroll();
-            emit messageRequested(QStringLiteral("待读顺序已更新"));
+            emit messageRequested(L10n::ui(QStringLiteral("待读顺序已更新")));
         });
         wantLay->addWidget(rowsHost);
 
         if (list.size() > kMaxListRows) {
             auto *toggleBtn = new QPushButton(
-                    m_listExpanded ? QStringLiteral("收起待读清单")
-                                   : QStringLiteral("展开全部（还有 %1 本）").arg(list.size() - kMaxListRows),
+                    m_listExpanded ? L10n::ui(QStringLiteral("收起待读清单"))
+                                   : L10n::ui(QStringLiteral("展开全部（还有 %1 本）")).arg(list.size() - kMaxListRows),
                     wantCard);
             toggleBtn->setObjectName(QStringLiteral("GhostBtn"));
             toggleBtn->setCursor(Qt::PointingHandCursor);
@@ -1125,36 +1157,36 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
 
     auto *histHead = new QHBoxLayout;
     histHead->setSpacing(8);
-    histHead->addWidget(makeLabel(QStringLiteral("阅读历史"), QStringLiteral("SectionTitle"), histCard));
-    histHead->addWidget(makeLabel(Theme::privacyEnabled() ? QStringLiteral("已隐藏")
-                                                           : QStringLiteral("最近 %1 条").arg(history.size()),
+    histHead->addWidget(makeLabel(L10n::ui(QStringLiteral("阅读历史")), QStringLiteral("SectionTitle"), histCard));
+    histHead->addWidget(makeLabel(Theme::privacyEnabled() ? L10n::ui(QStringLiteral("已隐藏"))
+                                                           : L10n::ui(QStringLiteral("最近 %1 条")).arg(history.size()),
                                   QStringLiteral("SectionHint"), histCard));
     histHead->addStretch(1);
-    histHead->addWidget(makeLabel(QStringLiteral("每次阅读一条时间轴记录"), QStringLiteral("SectionHint"), histCard));
+    histHead->addWidget(makeLabel(L10n::ui(QStringLiteral("每次阅读一条时间轴记录")), QStringLiteral("SectionHint"), histCard));
     histLay->addLayout(histHead);
 
     if (Theme::privacyEnabled()) {
         histLay->addStretch(1);
-        auto *privTitle = makeLabel(QStringLiteral("隐私模式已开启"), QStringLiteral("CardTitle"), histCard);
+        auto *privTitle = makeLabel(L10n::ui(QStringLiteral("隐私模式已开启")), QStringLiteral("CardTitle"), histCard);
         privTitle->setAlignment(Qt::AlignCenter);
         histLay->addWidget(privTitle);
-        auto *privHint = makeLabel(QStringLiteral("阅读历史已隐藏；关闭隐私模式后恢复显示。"),
+        auto *privHint = makeLabel(L10n::ui(QStringLiteral("阅读历史已隐藏；关闭隐私模式后恢复显示。")),
                                    QStringLiteral("SectionHint"), histCard);
         privHint->setAlignment(Qt::AlignCenter);
         privHint->setWordWrap(true);
         histLay->addWidget(privHint);
         histLay->addStretch(1);
     } else if (!historyError.isEmpty()) {
-        auto *err = makeLabel(QStringLiteral("读取阅读历史失败：%1").arg(historyError),
+        auto *err = makeLabel(L10n::ui(QStringLiteral("读取阅读历史失败：%1")).arg(historyError),
                               QStringLiteral("SectionHint"), histCard);
         err->setWordWrap(true);
         histLay->addWidget(err);
     } else if (history.isEmpty()) {
         histLay->addStretch(1);
-        auto *emptyTitle = makeLabel(QStringLiteral("还没有阅读记录"), QStringLiteral("CardTitle"), histCard);
+        auto *emptyTitle = makeLabel(L10n::ui(QStringLiteral("还没有阅读记录")), QStringLiteral("CardTitle"), histCard);
         emptyTitle->setAlignment(Qt::AlignCenter);
         histLay->addWidget(emptyTitle);
-        auto *emptyHint = makeLabel(QStringLiteral("开始阅读后，每次阅读的时间、读到的位置和时长会出现在这里。"),
+        auto *emptyHint = makeLabel(L10n::ui(QStringLiteral("开始阅读后，每次阅读的时间、读到的位置和时长会出现在这里。")),
                                     QStringLiteral("SectionHint"), histCard);
         emptyHint->setAlignment(Qt::AlignCenter);
         emptyHint->setWordWrap(true);
@@ -1168,7 +1200,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             auto *row = new ClickableCard(entry.bookId, histCard);
             row->setObjectName(QStringLiteral("ReadingRow"));
             row->setFixedHeight(50);
-            row->setToolTip(QStringLiteral("查看《%1》的简介").arg(item.bookTitle));
+            row->setToolTip(L10n::ui(QStringLiteral("查看《%1》的简介")).arg(item.bookTitle));
             auto *rl = new QHBoxLayout(row);
             rl->setContentsMargins(4, 4, 4, 4);
             rl->setSpacing(10);
@@ -1199,9 +1231,9 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
                 parts << entry.detail;
             const int pct = qBound(0, qRound(entry.percent), 100);
             if (pct > 0)
-                parts << QStringLiteral("已读 %1%").arg(pct);
+                parts << L10n::ui(QStringLiteral("已读 %1%")).arg(pct);
             if (entry.durationSeconds > 0)
-                parts << QStringLiteral("阅读 %1").arg(formatDurationShort(entry.durationSeconds));
+                parts << L10n::ui(QStringLiteral("阅读 %1")).arg(formatDurationShort(entry.durationSeconds));
             auto *meta = makeLabel(parts.isEmpty() ? QStringLiteral("—") : parts.join(QStringLiteral(" · ")),
                                    QStringLiteral("RowMeta"), row);
             meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -1218,7 +1250,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             histLay->addWidget(row);
         }
         if (history.size() > shown) {
-            histLay->addWidget(makeLabel(QStringLiteral("仅显示最近 %1 条 · 共 %2 条").arg(shown).arg(history.size()),
+            histLay->addWidget(makeLabel(L10n::ui(QStringLiteral("仅显示最近 %1 条 · 共 %2 条")).arg(shown).arg(history.size()),
                                          QStringLiteral("SectionHint"), histCard));
         }
         histLay->addStretch(1);
@@ -1229,23 +1261,26 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
 
 void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error)
 {
+    // 旧页面重建时先摘掉指向旧布局的指针，避免 resize 时访问已销毁的布局
+    m_statsBottomRow = nullptr;
+    m_statsStacked = false;
     auto *statCard = new QFrame(m_bodyHost);
     statCard->setObjectName(QStringLiteral("Card"));
     auto *statLay = new QVBoxLayout(statCard);
     statLay->setContentsMargins(20, 18, 20, 18);
     statLay->setSpacing(12);
 
-    const QString scopeText = m_typeFilter.has_value() ? typeText(*m_typeFilter) : QStringLiteral("全部");
+    const QString scopeText = m_typeFilter.has_value() ? typeText(*m_typeFilter) : L10n::ui(QStringLiteral("全部"));
     auto *head = new QHBoxLayout;
-    head->addWidget(makeLabel(QStringLiteral("阅读统计"), QStringLiteral("SectionTitle"), statCard));
+    head->addWidget(makeLabel(L10n::ui(QStringLiteral("阅读统计")), QStringLiteral("SectionTitle"), statCard));
     head->addSpacing(8);
-    head->addWidget(makeLabel(QStringLiteral("最近 14 天 · %1").arg(scopeText),
+    head->addWidget(makeLabel(L10n::ui(QStringLiteral("最近 14 天 · %1")).arg(scopeText),
                               QStringLiteral("SectionHint"), statCard));
     head->addStretch(1);
     statLay->addLayout(head);
 
     if (!error.isEmpty()) {
-        auto *err = makeLabel(QStringLiteral("读取阅读统计失败：%1").arg(error),
+        auto *err = makeLabel(L10n::ui(QStringLiteral("读取阅读统计失败：%1")).arg(error),
                               QStringLiteral("SectionHint"), statCard);
         err->setWordWrap(true);
         statLay->addWidget(err);
@@ -1258,10 +1293,10 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
     tiles->setSpacing(10);
     struct TileDef { QString caption; QString value; };
     const QList<TileDef> tileDefs = {
-        { QStringLiteral("今日阅读"), formatDurationShort(stats.todaySeconds) },
-        { QStringLiteral("近 7 天"), formatDurationShort(stats.last7Seconds) },
-        { QStringLiteral("累计阅读"), formatDurationShort(stats.totalSeconds) },
-        { QStringLiteral("阅读次数"), QStringLiteral("%1 次").arg(stats.sessionCount) },
+        { L10n::ui(QStringLiteral("今日阅读")), formatDurationShort(stats.todaySeconds) },
+        { L10n::ui(QStringLiteral("近 7 天")), formatDurationShort(stats.last7Seconds) },
+        { L10n::ui(QStringLiteral("累计阅读")), formatDurationShort(stats.totalSeconds) },
+        { L10n::ui(QStringLiteral("阅读次数")), L10n::ui(QStringLiteral("%1 次")).arg(stats.sessionCount) },
     };
     for (const TileDef &def : tileDefs) {
         auto *tile = new QFrame(statCard);
@@ -1314,7 +1349,7 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
     statLay->addWidget(chartHost);
 
     if (stats.sessionCount <= 0) {
-        statLay->addWidget(makeLabel(QStringLiteral("还没有阅读记录；开始阅读后这里会自动累计时长并按天显示。"),
+        statLay->addWidget(makeLabel(L10n::ui(QStringLiteral("还没有阅读记录；开始阅读后这里会自动累计时长并按天显示。")),
                                      QStringLiteral("SectionHint"), statCard));
     }
     m_bodyLayout->addWidget(statCard);
@@ -1328,11 +1363,11 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
 
     auto *heatHead = new QHBoxLayout;
     heatHead->setSpacing(8);
-    heatHead->addWidget(makeLabel(QStringLiteral("阅读热力图"), QStringLiteral("SectionTitle"), heatCard));
-    heatHead->addWidget(makeLabel(QStringLiteral("近 12 个月 · %1").arg(scopeText),
+    heatHead->addWidget(makeLabel(L10n::ui(QStringLiteral("阅读热力图")), QStringLiteral("SectionTitle"), heatCard));
+    heatHead->addWidget(makeLabel(L10n::ui(QStringLiteral("近 12 个月 · %1")).arg(scopeText),
                                   QStringLiteral("SectionHint"), heatCard));
     heatHead->addStretch(1);
-    heatHead->addWidget(makeLabel(QStringLiteral("按每天阅读时长着色 · 悬停查看"),
+    heatHead->addWidget(makeLabel(L10n::ui(QStringLiteral("按每天阅读时长着色 · 悬停查看")),
                                   QStringLiteral("SectionHint"), heatCard));
     heatLay->addLayout(heatHead);
 
@@ -1341,9 +1376,10 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
     heatLay->addWidget(heat);
     m_bodyLayout->addWidget(heatCard);
 
-    // ---------- 底部两栏：左 24 小时时段分布 / 右 月报 ----------
-    auto *bottomRow = new QHBoxLayout;
+    // ---------- 底部两栏：左 24 小时时段分布 / 右 月报（窄窗口时上下堆叠） ----------
+    auto *bottomRow = new QBoxLayout(QBoxLayout::LeftToRight);
     bottomRow->setSpacing(16);
+    m_statsBottomRow = bottomRow;
 
     auto *hourCard = new QFrame(m_bodyHost);
     hourCard->setObjectName(QStringLiteral("Card"));
@@ -1353,8 +1389,8 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
 
     auto *hourHead = new QHBoxLayout;
     hourHead->setSpacing(8);
-    hourHead->addWidget(makeLabel(QStringLiteral("阅读时段分布"), QStringLiteral("SectionTitle"), hourCard));
-    hourHead->addWidget(makeLabel(QStringLiteral("全部记录 · 按小时汇总"),
+    hourHead->addWidget(makeLabel(L10n::ui(QStringLiteral("阅读时段分布")), QStringLiteral("SectionTitle"), hourCard));
+    hourHead->addWidget(makeLabel(L10n::ui(QStringLiteral("全部记录 · 按小时汇总")),
                                   QStringLiteral("SectionHint"), hourCard));
     hourHead->addStretch(1);
     hourLay->addLayout(hourHead);
@@ -1368,13 +1404,13 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
         const int pct = int(qRound(hourWidget->peakHourSeconds() * 100.0
                                    / double(hourWidget->totalSeconds())));
         hourLay->addWidget(makeLabel(
-                QStringLiteral("最常在 %1:00–%2:00 阅读 · 占全部时长的 %3%")
+                L10n::ui(QStringLiteral("最常在 %1:00–%2:00 阅读 · 占全部时长的 %3%"))
                     .arg(peak, 2, 10, QLatin1Char('0'))
                     .arg((peak + 1) % 24, 2, 10, QLatin1Char('0'))
                     .arg(pct),
                 QStringLiteral("SectionHint"), hourCard));
     } else {
-        hourLay->addWidget(makeLabel(QStringLiteral("还没有阅读时段数据；开始阅读后这里会显示你最常读书的时间。"),
+        hourLay->addWidget(makeLabel(L10n::ui(QStringLiteral("还没有阅读时段数据；开始阅读后这里会显示你最常读书的时间。")),
                                      QStringLiteral("SectionHint"), hourCard));
     }
     hourLay->addStretch(1);
@@ -1414,7 +1450,7 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
 
     auto *monthHead = new QHBoxLayout;
     monthHead->setSpacing(6);
-    monthHead->addWidget(makeLabel(QStringLiteral("月报"), QStringLiteral("SectionTitle"), monthCard));
+    monthHead->addWidget(makeLabel(L10n::ui(QStringLiteral("月报")), QStringLiteral("SectionTitle"), monthCard));
     monthHead->addWidget(makeLabel(monthTitleText(stats.monthStart), QStringLiteral("SectionHint"), monthCard));
     monthHead->addStretch(1);
 
@@ -1423,7 +1459,7 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
     auto *prevBtn = new QToolButton(monthCard);
     prevBtn->setObjectName(QStringLiteral("MonthNavBtn"));
     prevBtn->setText(QStringLiteral("‹"));
-    prevBtn->setToolTip(QStringLiteral("上个月"));
+    prevBtn->setToolTip(L10n::ui(QStringLiteral("上个月")));
     prevBtn->setFixedSize(26, 26);
     prevBtn->setCursor(Qt::PointingHandCursor);
     prevBtn->setFocusPolicy(Qt::NoFocus);
@@ -1436,7 +1472,7 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
     auto *nextBtn = new QToolButton(monthCard);
     nextBtn->setObjectName(QStringLiteral("MonthNavBtn"));
     nextBtn->setText(QStringLiteral("›"));
-    nextBtn->setToolTip(QStringLiteral("下个月"));
+    nextBtn->setToolTip(L10n::ui(QStringLiteral("下个月")));
     nextBtn->setFixedSize(26, 26);
     nextBtn->setCursor(Qt::PointingHandCursor);
     nextBtn->setFocusPolicy(Qt::NoFocus);
@@ -1454,7 +1490,7 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
     heroCol->setSpacing(2);
     heroCol->addWidget(makeLabel(formatDurationShort(monthSeconds),
                                  QStringLiteral("MonthHeroValue"), monthCard));
-    heroCol->addWidget(makeLabel(QStringLiteral("本月阅读时长"),
+    heroCol->addWidget(makeLabel(L10n::ui(QStringLiteral("本月阅读时长")),
                                  QStringLiteral("MonthHeroLabel"), monthCard));
     heroRow->addLayout(heroCol);
 
@@ -1463,28 +1499,28 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
     monthDetailCol->addStretch(1);
     monthDetailCol->addWidget(makeLabel(
             monthSessions > 0
-                ? QStringLiteral("阅读 %1 天 · %2 次").arg(activeDays).arg(monthSessions)
-                : QStringLiteral("这个月还没有阅读记录"),
+                ? L10n::ui(QStringLiteral("阅读 %1 天 · %2 次")).arg(activeDays).arg(monthSessions)
+                : L10n::ui(QStringLiteral("这个月还没有阅读记录")),
             QStringLiteral("RowTitle"), monthCard));
     monthDetailCol->addWidget(makeLabel(
             monthSessions > 0
-                ? QStringLiteral("日均 %1 · 最长连续 %2 天")
+                ? L10n::ui(QStringLiteral("日均 %1 · 最长连续 %2 天"))
                       .arg(formatDurationShort(avgPerDay)).arg(longestStreak)
-                : QStringLiteral("读一点就会记在这里，也可以翻看之前的月份"),
+                : L10n::ui(QStringLiteral("读一点就会记在这里，也可以翻看之前的月份")),
             QStringLiteral("SectionHint"), monthCard));
     monthDetailCol->addStretch(1);
     heroRow->addLayout(monthDetailCol, 1);
     monthLay->addLayout(heroRow);
 
     if (!stats.monthTop.isEmpty()) {
-        monthLay->addWidget(makeLabel(QStringLiteral("本月常读"), QStringLiteral("GroupLabel"), monthCard));
+        monthLay->addWidget(makeLabel(L10n::ui(QStringLiteral("本月常读")), QStringLiteral("GroupLabel"), monthCard));
         const qint64 topSeconds = qMax<qint64>(1, stats.monthTop.first().seconds);
         for (int i = 0; i < stats.monthTop.size(); ++i) {
             const ReadingBookStat &bookStat = stats.monthTop.at(i);
             auto *row = new ClickableCard(bookStat.bookId, monthCard);
             row->setObjectName(QStringLiteral("ReadingRow"));
             row->setFixedHeight(42);
-            row->setToolTip(QStringLiteral("继续阅读《%1》").arg(bookStat.title));
+            row->setToolTip(L10n::ui(QStringLiteral("继续阅读《%1》")).arg(bookStat.title));
             auto *rl = new QVBoxLayout(row);
             rl->setContentsMargins(4, 3, 4, 3);
             rl->setSpacing(4);
@@ -1516,12 +1552,31 @@ void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error
             monthLay->addWidget(row);
         }
     } else if (monthSessions > 0) {
-        monthLay->addWidget(makeLabel(QStringLiteral("这个月还没有按书记录的阅读时长"),
+        monthLay->addWidget(makeLabel(L10n::ui(QStringLiteral("这个月还没有按书记录的阅读时长")),
                                      QStringLiteral("SectionHint"), monthCard));
     }
 
     bottomRow->addWidget(monthCard, 1);
     m_bodyLayout->addLayout(bottomRow);
+    updateStatsResponsive();
+}
+
+void ReadingPage::resizeEvent(QResizeEvent *event)
+{
+    QScrollArea::resizeEvent(event);
+    updateStatsResponsive();
+}
+
+void ReadingPage::updateStatsResponsive()
+{
+    if (!m_statsBottomRow)
+        return;
+    // 用滚动区自身宽度判断（不受滚动条出现 / 消失影响，避免临界宽度反复切换）
+    const bool stacked = width() < 1120;
+    const QBoxLayout::Direction dir = stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+    if (m_statsBottomRow->direction() != dir)
+        m_statsBottomRow->setDirection(dir);
+    m_statsStacked = stacked;
 }
 
 #include "ReadingPage.moc"

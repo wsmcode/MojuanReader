@@ -11,22 +11,23 @@
 #include <QtMath>
 
 #include <algorithm>
+#include "L10n.h"
 
 namespace {
 
 QString durationText(qint64 seconds)
 {
     if (seconds <= 0)
-        return QStringLiteral("0 分钟");
+        return L10n::ui(QStringLiteral("0 分钟"));
     if (seconds < 60)
-        return QStringLiteral("%1 秒").arg(seconds);
+        return L10n::ui(QStringLiteral("%1 秒")).arg(seconds);
     const qint64 minutes = seconds / 60;
     if (minutes < 60)
-        return QStringLiteral("%1 分钟").arg(minutes);
+        return L10n::ui(QStringLiteral("%1 分钟")).arg(minutes);
     const qint64 hours = minutes / 60;
     const qint64 rest = minutes % 60;
-    return rest > 0 ? QStringLiteral("%1 小时 %2 分").arg(hours).arg(rest)
-                    : QStringLiteral("%1 小时").arg(hours);
+    return rest > 0 ? L10n::ui(QStringLiteral("%1 小时 %2 分")).arg(hours).arg(rest)
+                    : L10n::ui(QStringLiteral("%1 小时")).arg(hours);
 }
 
 int scaledFontPx(int basePx)
@@ -203,8 +204,8 @@ void HeatmapWidget::paintEvent(QPaintEvent *event)
     // 星期标签：一 / 三 / 五 / 日
     p.setFont(scaledFont(this, 9));
     p.setPen(Theme::muted());
-    const QStringList weekdays = { QStringLiteral("一"), QStringLiteral("三"),
-                                   QStringLiteral("五"), QStringLiteral("日") };
+    const QStringList weekdays = { L10n::ui(QStringLiteral("一")), L10n::ui(QStringLiteral("三")),
+                                   L10n::ui(QStringLiteral("五")), L10n::ui(QStringLiteral("日")) };
     const int weekdayRows[] = { 0, 2, 4, 6 };
     for (int i = 0; i < 4; ++i) {
         const QRect r = cellRect(0, weekdayRows[i], l);
@@ -230,7 +231,7 @@ void HeatmapWidget::paintEvent(QPaintEvent *event)
             labelMonth = m_start.month();
         if (labelMonth < 0)
             continue;
-        const QString label = QStringLiteral("%1月").arg(labelMonth);
+        const QString label = L10n::ui(QStringLiteral("%1月")).arg(labelMonth);
         const int w = p.fontMetrics().horizontalAdvance(label);
         const int x = cellRect(c, 0, l).left();
         if (x < lastLabelRight + 8)
@@ -280,7 +281,7 @@ void HeatmapWidget::paintEvent(QPaintEvent *event)
     p.setPen(Theme::muted());
     QFontMetrics fm(p.font());
     int x = l.left;
-    p.drawText(QRect(x, legendY - 2, 18, 14), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("少"));
+    p.drawText(QRect(x, legendY - 2, 18, 14), Qt::AlignLeft | Qt::AlignVCenter, L10n::ui(QStringLiteral("少")));
     x += 19;
     for (int i = 1; i <= 5; ++i) {
         p.setPen(Qt::NoPen);
@@ -289,11 +290,11 @@ void HeatmapWidget::paintEvent(QPaintEvent *event)
         x += 13;
     }
     p.setPen(Theme::muted());
-    p.drawText(QRect(x + 3, legendY - 2, 18, 14), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("多"));
+    p.drawText(QRect(x + 3, legendY - 2, 18, 14), Qt::AlignLeft | Qt::AlignVCenter, L10n::ui(QStringLiteral("多")));
 
     const QString summary = activeDays > 0
-            ? QStringLiteral("已读 %1 天 · 最长连续 %2 天").arg(activeDays).arg(longestStreak)
-            : QStringLiteral("近 12 个月还没有阅读记录");
+            ? L10n::ui(QStringLiteral("已读 %1 天 · 最长连续 %2 天")).arg(activeDays).arg(longestStreak)
+            : L10n::ui(QStringLiteral("近 12 个月还没有阅读记录"));
     p.drawText(QRect(l.left, legendY - 2, width() - l.left - 4, 14),
                Qt::AlignRight | Qt::AlignVCenter, summary);
     Q_UNUSED(fm);
@@ -330,8 +331,8 @@ void HeatmapWidget::mouseMoveEvent(QMouseEvent *event)
         const QDate day = m_start.addDays(hc * 7 + hr);
         const qint64 secs = m_seconds.value(day, 0);
         const QString tip = QStringLiteral("%1 · %2")
-                .arg(day.toString(QStringLiteral("yyyy 年 M 月 d 日")),
-                     secs > 0 ? durationText(secs) : QStringLiteral("未阅读"));
+                .arg(day.toString(L10n::ui(QStringLiteral("yyyy 年 M 月 d 日"))),
+                     secs > 0 ? durationText(secs) : L10n::ui(QStringLiteral("未阅读")));
         const QRect r = cellRect(hc, hr, l);
         Q_UNUSED(r)
         showChartTip(m_tip, event->globalPosition().toPoint(), tip);
@@ -481,7 +482,7 @@ void HourDistributionWidget::mouseMoveEvent(QMouseEvent *event)
     if (hour >= 0) {
         const qint64 secs = m_hours.value(hour, 0);
         const int pct = m_total > 0 ? int(qRound(secs * 100.0 / double(m_total))) : 0;
-        const QString tip = QStringLiteral("%1:00–%2:00 · %3 · 占 %4%")
+        const QString tip = L10n::ui(QStringLiteral("%1:00–%2:00 · %3 · 占 %4%"))
                 .arg(hour, 2, 10, QLatin1Char('0'))
                 .arg((hour + 1) % 24, 2, 10, QLatin1Char('0'))
                 .arg(durationText(secs))

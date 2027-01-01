@@ -23,6 +23,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
+#include "L10n.h"
 
 #ifdef Q_OS_WIN
 #  include <windows.h>
@@ -116,7 +117,8 @@ FramelessWindow::FramelessWindow(Database *database, AppSettings *settings, cons
     // 应用级偏好、数据库连接、书库路径都由 main 创建并注入（窗口不拥有它们）
     if (m_settings) {
         Theme::configure(m_settings->theme(), m_settings->accentColor(),
-                         m_settings->uiFontSize(), m_settings->privacyMode());
+                         m_settings->uiFontSize(), m_settings->privacyMode(),
+                         m_settings->highContrast());
     }
     buildUi();
     applyStyle();
@@ -135,7 +137,7 @@ QWidget *FramelessWindow::contentArea() const
 void FramelessWindow::buildUi()
 {
     // 任务栏 / Alt+Tab 显示的标题；界面上的文字由自定义标题栏负责
-    setWindowTitle(QStringLiteral("墨卷"));
+    setWindowTitle(L10n::ui(QStringLiteral("墨卷")));
     setObjectName(QStringLiteral("FramelessWindow"));
     // Window：独立顶层窗口；FramelessWindowHint：无系统边框；
     // 其余两个让它在任务栏里拥有正常窗口行为（最小化/最大化/系统菜单快捷键）
@@ -154,7 +156,7 @@ void FramelessWindow::buildUi()
     m_shell = new AppShell(m_database, m_settings, m_libraryRoot, this);
 
     // ---------- 标题栏：浮在内容上面（吸顶），本身画毛玻璃 ----------
-    m_titleBar = new TitleBar(QStringLiteral("墨卷"), this);
+    m_titleBar = new TitleBar(L10n::ui(QStringLiteral("墨卷")), this);
     m_titleBar->raise();
 
     connect(m_titleBar, &TitleBar::minimizeRequested, this, &QWidget::showMinimized);
@@ -174,10 +176,12 @@ void FramelessWindow::buildUi()
         connect(m_settings, &AppSettings::changed, this, [this](const QString &key) {
             if (!key.isEmpty()
                 && !key.startsWith(QLatin1String("appearance/"))
-                && key != QLatin1String("privacy/mode"))
+                && key != QLatin1String("privacy/mode")
+                && key != QLatin1String("accessibility/highContrast"))
                 return;
             Theme::configure(m_settings->theme(), m_settings->accentColor(),
-                             m_settings->uiFontSize(), m_settings->privacyMode());
+                             m_settings->uiFontSize(), m_settings->privacyMode(),
+                             m_settings->highContrast());
             applyStyle();
             if (m_shell)
                 m_shell->refreshAppearance();

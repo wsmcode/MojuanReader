@@ -13,6 +13,7 @@
 #include <QVariantAnimation>
 
 #include <functional>
+#include "L10n.h"
 
 constexpr int kButtonWidth = 60;   // 按钮固定宽度（导航栏 76 - 左右各 8）
 
@@ -184,13 +185,13 @@ SideBar::SideBar(QWidget *parent)
     lay->setSpacing(6);
 
     m_menuBtn = new NavButton(Glyphs::Menu, QString(), this);
-    m_menuBtn->setToolTip(QStringLiteral("更多"));
+    m_menuBtn->setToolTip(L10n::ui(QStringLiteral("更多")));
     lay->addWidget(m_menuBtn, 0, Qt::AlignHCenter);
     lay->addSpacing(4);
 
-    m_readBtn = new NavButton(Glyphs::Read, QStringLiteral("阅读"), this);
-    m_shelfBtn = new NavButton(Glyphs::Shelf, QStringLiteral("书架"), this);
-    m_settingsBtn = new NavButton(Glyphs::Settings, QStringLiteral("设置"), this);
+    m_readBtn = new NavButton(Glyphs::Read, L10n::ui(QStringLiteral("阅读")), this);
+    m_shelfBtn = new NavButton(Glyphs::Shelf, L10n::ui(QStringLiteral("书架")), this);
+    m_settingsBtn = new NavButton(Glyphs::Settings, L10n::ui(QStringLiteral("设置")), this);
 
     lay->addWidget(m_readBtn, 0, Qt::AlignHCenter);
     lay->addWidget(m_shelfBtn, 0, Qt::AlignHCenter);

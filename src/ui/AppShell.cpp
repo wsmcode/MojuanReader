@@ -6,6 +6,8 @@
 #include "Theme.h"
 #include "TitleBar.h"
 #include "TopBar.h"
+#include "HelpDialogs.h"
+#include "PaperDialog.h"
 #include "pages/BookDetailPage.h"
 #include "pages/ReadingPage.h"
 #include "pages/SettingsPage.h"
@@ -38,6 +40,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
+#include "L10n.h"
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QGuiApplication>
@@ -72,7 +75,7 @@ QString paperMenuStyle()
 
 QString bookTypeLabel(BookType type)
 {
-    return type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+    return type == BookType::Novel ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"));
 }
 
 QString sortToKey(ShelfQuery::Sort sort)
@@ -164,6 +167,8 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
             return;
         m_shelf->toggleScriptConversion();
     });
+    // 第 21 步：统一快捷键（全局 / 书架 / 简介页；阅读窗口自己的快捷键在 ReadingWindow 内处理）
+    installShortcuts();
     connect(m_topBar, &TopBar::searchTextChanged, m_shelf, &ShelfPage::setSearchText);
     connect(m_reading, &ReadingPage::bookOpenRequested, this, &AppShell::showBookDetail);
     connect(m_reading, &ReadingPage::messageRequested, this, [this](const QString &text) { showToast(text); });
@@ -308,7 +313,7 @@ void AppShell::openReaderAt(qint64 bookId, qint64 startFileId)
     if (bookId <= 0)
         return;
     if (!m_database || !m_database->isOpen()) {
-        showToast(QStringLiteral("无法打开阅读窗口：书库数据库未打开"), 5000);
+        showToast(L10n::ui(QStringLiteral("无法打开阅读窗口：书库数据库未打开")), 5000);
         return;
     }
     // 文件与元数据不符只是提醒标记，不拦截阅读（文件丢失才拦）
@@ -324,7 +329,7 @@ void AppShell::openReaderAt(qint64 bookId, qint64 startFileId)
         }
         if (!anyAvailable) {
             const QString path = QDir::toNativeSeparators(sourceFiles.first().path);
-            showToast(QStringLiteral("文件丢失，无法开始阅读。丢失前的存储位置：%1\n请在简介页点「重新检测」，或点「更改存储位置…」重新指向文件").arg(path), 8000);
+            showToast(L10n::ui(QStringLiteral("文件丢失，无法开始阅读。丢失前的存储位置：%1\n请在简介页点「重新检测」，或点「更改存储位置…」重新指向文件")).arg(path), 8000);
             return;
         }
     }
@@ -357,7 +362,7 @@ void AppShell::openReaderAt(qint64 bookId, qint64 startFileId)
     if (startFileId > 0 ? !reader->loadBook(bookId, startFileId, &error)
                         : !reader->loadBook(bookId, &error)) {
         delete reader;
-        showToast(QStringLiteral("无法打开阅读窗口：%1").arg(error), 6000);
+        showToast(L10n::ui(QStringLiteral("无法打开阅读窗口：%1")).arg(error), 6000);
         return;
     }
     connect(reader, &ReadingWindow::closed, this, &AppShell::onReaderClosed);
@@ -1112,7 +1117,7 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
     }
     if (id == QLatin1String("continue")) {
         if (!m_reading->openMostRecent())
-            showToast(QStringLiteral("当前筛选下还没有阅读进度，先从书架挑一本开始吧"));
+            showToast(L10n::ui(QStringLiteral("当前筛选下还没有阅读进度，先从书架挑一本开始吧")));
         return;
     }
     if (id == QLatin1String("want_read")) {
@@ -1134,17 +1139,118 @@ void AppShell::syncShelfToolState()
                              m_shelf->batchMode() && m_shelf->episodeManageMode());
 }
 
+void AppShell::installShortcuts()
+{
+    auto add = [this](const QString &keys, Qt::ShortcutContext context, std::function<void()> action) {
+        auto *shortcut = new QShortcut(QKeySequence(keys), this);
+        shortcut->setContext(context);
+        connect(shortcut, &QShortcut::activated, this, [action] { action(); });
+    };
+
+    // 全局：主窗口不激活（阅读窗口在前台）时也生效
+    add(QStringLiteral("Ctrl+O"), Qt::ApplicationShortcut, [this] { triggerImportShortcut(); });
+    add(QStringLiteral("Alt+W"), Qt::ApplicationShortcut, [this] { triggerAddWantRead(); });
+    add(QStringLiteral("Ctrl+Shift+P"), Qt::ApplicationShortcut, [this] { togglePrivacyShortcut(); });
+
+    // 书架（Ctrl+T 已在构造函数里接入）
+    add(QStringLiteral("Ctrl+F"), Qt::WindowShortcut, [this] {
+        if (m_currentPage == 1 && m_topBar)
+            m_topBar->openSearch();
+    });
+    add(QStringLiteral("Ctrl+1"), Qt::WindowShortcut, [this] { triggerShelfViewShortcut(true); });
+    add(QStringLiteral("Ctrl+2"), Qt::WindowShortcut, [this] { triggerShelfViewShortcut(false); });
+
+    // 简介页
+    add(QStringLiteral("Ctrl+D"), Qt::WindowShortcut, [this] { triggerFavoriteShortcut(); });
+    add(QStringLiteral("Escape"), Qt::WindowShortcut, [this] {
+        if (m_currentPage == 3 && m_detail) {
+            if (!m_detail->handleEscapeKey())
+                showPage(1);
+        }
+    });
+}
+
+void AppShell::triggerImportShortcut()
+{
+    if (m_importRunning) {
+        showToast(L10n::ui(QStringLiteral("已有导入任务在进行，请稍候…")));
+        return;
+    }
+    if (QWidget *w = window()) {
+        if (w->isMinimized())
+            w->showNormal();
+        w->raise();
+        w->activateWindow();
+    }
+    QPoint anchor = m_topBar ? m_topBar->toolAnchor(QStringLiteral("import")) : QPoint();
+    if (anchor.isNull())
+        anchor = QCursor::pos();
+    showImportMenu(anchor);
+}
+
+void AppShell::triggerAddWantRead()
+{
+    if (m_currentPage == 3 && m_detail) {
+        m_detail->addToReadingListShortcut();
+        return;
+    }
+    if (m_currentPage == 0 && m_reading) {
+        m_reading->addMostRecentToReadingList();
+        return;
+    }
+    if (m_currentPage == 1 && m_shelf) {
+        m_shelf->addCurrentToReadingList();
+        return;
+    }
+    showToast(L10n::ui(QStringLiteral("在书架、阅读页或简介页按 Alt+W 可把当前书籍加入待读")), 3600);
+}
+
+void AppShell::togglePrivacyShortcut()
+{
+    if (!m_settings)
+        return;
+    const bool next = !m_settings->privacyMode();
+    m_settings->setPrivacyMode(next);
+    showToast(next ? L10n::ui(QStringLiteral("隐私模式已开启：封面与阅读历史已隐藏"))
+                   : L10n::ui(QStringLiteral("隐私模式已关闭")), 2600);
+    if (m_currentPage == 2 && m_settingsPage)
+        m_settingsPage->refreshCurrentCategory();
+}
+
+void AppShell::triggerFavoriteShortcut()
+{
+    if (m_currentPage == 3 && m_detail) {
+        m_detail->toggleFavoriteShortcut();
+        return;
+    }
+    showToast(L10n::ui(QStringLiteral("打开书籍简介后，按 Ctrl+D 即可收藏或取消收藏当前书籍")), 3600);
+}
+
+void AppShell::triggerShelfViewShortcut(bool grid)
+{
+    if (m_currentPage != 1 || !m_shelf)
+        return;
+    const ShelfPage::ViewMode target = grid ? ShelfPage::ViewMode::Grid : ShelfPage::ViewMode::List;
+    if (m_shelf->viewMode() == target)
+        return;
+    m_shelf->setViewMode(target);
+    if (m_settings)
+        m_settings->setShelfDefaultView(grid ? QStringLiteral("grid") : QStringLiteral("list"));
+    syncShelfToolState();
+    showToast(grid ? L10n::ui(QStringLiteral("已切换为网格视图")) : L10n::ui(QStringLiteral("已切换为列表视图")), 1500);
+}
+
 void AppShell::showImportMenu(const QPoint &globalPos)
 {
     if (m_importRunning) {
-        showToast(QStringLiteral("已有导入任务在进行，请稍候…"));
+        showToast(L10n::ui(QStringLiteral("已有导入任务在进行，请稍候…")));
         return;
     }
 
     QMenu menu(this);
     Theme::polishMenu(&menu);
-    QAction *filesAct = menu.addAction(QStringLiteral("导入文件（漫画 CBZ / CBR / ZIP / RAR / 7Z、小说 TXT）…"));
-    QAction *folderAct = menu.addAction(QStringLiteral("导入文件夹…"));
+    QAction *filesAct = menu.addAction(L10n::ui(QStringLiteral("导入文件（漫画 CBZ / CBR / ZIP / RAR / 7Z、小说 TXT）…")));
+    QAction *folderAct = menu.addAction(L10n::ui(QStringLiteral("导入文件夹…")));
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
         return;
@@ -1153,15 +1259,15 @@ void AppShell::showImportMenu(const QPoint &globalPos)
     if (chosen == filesAct) {
         // 默认筛选项要同时包含漫画包和 TXT 小说，否则用户在文件对话框里看不到 .txt 小说文件
         const QStringList files = QFileDialog::getOpenFileNames(
-                    this, QStringLiteral("导入文件"), startDir,
-                    QStringLiteral("支持的文件 (*.cbz *.cbr *.zip *.rar *.7z *.txt);;漫画压缩包 (*.cbz *.cbr *.zip *.rar *.7z);;小说文本 (*.txt);;所有文件 (*)"));
+                    this, L10n::ui(QStringLiteral("导入文件")), startDir,
+                    L10n::ui(QStringLiteral("支持的文件 (*.cbz *.cbr *.zip *.rar *.7z *.txt);;漫画压缩包 (*.cbz *.cbr *.zip *.rar *.7z);;小说文本 (*.txt);;所有文件 (*)")));
         if (files.isEmpty())
             return;
         m_lastImportDir = QFileInfo(files.first()).absolutePath();
         startImport(files);
     } else if (chosen == folderAct) {
         const QString folder = QFileDialog::getExistingDirectory(
-                    this, QStringLiteral("导入漫画文件夹"), startDir);
+                    this, L10n::ui(QStringLiteral("导入漫画文件夹")), startDir);
         if (folder.isEmpty())
             return;
         m_lastImportDir = QFileInfo(folder).absolutePath();
@@ -1174,11 +1280,11 @@ void AppShell::startImport(const QStringList &paths)
     if (paths.isEmpty())
         return;
     if (!m_database || !m_database->isOpen()) {
-        showToast(QStringLiteral("导入失败：书库数据库未打开"), 6000);
+        showToast(L10n::ui(QStringLiteral("导入失败：书库数据库未打开")), 6000);
         return;
     }
     if (m_importRunning) {
-        showToast(QStringLiteral("已有导入任务在进行，请稍候…"));
+        showToast(L10n::ui(QStringLiteral("已有导入任务在进行，请稍候…")));
         return;
     }
 
@@ -1195,27 +1301,27 @@ void AppShell::startImport(const QStringList &paths)
     m_importQueue = new ImportQueue(m_database->path(), m_libraryRoot, options, this);
     connect(m_importQueue, &ImportQueue::progress, this,
             [this](int done, int total, const QString &path) {
-        showToast(QStringLiteral("正在导入 %1 / %2 · %3")
+        showToast(L10n::ui(QStringLiteral("正在导入 %1 / %2 · %3"))
                           .arg(done).arg(total).arg(QFileInfo(path).fileName()), 0);
     });
     connect(m_importQueue, &ImportQueue::failed, this, [this](const QString &error) {
-        showToast(QStringLiteral("导入失败：%1").arg(error), 6000);
+        showToast(L10n::ui(QStringLiteral("导入失败：%1")).arg(error), 6000);
     });
     connect(m_importQueue, &ImportQueue::batchFinished, this,
             [this](const ImportSummary &summary) {
         m_shelfDirty = false;
         m_shelf->reload();
-        QString msg = QStringLiteral("导入完成：新增 %1，重复 %2，不支持 %3，失败 %4")
+        QString msg = L10n::ui(QStringLiteral("导入完成：新增 %1，重复 %2，不支持 %3，失败 %4"))
                 .arg(summary.imported()).arg(summary.duplicates())
                 .arg(summary.unsupported()).arg(summary.failed());
         for (const ImportResult &r : summary.results) {
             if (r.status == ImportStatus::Failed) {
-                msg += QStringLiteral("\n失败：%1（%2）").arg(QFileInfo(r.sourcePath).fileName(), r.message);
+                msg += L10n::ui(QStringLiteral("\n失败：%1（%2）")).arg(QFileInfo(r.sourcePath).fileName(), r.message);
                 break;
             }
         }
         if (summary.failed() > 0)
-            msg += QStringLiteral("\n失败记录已写入 quarantine/import_failures.log");
+            msg += L10n::ui(QStringLiteral("\n失败记录已写入 quarantine/import_failures.log"));
         showToast(msg, 7000);
     });
     connect(m_importQueue, &ImportQueue::queueIdle, this, [this] {
@@ -1239,14 +1345,14 @@ void AppShell::showSortMenu(const QPoint &globalPos)
 
     struct SortDef { QString label; ShelfQuery::Sort sort; };
     const QList<SortDef> defs = {
-        { QStringLiteral("最近更新"), ShelfQuery::Sort::UpdatedDesc },
-        { QStringLiteral("最近添加"), ShelfQuery::Sort::CreatedDesc },
-        { QStringLiteral("标题 A - Z"), ShelfQuery::Sort::TitleAsc },
-        { QStringLiteral("出版时间"), ShelfQuery::Sort::PublishedDesc },
-        { QStringLiteral("收藏级别"), ShelfQuery::Sort::FavoriteDesc },
-        { QStringLiteral("最近阅读"), ShelfQuery::Sort::LastReadDesc },
-        { QStringLiteral("阅读次数"), ShelfQuery::Sort::ReadCountDesc },
-        { QStringLiteral("文件大小"), ShelfQuery::Sort::FileSizeDesc },
+        { L10n::ui(QStringLiteral("最近更新")), ShelfQuery::Sort::UpdatedDesc },
+        { L10n::ui(QStringLiteral("最近添加")), ShelfQuery::Sort::CreatedDesc },
+        { L10n::ui(QStringLiteral("标题 A - Z")), ShelfQuery::Sort::TitleAsc },
+        { L10n::ui(QStringLiteral("出版时间")), ShelfQuery::Sort::PublishedDesc },
+        { L10n::ui(QStringLiteral("收藏级别")), ShelfQuery::Sort::FavoriteDesc },
+        { L10n::ui(QStringLiteral("最近阅读")), ShelfQuery::Sort::LastReadDesc },
+        { L10n::ui(QStringLiteral("阅读次数")), ShelfQuery::Sort::ReadCountDesc },
+        { L10n::ui(QStringLiteral("文件大小")), ShelfQuery::Sort::FileSizeDesc },
     };
     for (const SortDef &def : defs) {
         QAction *act = menu.addAction(def.label);
@@ -1277,16 +1383,16 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     };
 
     // ---- 阅读状态 ----
-    addSection(QStringLiteral("阅读状态"));
+    addSection(L10n::ui(QStringLiteral("阅读状态")));
     {
         auto *group = new QActionGroup(&menu);
         group->setExclusive(true);
         struct StateDef { QString label; ShelfQuery::ReadState state; };
         const QList<StateDef> defs = {
-            { QStringLiteral("不限"), ShelfQuery::ReadState::Any },
-            { QStringLiteral("未读"), ShelfQuery::ReadState::Unread },
-            { QStringLiteral("在读"), ShelfQuery::ReadState::Reading },
-            { QStringLiteral("已读完"), ShelfQuery::ReadState::Finished },
+            { L10n::ui(QStringLiteral("不限")), ShelfQuery::ReadState::Any },
+            { L10n::ui(QStringLiteral("未读")), ShelfQuery::ReadState::Unread },
+            { L10n::ui(QStringLiteral("在读")), ShelfQuery::ReadState::Reading },
+            { L10n::ui(QStringLiteral("已读完")), ShelfQuery::ReadState::Finished },
         };
         for (const StateDef &def : defs) {
             QAction *act = menu.addAction(def.label);
@@ -1300,18 +1406,18 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     menu.addSeparator();
 
     // ---- 标签（多选 + AND/OR） ----
-    QMenu *tagMenu = menu.addMenu(QStringLiteral("标签筛选  ›"));
+    QMenu *tagMenu = menu.addMenu(L10n::ui(QStringLiteral("标签筛选  ›")));
     tagMenu->setStyleSheet(Theme::menuStyle());
     Theme::polishMenu(tagMenu);
     if (m_database && m_database->isOpen()) {
         OrganizationDao org(*m_database);
         const QList<Tag> tags = org.listTags();
         if (tags.isEmpty()) {
-            QAction *none = tagMenu->addAction(QStringLiteral("还没有标签（可在简介页添加）"));
+            QAction *none = tagMenu->addAction(L10n::ui(QStringLiteral("还没有标签（可在简介页添加）")));
             none->setEnabled(false);
         } else {
-            QAction *andAct = tagMenu->addAction(QStringLiteral("同时满足全部选中标签（AND）"));
-            QAction *orAct = tagMenu->addAction(QStringLiteral("满足任一选中标签（OR）"));
+            QAction *andAct = tagMenu->addAction(L10n::ui(QStringLiteral("同时满足全部选中标签（AND）")));
+            QAction *orAct = tagMenu->addAction(L10n::ui(QStringLiteral("满足任一选中标签（OR）")));
             andAct->setCheckable(true);
             orAct->setCheckable(true);
             andAct->setChecked(m_shelf->tagMatchAll());
@@ -1336,24 +1442,24 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
                 connect(act, &QAction::triggered, this, [this, tagId] { m_shelf->toggleTagFilter(tagId); });
             }
             tagMenu->addSeparator();
-            QAction *clearAct = tagMenu->addAction(QStringLiteral("清除标签筛选"));
+            QAction *clearAct = tagMenu->addAction(L10n::ui(QStringLiteral("清除标签筛选")));
             clearAct->setEnabled(!active.isEmpty());
             connect(clearAct, &QAction::triggered, this, [this] { m_shelf->clearTagFilter(); });
         }
     }
 
     // ---- 手动分类（树） ----
-    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类  ›"));
+    QMenu *catMenu = menu.addMenu(L10n::ui(QStringLiteral("手动分类  ›")));
     catMenu->setStyleSheet(Theme::menuStyle());
     Theme::polishMenu(catMenu);
     if (m_database && m_database->isOpen()) {
         OrganizationDao org(*m_database);
         const QList<Category> cats = org.listCategories();
         if (cats.isEmpty()) {
-            QAction *none = catMenu->addAction(QStringLiteral("还没有分类（可在书卡右键菜单新建）"));
+            QAction *none = catMenu->addAction(L10n::ui(QStringLiteral("还没有分类（可在书卡右键菜单新建）")));
             none->setEnabled(false);
         } else {
-            QAction *allAct = catMenu->addAction(QStringLiteral("全部分类"));
+            QAction *allAct = catMenu->addAction(L10n::ui(QStringLiteral("全部分类")));
             allAct->setCheckable(true);
             allAct->setChecked(m_shelf->categoryFilter() == 0);
             connect(allAct, &QAction::triggered, this, [this] { m_shelf->setCategoryFilter(0); });
@@ -1378,13 +1484,13 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     }
 
     // ---- 收藏夹（树） ----
-    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹  ›"));
+    QMenu *favMenu = menu.addMenu(L10n::ui(QStringLiteral("收藏夹  ›")));
     favMenu->setStyleSheet(Theme::menuStyle());
     Theme::polishMenu(favMenu);
     if (m_database && m_database->isOpen()) {
         OrganizationDao org(*m_database);
         const QList<FavoriteFolder> folders = org.listFavoriteFolders();
-        QAction *favOnlyAct = favMenu->addAction(QStringLiteral("只看收藏（评分 > 0 或已进收藏夹）"));
+        QAction *favOnlyAct = favMenu->addAction(L10n::ui(QStringLiteral("只看收藏（评分 > 0 或已进收藏夹）")));
         favOnlyAct->setCheckable(true);
         favOnlyAct->setChecked(m_shelf->favoriteOnlyFilter());
         connect(favOnlyAct, &QAction::triggered, this, [this](bool checked) {
@@ -1392,10 +1498,10 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
         });
         favMenu->addSeparator();
         if (folders.isEmpty()) {
-            QAction *none = favMenu->addAction(QStringLiteral("还没有收藏夹（可在书卡右键菜单新建）"));
+            QAction *none = favMenu->addAction(L10n::ui(QStringLiteral("还没有收藏夹（可在书卡右键菜单新建）")));
             none->setEnabled(false);
         } else {
-            QAction *allAct = favMenu->addAction(QStringLiteral("全部收藏夹"));
+            QAction *allAct = favMenu->addAction(L10n::ui(QStringLiteral("全部收藏夹")));
             allAct->setCheckable(true);
             allAct->setChecked(m_shelf->favoriteFolderFilter() == 0);
             connect(allAct, &QAction::triggered, this, [this] { m_shelf->setFavoriteFolderFilter(0); });
@@ -1420,7 +1526,7 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
     }
 
     menu.addSeparator();
-    QAction *clearAll = menu.addAction(QStringLiteral("清除其他筛选条件"));
+    QAction *clearAll = menu.addAction(L10n::ui(QStringLiteral("清除其他筛选条件")));
     clearAll->setEnabled(m_shelf->hasExtraFilters());
     connect(clearAll, &QAction::triggered, this, [this] {
         m_shelf->clearExtraFilters();
@@ -1432,7 +1538,7 @@ void AppShell::showFilterMenu(const QPoint &globalPos)
 void AppShell::showWantReadMenu(const QPoint &globalPos)
 {
     if (!m_database || !m_database->isOpen()) {
-        showToast(QStringLiteral("书库数据库未打开，无法添加待读"));
+        showToast(L10n::ui(QStringLiteral("书库数据库未打开，无法添加待读")));
         return;
     }
 
@@ -1445,7 +1551,7 @@ void AppShell::showWantReadMenu(const QPoint &globalPos)
     query.sort = ShelfQuery::Sort::TitleAsc;
     const QList<BookSummary> books = BookDao(*m_database).list(query, &error);
     if (!error.isEmpty()) {
-        showToast(QStringLiteral("读取书库失败：%1").arg(error), 6000);
+        showToast(L10n::ui(QStringLiteral("读取书库失败：%1")).arg(error), 6000);
         return;
     }
 
@@ -1470,20 +1576,20 @@ void AppShell::showWantReadMenu(const QPoint &globalPos)
         connect(act, &QAction::triggered, this, [this, bookId, title] {
             QString addError;
             if (!ReadingDao(*m_database).addToReadingList(bookId, &addError)) {
-                showToast(QStringLiteral("加入待读失败：%1").arg(addError), 6000);
+                showToast(L10n::ui(QStringLiteral("加入待读失败：%1")).arg(addError), 6000);
                 return;
             }
             m_reading->reload();
-            showToast(QStringLiteral("已加入待读：《%1》").arg(title));
+            showToast(L10n::ui(QStringLiteral("已加入待读：《%1》")).arg(title));
         });
         ++shown;
     }
     if (available == 0) {
-        QAction *none = menu.addAction(QStringLiteral("书库里的书都已经在待读清单里"));
+        QAction *none = menu.addAction(L10n::ui(QStringLiteral("书库里的书都已经在待读清单里")));
         none->setEnabled(false);
     } else if (available > shown) {
         menu.addSeparator();
-        QAction *more = menu.addAction(QStringLiteral("还有 %1 本未列出，可在简介页点「加入待读」").arg(available - shown));
+        QAction *more = menu.addAction(L10n::ui(QStringLiteral("还有 %1 本未列出，可在简介页点「加入待读」")).arg(available - shown));
         more->setEnabled(false);
     }
     menu.exec(globalPos);
@@ -1547,25 +1653,39 @@ void AppShell::scrollActiveByWheel(QWheelEvent *event)
 
 void AppShell::showOverflowMenu(const QPoint &globalPos)
 {
-    // 溢出菜单：第 5 步只占位，条目与快捷键按需求文档先列出来，具体动作后续接
     QMenu menu(this);
     Theme::polishMenu(&menu);
-    menu.setMinimumWidth(236);
-    struct Item { const char *text; const char *shortcut; bool enabled; };
-    const Item items[] = {
-        { "导入漫画 / 小说…",  "Ctrl+O",       false },
-        { "添加当前到待读",    "Alt+W",        false },
-        { "收藏…",             "Ctrl+D",       false },
-        { "隐私模式",          "Ctrl+Shift+P", false },
+    menu.setMinimumWidth(268);
+
+    auto addActionRow = [this, &menu](const QString &text, const QString &shortcut,
+                                      std::function<void()> action) {
+        const QString label = shortcut.isEmpty()
+                ? text
+                : QStringLiteral("%1    %2").arg(text, shortcut);
+        QAction *act = menu.addAction(label);
+        connect(act, &QAction::triggered, this, [action] { action(); });
+        return act;
     };
-    for (const Item &it : items) {
-        QAction *act = menu.addAction(QStringLiteral("%1    %2")
-                                      .arg(QString::fromUtf8(it.text), QString::fromLatin1(it.shortcut)));
-        act->setEnabled(it.enabled);
-    }
+
+    addActionRow(L10n::ui(QStringLiteral("导入漫画 / 小说…")), QStringLiteral("Ctrl+O"),
+                 [this] { triggerImportShortcut(); });
+    addActionRow(L10n::ui(QStringLiteral("添加当前到待读")), QStringLiteral("Alt+W"),
+                 [this] { triggerAddWantRead(); });
+    addActionRow(L10n::ui(QStringLiteral("收藏当前书籍")), QStringLiteral("Ctrl+D"),
+                 [this] { triggerFavoriteShortcut(); });
+    const bool privacyOn = m_settings && m_settings->privacyMode();
+    addActionRow(privacyOn ? L10n::ui(QStringLiteral("关闭隐私模式")) : L10n::ui(QStringLiteral("开启隐私模式")),
+                 QStringLiteral("Ctrl+Shift+P"), [this] { togglePrivacyShortcut(); });
+
     menu.addSeparator();
-    QAction *about = menu.addAction(QStringLiteral("关于墨卷（占位）"));
-    about->setEnabled(false);
+    addActionRow(L10n::ui(QStringLiteral("新手引导…")), QString(),
+                 [this] { HelpDialogs::showOnboarding(window(), m_settings); });
+    addActionRow(L10n::ui(QStringLiteral("快捷键一览…")), QString(),
+                 [this] { HelpDialogs::showShortcutHelp(window()); });
+    addActionRow(L10n::ui(QStringLiteral("关于墨卷")), QString(), [this] {
+        PaperDialog::information(window(), L10n::ui(QStringLiteral("关于墨卷")),
+                                 L10n::ui(QStringLiteral("墨卷 · 本地漫画与小说阅读器\n版本 0.1\n\n所有书籍、封面、进度与阅读记录都保存在本机书库。\n界面基于 Qt 6 Widgets。")));
+    });
     menu.exec(globalPos);
 }
 

@@ -28,6 +28,7 @@
 #include <QDialog>
 #include <QListWidget>
 #include <QMenu>
+#include "../L10n.h"
 namespace {
 
 // 从标题里识别集号（第 3 话 / Ch03 / Vol.2 / 末尾数字），用于合并时按集号排序
@@ -133,6 +134,8 @@ QString deriveMergedTitle(const QList<Book> &books)
 #include <QDialog>
 #include <QDir>
 #include <QEasingCurve>
+#include <QFocusEvent>
+#include <QKeyEvent>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -198,18 +201,18 @@ QString paperMenuStyle()
 
 QString typeText(BookType type)
 {
-    return type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+    return type == BookType::Novel ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"));
 }
 
 QString kindText(FileKind kind)
 {
     switch (kind) {
-    case FileKind::Folder: return QStringLiteral("文件夹");
+    case FileKind::Folder: return L10n::ui(QStringLiteral("文件夹"));
     case FileKind::Zip:    return QStringLiteral("ZIP");
     case FileKind::Cbz:    return QStringLiteral("CBZ");
     case FileKind::Txt:    return QStringLiteral("TXT");
     case FileKind::Epub:   return QStringLiteral("EPUB");
-    default:               return QStringLiteral("文件");
+    default:               return L10n::ui(QStringLiteral("文件"));
     }
 }
 
@@ -219,22 +222,22 @@ QString entryMetaText(const ShelfPage::ShelfEntry &entry)
     QStringList parts;
     if (book.type == BookType::Novel) {
         if (entry.summary.finished)
-            parts << QStringLiteral("小说 · 已读完");
+            parts << L10n::ui(QStringLiteral("小说 · 已读完"));
         else if (entry.summary.percent > 0.0)
-            parts << QStringLiteral("小说 · 已读 %1%").arg(qRound(entry.summary.percent));
+            parts << L10n::ui(QStringLiteral("小说 · 已读 %1%")).arg(qRound(entry.summary.percent));
         else
-            parts << QStringLiteral("小说 · 未读");
+            parts << L10n::ui(QStringLiteral("小说 · 未读"));
     } else {
         if (entry.fileCount > 1)
-            parts << QStringLiteral("%1 · 合集 %2 集").arg(kindText(entry.fileKind)).arg(entry.fileCount);
+            parts << L10n::ui(QStringLiteral("%1 · 合集 %2 集")).arg(kindText(entry.fileKind)).arg(entry.fileCount);
         else if (entry.pageCount > 0)
-            parts << QStringLiteral("%1 · %2 页").arg(kindText(entry.fileKind)).arg(entry.pageCount);
+            parts << L10n::ui(QStringLiteral("%1 · %2 页")).arg(kindText(entry.fileKind)).arg(entry.pageCount);
         else
             parts << kindText(entry.fileKind);
         if (entry.summary.finished)
-            parts << QStringLiteral("已读完");
+            parts << L10n::ui(QStringLiteral("已读完"));
         else if (entry.summary.percent > 0.0)
-            parts << QStringLiteral("已读 %1%").arg(qRound(entry.summary.percent));
+            parts << L10n::ui(QStringLiteral("已读 %1%")).arg(qRound(entry.summary.percent));
     }
     if (book.favoriteLevel > 0)
         parts << QStringLiteral("★ %1").arg(book.favoriteLevel);
@@ -285,7 +288,7 @@ QWidget *makeCoverTile(const ShelfPage::ShelfEntry &entry, QWidget *parent)
     auto *top = new QHBoxLayout;
     top->setSpacing(4);
     if (entry.summary.finished) {
-        auto *done = new QLabel(QStringLiteral("已读完"), overlay);
+        auto *done = new QLabel(L10n::ui(QStringLiteral("已读完")), overlay);
         Theme::setStyle(done, QStringLiteral(
             "background: rgba(251,250,246,0.94); color: #6d4a2a; border-radius: 8px;"
             "padding: 1px 7px; font-size: 11px; font-weight: 600;"));
@@ -444,6 +447,7 @@ public:
     {
         setObjectName(QStringLiteral("ShelfCard"));
         setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::StrongFocus);   // 第 21 步：支持键盘 Tab / 方向键导航与可见焦点框
         setCursor(Qt::PointingHandCursor);
         m_checkDot = new QLabel(this);
         m_checkDot->setAlignment(Qt::AlignCenter);
@@ -509,6 +513,53 @@ protected:
         QFrame::leaveEvent(event);
     }
 
+    void focusOutEvent(QFocusEvent *event) override
+    {
+        QFrame::focusOutEvent(event);
+        update();
+        if (QWidget *p = parentWidget())
+            p->update();
+    }
+
+    void focusInEvent(QFocusEvent *event) override
+    {
+        QFrame::focusInEvent(event);
+        update();
+        if (QWidget *p = parentWidget())
+            p->update();
+    }
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        const int key = event->key();
+        if (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space) {
+            if (m_checkable)
+                emit toggled(m_bookId);
+            else
+                emit activated(m_bookId);
+            event->accept();
+            return;
+        }
+        if (key == Qt::Key_Menu || (key == Qt::Key_F10 && (event->modifiers() & Qt::ShiftModifier))) {
+            emit menuRequested(m_bookId, mapToGlobal(QPoint(width() / 2, height() / 2)));
+            event->accept();
+            return;
+        }
+        if (key == Qt::Key_Left || key == Qt::Key_Right
+                || key == Qt::Key_Up || key == Qt::Key_Down) {
+            moveFocusByDirection(key);
+            event->accept();
+            return;
+        }
+        QFrame::keyPressEvent(event);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        setFocus(Qt::MouseFocusReason);
+        QFrame::mousePressEvent(event);
+    }
+
     void paintEvent(QPaintEvent *event) override
     {
         Q_UNUSED(event)
@@ -516,18 +567,24 @@ protected:
         // 子控件留透明洞时局部重绘会把桌面漏出来（悬停时卡片右缘会出现 1px 黑线）。
         QPainter p(this);
         p.fillRect(rect(), Theme::paper());
-        if (!m_hovered && !(m_checkable && m_checked))
+        if (!m_hovered && !hasFocus() && !(m_checkable && m_checked))
             return;
         p.setRenderHint(QPainter::Antialiasing, true);
         if (m_checkable && m_checked) {
             // 选中态：淡赭石底 + 描边，和主题的菜单选中色一致
-            p.setPen(QPen(QColor(0x9a, 0x5f, 0x2f, 150), 1));
-            p.setBrush(QColor(0x9a, 0x5f, 0x2f, 22));
+            p.setPen(QPen(Theme::withAlpha(Theme::accent(), 165), 1));
+            p.setBrush(Theme::withAlpha(Theme::accent(), 24));
             p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
-        } else {
+        } else if (m_hovered) {
             p.setPen(Qt::NoPen);
-            p.setBrush(QColor(28, 26, 21, 10));
+            p.setBrush(Theme::highContrastEnabled() ? Theme::wash() : QColor(28, 26, 21, 10));
             p.drawRoundedRect(rect(), 8, 8);
+        }
+        if (hasFocus()) {
+            // 键盘焦点：2px 强调色外框，方向键在卡片间移动时始终能看清当前卡片
+            p.setPen(QPen(Theme::accent(), 2));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 8, 8);
         }
     }
 
@@ -553,6 +610,45 @@ protected:
     }
 
 private:
+    void moveFocusByDirection(int key)
+    {
+        QWidget *host = parentWidget();
+        if (!host)
+            return;
+        const QList<BookCard *> cards = host->findChildren<BookCard *>(QString(), Qt::FindDirectChildrenOnly);
+        if (cards.size() <= 1)
+            return;
+        const QPoint myCenter = mapTo(host, rect().center());
+        BookCard *best = nullptr;
+        qreal bestScore = 1e12;
+        for (BookCard *c : cards) {
+            if (c == this)
+                continue;
+            const QPoint center = c->mapTo(host, c->rect().center());
+            const int dx = center.x() - myCenter.x();
+            const int dy = center.y() - myCenter.y();
+            if (key == Qt::Key_Left && dx > -4) continue;
+            if (key == Qt::Key_Right && dx < 4) continue;
+            if (key == Qt::Key_Up && dy > -4) continue;
+            if (key == Qt::Key_Down && dy < 4) continue;
+            const qreal primary = (key == Qt::Key_Left || key == Qt::Key_Right) ? qAbs(dx) : qAbs(dy);
+            const qreal secondary = (key == Qt::Key_Left || key == Qt::Key_Right) ? qAbs(dy) : qAbs(dx);
+            const qreal score = primary + secondary * 2.2;
+            if (score < bestScore) {
+                bestScore = score;
+                best = c;
+            }
+        }
+        if (!best)
+            return;
+        QScrollArea *area = nullptr;
+        for (QWidget *w = parentWidget(); w && !area; w = w->parentWidget())
+            area = qobject_cast<QScrollArea *>(w);
+        if (area)
+            area->ensureWidgetVisible(best, 36, 72);
+        best->setFocus(Qt::OtherFocusReason);
+    }
+
     void positionCheckDot()
     {
         if (m_checkDot)
@@ -635,10 +731,10 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
 
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
-    auto *title = new QLabel(QStringLiteral("书架"), inner);
+    auto *title = new QLabel(L10n::ui(QStringLiteral("书架")), inner);
     title->setObjectName(QStringLiteral("PageTitle"));
     titleCol->addWidget(title);
-    m_subLabel = new QLabel(QStringLiteral("本地漫画与小说"), inner);
+    m_subLabel = new QLabel(L10n::ui(QStringLiteral("本地漫画与小说")), inner);
     m_subLabel->setObjectName(QStringLiteral("PageSub"));
     titleCol->addWidget(m_subLabel);
     header->addLayout(titleCol);
@@ -650,8 +746,8 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     chipLay->setSpacing(2);
     struct ChipDef { QString label; BookType type; };
     const QList<ChipDef> chipDefs = {
-        { QStringLiteral("漫画"), BookType::Comic },
-        { QStringLiteral("小说"), BookType::Novel },
+        { L10n::ui(QStringLiteral("漫画")), BookType::Comic },
+        { L10n::ui(QStringLiteral("小说")), BookType::Novel },
     };
     for (const ChipDef &def : chipDefs) {
         auto *chip = new QPushButton(def.label, chips);
@@ -705,10 +801,10 @@ void ShelfPage::buildBatchBar(QWidget *parent)
     bl->setContentsMargins(14, 8, 14, 8);
     bl->setSpacing(8);
 
-    m_batchCountLabel = new QLabel(QStringLiteral("已选 0 本"), m_batchBar);
+    m_batchCountLabel = new QLabel(L10n::ui(QStringLiteral("已选 0 本")), m_batchBar);
     Theme::setStyle(m_batchCountLabel, QStringLiteral("color: #865127; font-size: 12px; font-weight: 600;"));
     bl->addWidget(m_batchCountLabel);
-    m_batchHintLabel = new QLabel(QStringLiteral("点卡片勾选，可多选"), m_batchBar);
+    m_batchHintLabel = new QLabel(L10n::ui(QStringLiteral("点卡片勾选，可多选")), m_batchBar);
     m_batchHintLabel->setObjectName(QStringLiteral("SectionHint"));
     bl->addWidget(m_batchHintLabel);
     bl->addStretch(1);
@@ -724,27 +820,27 @@ void ShelfPage::buildBatchBar(QWidget *parent)
         return btn;
     };
 
-    QPushButton *selectAllBtn = makeBtn(QStringLiteral("全选"), QStringLiteral("勾选当前列表里的全部书"));
-    QPushButton *clearBtn = makeBtn(QStringLiteral("清空"), QStringLiteral("取消全部勾选"));
+    QPushButton *selectAllBtn = makeBtn(L10n::ui(QStringLiteral("全选")), L10n::ui(QStringLiteral("勾选当前列表里的全部书")));
+    QPushButton *clearBtn = makeBtn(L10n::ui(QStringLiteral("清空")), L10n::ui(QStringLiteral("取消全部勾选")));
     connect(selectAllBtn, &QPushButton::clicked, this, &ShelfPage::selectAllBatch);
     connect(clearBtn, &QPushButton::clicked, this, &ShelfPage::clearBatchSelection);
     m_batchSelectButtons = { selectAllBtn, clearBtn };
 
     // 批量编辑（书架分组）：把勾选的书批量加入收藏夹 / 手动分类
-    QPushButton *favBtn = makeBtn(QStringLiteral("加入收藏夹"), QStringLiteral("把勾选的书加入同一个收藏夹"));
+    QPushButton *favBtn = makeBtn(L10n::ui(QStringLiteral("加入收藏夹")), L10n::ui(QStringLiteral("把勾选的书加入同一个收藏夹")));
     connect(favBtn, &QPushButton::clicked, this, &ShelfPage::addSelectedToFavoriteFolder);
-    QPushButton *catBtn = makeBtn(QStringLiteral("加入分类"), QStringLiteral("把勾选的书加入同一个手动分类"));
+    QPushButton *catBtn = makeBtn(L10n::ui(QStringLiteral("加入分类")), L10n::ui(QStringLiteral("把勾选的书加入同一个手动分类")));
     connect(catBtn, &QPushButton::clicked, this, &ShelfPage::addSelectedToCategory);
     m_batchEditButtons = { favBtn, catBtn };
 
     // 分集管理：合并多本漫画为分集，或把一本多集漫画里的部分分集拆成独立书籍
-    QPushButton *mergeBtn = makeBtn(QStringLiteral("合并为分集"), QStringLiteral("把勾选的漫画合并成一本多分集漫画"));
+    QPushButton *mergeBtn = makeBtn(L10n::ui(QStringLiteral("合并为分集")), L10n::ui(QStringLiteral("把勾选的漫画合并成一本多分集漫画")));
     connect(mergeBtn, &QPushButton::clicked, this, &ShelfPage::mergeSelectedEpisodes);
-    QPushButton *splitBtn = makeBtn(QStringLiteral("拆分分集"), QStringLiteral("只勾一本多集漫画，把其中部分分集拆出为独立书籍"));
+    QPushButton *splitBtn = makeBtn(L10n::ui(QStringLiteral("拆分分集")), L10n::ui(QStringLiteral("只勾一本多集漫画，把其中部分分集拆出为独立书籍")));
     connect(splitBtn, &QPushButton::clicked, this, &ShelfPage::splitSelectedEpisodes);
     m_episodeManageButtons = { mergeBtn, splitBtn };
 
-    QPushButton *doneBtn = makeBtn(QStringLiteral("完成"), QStringLiteral("退出当前管理"));
+    QPushButton *doneBtn = makeBtn(L10n::ui(QStringLiteral("完成")), L10n::ui(QStringLiteral("退出当前管理")));
     doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     connect(doneBtn, &QPushButton::clicked, this, [this] { setActionMode(false, false); });
 
@@ -820,13 +916,13 @@ void ShelfPage::refreshBatchBar()
 {
     if (!m_batchBar || !m_batchCountLabel)
         return;
-    m_batchCountLabel->setText((m_episodeMode ? QStringLiteral("分集管理 · 已选 %1 本")
-                                              : QStringLiteral("批量编辑 · 已选 %1 本"))
+    m_batchCountLabel->setText((m_episodeMode ? L10n::ui(QStringLiteral("分集管理 · 已选 %1 本"))
+                                              : L10n::ui(QStringLiteral("批量编辑 · 已选 %1 本")))
                                    .arg(m_batchSelected.size()));
     if (m_batchHintLabel) {
         m_batchHintLabel->setText(m_episodeMode
-                ? QStringLiteral("勾选多本漫画可合并；只勾一本多集漫画可拆分")
-                : QStringLiteral("勾选要统一整理的书，可批量加入收藏夹或分类"));
+                ? L10n::ui(QStringLiteral("勾选多本漫画可合并；只勾一本多集漫画可拆分"))
+                : L10n::ui(QStringLiteral("勾选要统一整理的书，可批量加入收藏夹或分类")));
     }
     const bool hasSelection = !m_batchSelected.isEmpty();
     for (QPushButton *btn : m_batchEditButtons)
@@ -998,7 +1094,7 @@ void ShelfPage::buildSidebarShell()
     auto *head = new QHBoxLayout;
     head->setContentsMargins(0, 0, 0, 0);
     head->setSpacing(4);
-    auto *title = new QLabel(QStringLiteral("书架导航"), m_sidebarExpanded);
+    auto *title = new QLabel(L10n::ui(QStringLiteral("书架导航")), m_sidebarExpanded);
     Theme::setStyle(title, QStringLiteral(
         "color: #8c8578; font-size: 11px; font-weight: 600; background: transparent; padding-left: 4px;"));
     head->addWidget(title);
@@ -1008,7 +1104,7 @@ void ShelfPage::buildSidebarShell()
     collapseBtn->setFixedSize(22, 22);
     collapseBtn->setCursor(Qt::PointingHandCursor);
     collapseBtn->setFocusPolicy(Qt::NoFocus);
-    collapseBtn->setToolTip(QStringLiteral("收起成竖条"));
+    collapseBtn->setToolTip(L10n::ui(QStringLiteral("收起成竖条")));
     Theme::setStyle(collapseBtn, QStringLiteral(
         "QPushButton#ShelfNavAdd { border: 1px solid #e1dcd0; background: #fbfaf6; color: #6b6458;"
         " border-radius: 6px; font-size: 13px; padding: 0; }"
@@ -1114,7 +1210,7 @@ void ShelfPage::refreshCollapsedBar()
     expand->setFixedSize(22, 22);
     expand->setCursor(Qt::PointingHandCursor);
     expand->setFocusPolicy(Qt::NoFocus);
-    expand->setToolTip(QStringLiteral("展开书架导航"));
+    expand->setToolTip(L10n::ui(QStringLiteral("展开书架导航")));
     Theme::setStyle(expand, QStringLiteral(
         "QPushButton#ShelfNavAdd { border: 1px solid #e1dcd0; background: #fbfaf6; color: #6b6458;"
         " border-radius: 6px; font-size: 13px; padding: 0; }"
@@ -1124,28 +1220,28 @@ void ShelfPage::refreshCollapsedBar()
     m_collapsedLayout->addWidget(top, 0, Qt::AlignHCenter);
 
     const bool noPlace = !m_favoriteOnly && m_favoriteFolderFilter == 0 && m_categoryFilter == 0;
-    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("默"), QStringLiteral("默认浏览（清除收藏夹 / 分类 / 阅读状态筛选）"), noPlace && m_readState == ShelfQuery::ReadState::Any, [this] {
+    m_collapsedLayout->addWidget(makeCompact(L10n::ui(QStringLiteral("默")), L10n::ui(QStringLiteral("默认浏览（清除收藏夹 / 分类 / 阅读状态筛选）")), noPlace && m_readState == ShelfQuery::ReadState::Any, [this] {
         m_favoriteOnly = false;
         m_favoriteFolderFilter = 0;
         m_categoryFilter = 0;
         m_readState = ShelfQuery::ReadState::Any;
         reloadKeepingScroll();
     }));
-    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("★"), QStringLiteral("只看收藏"), m_favoriteOnly && noPlace, [this] {
+    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("★"), L10n::ui(QStringLiteral("只看收藏")), m_favoriteOnly && noPlace, [this] {
         m_favoriteOnly = !(m_favoriteOnly && m_favoriteFolderFilter == 0 && m_categoryFilter == 0);
         m_favoriteFolderFilter = 0;
         m_categoryFilter = 0;
         reloadKeepingScroll();
     }));
-    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("未"), QStringLiteral("未读"), m_readState == ShelfQuery::ReadState::Unread, [this] {
+    m_collapsedLayout->addWidget(makeCompact(L10n::ui(QStringLiteral("未")), L10n::ui(QStringLiteral("未读")), m_readState == ShelfQuery::ReadState::Unread, [this] {
         m_readState = (m_readState == ShelfQuery::ReadState::Unread) ? ShelfQuery::ReadState::Any : ShelfQuery::ReadState::Unread;
         reloadKeepingScroll();
     }));
-    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("读"), QStringLiteral("在读"), m_readState == ShelfQuery::ReadState::Reading, [this] {
+    m_collapsedLayout->addWidget(makeCompact(L10n::ui(QStringLiteral("读")), L10n::ui(QStringLiteral("在读")), m_readState == ShelfQuery::ReadState::Reading, [this] {
         m_readState = (m_readState == ShelfQuery::ReadState::Reading) ? ShelfQuery::ReadState::Any : ShelfQuery::ReadState::Reading;
         reloadKeepingScroll();
     }));
-    m_collapsedLayout->addWidget(makeCompact(QStringLiteral("完"), QStringLiteral("已读完"), m_readState == ShelfQuery::ReadState::Finished, [this] {
+    m_collapsedLayout->addWidget(makeCompact(L10n::ui(QStringLiteral("完")), L10n::ui(QStringLiteral("已读完")), m_readState == ShelfQuery::ReadState::Finished, [this] {
         m_readState = (m_readState == ShelfQuery::ReadState::Finished) ? ShelfQuery::ReadState::Any : ShelfQuery::ReadState::Finished;
         reloadKeepingScroll();
     }));
@@ -1247,11 +1343,11 @@ void ShelfPage::refreshSidebar()
 
     // ---- 1. 浏览 ----
     auto quick = makeSection(m_sidebarExpanded);
-    addHeader(quick.first, quick.second, QStringLiteral("浏览"), QString(), nullptr);
+    addHeader(quick.first, quick.second, L10n::ui(QStringLiteral("浏览")), QString(), nullptr);
     {
-        auto *allBtn = makeItem(quick.first, QStringLiteral("默认浏览"),
+        auto *allBtn = makeItem(quick.first, L10n::ui(QStringLiteral("默认浏览")),
                                 noPlaceFilter && m_readState == ShelfQuery::ReadState::Any,
-                                QStringLiteral("清除收藏夹 / 分类 / 阅读状态筛选（当前漫画 / 小说分栏不变）"));
+                                L10n::ui(QStringLiteral("清除收藏夹 / 分类 / 阅读状态筛选（当前漫画 / 小说分栏不变）")));
         connect(allBtn, &QPushButton::clicked, this, [this] {
             m_favoriteOnly = false;
             m_favoriteFolderFilter = 0;
@@ -1261,8 +1357,8 @@ void ShelfPage::refreshSidebar()
         });
         quick.second->addWidget(allBtn);
 
-        auto *favAll = makeItem(quick.first, QStringLiteral("★  只看收藏"), m_favoriteOnly && noPlaceFilter,
-                                QStringLiteral("评分 > 0 或已加入任意收藏夹的书"));
+        auto *favAll = makeItem(quick.first, L10n::ui(QStringLiteral("★  只看收藏")), m_favoriteOnly && noPlaceFilter,
+                                L10n::ui(QStringLiteral("评分 > 0 或已加入任意收藏夹的书")));
         connect(favAll, &QPushButton::clicked, this, [this] {
             m_favoriteOnly = !(m_favoriteOnly && m_favoriteFolderFilter == 0 && m_categoryFilter == 0);
             m_favoriteFolderFilter = 0;
@@ -1274,17 +1370,17 @@ void ShelfPage::refreshSidebar()
 
     // ---- 2. 阅读状态 ----
     auto stateSec = makeSection(m_sidebarExpanded);
-    addHeader(stateSec.first, stateSec.second, QStringLiteral("阅读状态"), QString(), nullptr);
+    addHeader(stateSec.first, stateSec.second, L10n::ui(QStringLiteral("阅读状态")), QString(), nullptr);
     {
         struct StateDef { QString label; ShelfQuery::ReadState state; };
         const QList<StateDef> states = {
-            { QStringLiteral("未读"), ShelfQuery::ReadState::Unread },
-            { QStringLiteral("在读"), ShelfQuery::ReadState::Reading },
-            { QStringLiteral("已读完"), ShelfQuery::ReadState::Finished },
+            { L10n::ui(QStringLiteral("未读")), ShelfQuery::ReadState::Unread },
+            { L10n::ui(QStringLiteral("在读")), ShelfQuery::ReadState::Reading },
+            { L10n::ui(QStringLiteral("已读完")), ShelfQuery::ReadState::Finished },
         };
         for (const StateDef &def : states) {
             QPushButton *btn = makeItem(stateSec.first, def.label, m_readState == def.state,
-                                        QStringLiteral("按阅读状态筛选（再点一次取消）"));
+                                        L10n::ui(QStringLiteral("按阅读状态筛选（再点一次取消）")));
             connect(btn, &QPushButton::clicked, this, [this, state = def.state] {
                 m_readState = (m_readState == state) ? ShelfQuery::ReadState::Any : state;
                 reloadKeepingScroll();
@@ -1295,17 +1391,17 @@ void ShelfPage::refreshSidebar()
 
     // ---- 2.5 动态分类：按收藏级别 / 书籍实际使用的标签自动归类（类型改由页头「漫画 / 小说」分栏） ----
     auto dynSec = makeSection(m_sidebarExpanded);
-    addHeader(dynSec.first, dynSec.second, QStringLiteral("动态分类"), QString(), nullptr);
+    addHeader(dynSec.first, dynSec.second, L10n::ui(QStringLiteral("动态分类")), QString(), nullptr);
     {
         struct FavDef { QString label; int level; };
         const QList<FavDef> favDefs = {
-            { QStringLiteral("★5 收藏"), 5 },
-            { QStringLiteral("★4 以上"), 4 },
-            { QStringLiteral("★3 以上"), 3 },
+            { L10n::ui(QStringLiteral("★5 收藏")), 5 },
+            { L10n::ui(QStringLiteral("★4 以上")), 4 },
+            { L10n::ui(QStringLiteral("★3 以上")), 3 },
         };
         for (const FavDef &def : favDefs) {
             QPushButton *btn = makeItem(dynSec.first, def.label, m_minFavoriteLevel == def.level,
-                                        QStringLiteral("按收藏评分自动归类（再点一次取消）"));
+                                        L10n::ui(QStringLiteral("按收藏评分自动归类（再点一次取消）")));
             connect(btn, &QPushButton::clicked, this, [this, level = def.level] {
                 m_minFavoriteLevel = (m_minFavoriteLevel == level) ? 0 : level;
                 reloadKeepingScroll();
@@ -1322,9 +1418,9 @@ void ShelfPage::refreshSidebar()
                 while (tq.next()) {
                     const qint64 tid = tq.value(0).toLongLong();
                     const QString name = tq.value(1).toString();
-                    QPushButton *btn = makeItem(dynSec.first, QStringLiteral("标签 · %1").arg(name),
+                    QPushButton *btn = makeItem(dynSec.first, L10n::ui(QStringLiteral("标签 · %1")).arg(name),
                                                 m_tagFilter.contains(tid),
-                                                QStringLiteral("按标签筛选（可与其它标签组合 AND / OR）"));
+                                                L10n::ui(QStringLiteral("按标签筛选（可与其它标签组合 AND / OR）")));
                     connect(btn, &QPushButton::clicked, this, [this, tid] { toggleTagFilter(tid); });
                     dynSec.second->addWidget(btn);
                 }
@@ -1334,27 +1430,27 @@ void ShelfPage::refreshSidebar()
 
     // ---- 3. 收藏夹 ----
     auto favSec = makeSection(m_sidebarExpanded);
-    addHeader(favSec.first, favSec.second, QStringLiteral("收藏夹"), QStringLiteral("新建顶层收藏夹"), [this] {
+    addHeader(favSec.first, favSec.second, L10n::ui(QStringLiteral("收藏夹")), L10n::ui(QStringLiteral("新建顶层收藏夹")), [this] {
         if (!m_database || !m_database->isOpen())
             return;
         bool ok = false;
-        const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建收藏夹")), L10n::ui(QStringLiteral("收藏夹名称：")), &ok);
         if (!ok || name.trimmed().isEmpty())
             return;
         QString error;
         const qint64 id = OrganizationDao(*m_database).createFavoriteFolder(name.trimmed(), 0, 0, &error);
         if (id <= 0) {
-            emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建收藏夹失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(QStringLiteral("已新建收藏夹「%1」").arg(name.trimmed()));
+        emit messageRequested(L10n::ui(QStringLiteral("已新建收藏夹「%1」")).arg(name.trimmed()));
         refreshSidebar();
     });
     if (dbOpen) {
         OrganizationDao org(*m_database);
         const QList<FavoriteFolder> folders = org.listFavoriteFolders();
         if (folders.isEmpty()) {
-            auto *hint = new QLabel(QStringLiteral("还没有收藏夹，点右上角 ＋ 新建"), favSec.first);
+            auto *hint = new QLabel(L10n::ui(QStringLiteral("还没有收藏夹，点右上角 ＋ 新建")), favSec.first);
             hint->setWordWrap(true);
             Theme::setStyle(hint, QStringLiteral(
                 "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
@@ -1366,7 +1462,7 @@ void ShelfPage::refreshSidebar()
                         continue;
                     QPushButton *btn = makeItem(favSec.first, QString(depth * 2, QChar(0x3000)) + f.name,
                                                 m_favoriteFolderFilter == f.id,
-                                                QStringLiteral("左键筛选该收藏夹；右键可新建子收藏夹或删除"));
+                                                L10n::ui(QStringLiteral("左键筛选该收藏夹；右键可新建子收藏夹或删除")));
                     connect(btn, &QPushButton::clicked, this, [this, id = f.id] {
                         m_favoriteFolderFilter = (m_favoriteFolderFilter == id) ? 0 : id;
                         m_favoriteOnly = false;
@@ -1379,37 +1475,37 @@ void ShelfPage::refreshSidebar()
                             return;
                         QMenu menu(this);
                         Theme::polishMenu(&menu);
-                        QAction *newSub = menu.addAction(QStringLiteral("新建子收藏夹…"));
-                        QAction *del = menu.addAction(QStringLiteral("删除收藏夹…"));
+                        QAction *newSub = menu.addAction(L10n::ui(QStringLiteral("新建子收藏夹…")));
+                        QAction *del = menu.addAction(L10n::ui(QStringLiteral("删除收藏夹…")));
                         QAction *chosen = menu.exec(btn->mapToGlobal(pos));
                         OrganizationDao dao(*m_database);
                         if (chosen == newSub) {
                             bool ok = false;
-                            const QString name = promptText(this, QStringLiteral("新建子收藏夹"),
-                                                            QStringLiteral("在「%1」下新建子收藏夹：").arg(f.name), &ok);
+                            const QString name = promptText(this, L10n::ui(QStringLiteral("新建子收藏夹")),
+                                                            L10n::ui(QStringLiteral("在「%1」下新建子收藏夹：")).arg(f.name), &ok);
                             if (!ok || name.trimmed().isEmpty())
                                 return;
                             QString error;
                             if (dao.createFavoriteFolder(name.trimmed(), f.id, 0, &error) <= 0) {
-                                emit messageRequested(QStringLiteral("新建子收藏夹失败：%1").arg(error));
+                                emit messageRequested(L10n::ui(QStringLiteral("新建子收藏夹失败：%1")).arg(error));
                                 return;
                             }
-                            emit messageRequested(QStringLiteral("已新建子收藏夹「%1」").arg(name.trimmed()));
+                            emit messageRequested(L10n::ui(QStringLiteral("已新建子收藏夹「%1」")).arg(name.trimmed()));
                             refreshSidebar();
                         } else if (chosen == del) {
-                            if (!confirmPaper(this, QStringLiteral("删除收藏夹"),
-                                              QStringLiteral("要删除收藏夹「%1」吗？").arg(f.name),
-                                              QStringLiteral("收藏夹里的书不会被删除，只是不再属于这个收藏夹；子收藏夹会一起删除。"),
-                                              QStringLiteral("删除")))
+                            if (!confirmPaper(this, L10n::ui(QStringLiteral("删除收藏夹")),
+                                              L10n::ui(QStringLiteral("要删除收藏夹「%1」吗？")).arg(f.name),
+                                              L10n::ui(QStringLiteral("收藏夹里的书不会被删除，只是不再属于这个收藏夹；子收藏夹会一起删除。")),
+                                              L10n::ui(QStringLiteral("删除"))))
                                 return;
                             QString error;
                             if (!dao.deleteFavoriteFolder(f.id, &error)) {
-                                emit messageRequested(QStringLiteral("删除收藏夹失败：%1").arg(error));
+                                emit messageRequested(L10n::ui(QStringLiteral("删除收藏夹失败：%1")).arg(error));
                                 return;
                             }
                             if (m_favoriteFolderFilter == f.id)
                                 m_favoriteFolderFilter = 0;
-                            emit messageRequested(QStringLiteral("已删除收藏夹「%1」").arg(f.name));
+                            emit messageRequested(L10n::ui(QStringLiteral("已删除收藏夹「%1」")).arg(f.name));
                             reloadKeepingScroll();
                         }
                     });
@@ -1423,27 +1519,27 @@ void ShelfPage::refreshSidebar()
 
     // ---- 4. 手动分类 ----
     auto catSec = makeSection(m_sidebarExpanded);
-    addHeader(catSec.first, catSec.second, QStringLiteral("手动分类"), QStringLiteral("新建顶层分类"), [this] {
+    addHeader(catSec.first, catSec.second, L10n::ui(QStringLiteral("手动分类")), L10n::ui(QStringLiteral("新建顶层分类")), [this] {
         if (!m_database || !m_database->isOpen())
             return;
         bool ok = false;
-        const QString name = promptText(this, QStringLiteral("新建分类"), QStringLiteral("分类名称："), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建分类")), L10n::ui(QStringLiteral("分类名称：")), &ok);
         if (!ok || name.trimmed().isEmpty())
             return;
         QString error;
         const qint64 id = OrganizationDao(*m_database).createCategory(name.trimmed(), 0, 0, &error);
         if (id <= 0) {
-            emit messageRequested(QStringLiteral("新建分类失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建分类失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(QStringLiteral("已新建分类「%1」").arg(name.trimmed()));
+        emit messageRequested(L10n::ui(QStringLiteral("已新建分类「%1」")).arg(name.trimmed()));
         refreshSidebar();
     });
     if (dbOpen) {
         OrganizationDao org(*m_database);
         const QList<Category> cats = org.listCategories();
         if (cats.isEmpty()) {
-            auto *hint = new QLabel(QStringLiteral("还没有分类，点右上角 ＋ 新建"), catSec.first);
+            auto *hint = new QLabel(L10n::ui(QStringLiteral("还没有分类，点右上角 ＋ 新建")), catSec.first);
             hint->setWordWrap(true);
             Theme::setStyle(hint, QStringLiteral(
                 "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
@@ -1455,7 +1551,7 @@ void ShelfPage::refreshSidebar()
                         continue;
                     QPushButton *btn = makeItem(catSec.first, QString(depth * 2, QChar(0x3000)) + c.name,
                                                 m_categoryFilter == c.id,
-                                                QStringLiteral("左键筛选该分类；右键可新建子分类或删除"));
+                                                L10n::ui(QStringLiteral("左键筛选该分类；右键可新建子分类或删除")));
                     connect(btn, &QPushButton::clicked, this, [this, id = c.id] {
                         m_categoryFilter = (m_categoryFilter == id) ? 0 : id;
                         m_favoriteOnly = false;
@@ -1468,37 +1564,37 @@ void ShelfPage::refreshSidebar()
                             return;
                         QMenu menu(this);
                         Theme::polishMenu(&menu);
-                        QAction *newSub = menu.addAction(QStringLiteral("新建子分类…"));
-                        QAction *del = menu.addAction(QStringLiteral("删除分类…"));
+                        QAction *newSub = menu.addAction(L10n::ui(QStringLiteral("新建子分类…")));
+                        QAction *del = menu.addAction(L10n::ui(QStringLiteral("删除分类…")));
                         QAction *chosen = menu.exec(btn->mapToGlobal(pos));
                         OrganizationDao dao(*m_database);
                         if (chosen == newSub) {
                             bool ok = false;
-                            const QString name = promptText(this, QStringLiteral("新建子分类"),
-                                                            QStringLiteral("在「%1」下新建子分类：").arg(c.name), &ok);
+                            const QString name = promptText(this, L10n::ui(QStringLiteral("新建子分类")),
+                                                            L10n::ui(QStringLiteral("在「%1」下新建子分类：")).arg(c.name), &ok);
                             if (!ok || name.trimmed().isEmpty())
                                 return;
                             QString error;
                             if (dao.createCategory(name.trimmed(), c.id, 0, &error) <= 0) {
-                                emit messageRequested(QStringLiteral("新建子分类失败：%1").arg(error));
+                                emit messageRequested(L10n::ui(QStringLiteral("新建子分类失败：%1")).arg(error));
                                 return;
                             }
-                            emit messageRequested(QStringLiteral("已新建子分类「%1」").arg(name.trimmed()));
+                            emit messageRequested(L10n::ui(QStringLiteral("已新建子分类「%1」")).arg(name.trimmed()));
                             refreshSidebar();
                         } else if (chosen == del) {
-                            if (!confirmPaper(this, QStringLiteral("删除分类"),
-                                              QStringLiteral("要删除分类「%1」吗？").arg(c.name),
-                                              QStringLiteral("分类里的书不会被删除，只是不再属于这个分类；子分类会一起删除。"),
-                                              QStringLiteral("删除")))
+                            if (!confirmPaper(this, L10n::ui(QStringLiteral("删除分类")),
+                                              L10n::ui(QStringLiteral("要删除分类「%1」吗？")).arg(c.name),
+                                              L10n::ui(QStringLiteral("分类里的书不会被删除，只是不再属于这个分类；子分类会一起删除。")),
+                                              L10n::ui(QStringLiteral("删除"))))
                                 return;
                             QString error;
                             if (!dao.deleteCategory(c.id, &error)) {
-                                emit messageRequested(QStringLiteral("删除分类失败：%1").arg(error));
+                                emit messageRequested(L10n::ui(QStringLiteral("删除分类失败：%1")).arg(error));
                                 return;
                             }
                             if (m_categoryFilter == c.id)
                                 m_categoryFilter = 0;
-                            emit messageRequested(QStringLiteral("已删除分类「%1」").arg(c.name));
+                            emit messageRequested(L10n::ui(QStringLiteral("已删除分类「%1」")).arg(c.name));
                             reloadKeepingScroll();
                         }
                     });
@@ -1531,12 +1627,42 @@ void ShelfPage::setSearchText(const QString &text)
     reload();
 }
 
+bool ShelfPage::addCurrentToReadingList()
+{
+    if (!m_database || !m_database->isOpen() || m_entries.isEmpty()) {
+        emit messageRequested(L10n::ui(QStringLiteral("当前书架没有可加入待读的书籍")));
+        return false;
+    }
+    qint64 bookId = 0;
+    if (auto *focused = qobject_cast<BookCard *>(QApplication::focusWidget())) {
+        if (findEntry(focused->bookId()))
+            bookId = focused->bookId();
+    }
+    if (bookId <= 0)
+        bookId = m_entries.first().summary.book.id;
+    const ShelfEntry *entry = findEntry(bookId);
+    const QString title = entry ? entry->summary.book.title : QString();
+    ReadingDao reading(*m_database);
+    if (reading.isInReadingList(bookId)) {
+        emit messageRequested(L10n::ui(QStringLiteral("《%1》已经在待读清单里了")).arg(title));
+        return true;
+    }
+    QString error;
+    if (!reading.addToReadingList(bookId, &error)) {
+        emit messageRequested(L10n::ui(QStringLiteral("加入待读失败：%1")).arg(error));
+        return false;
+    }
+    emit messageRequested(L10n::ui(QStringLiteral("已加入待读清单：《%1》")).arg(title));
+    emit contentChanged();
+    return true;
+}
+
 QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
 {
     QList<ShelfEntry> entries;
     if (!m_database || !m_database->isOpen()) {
         if (error)
-            *error = QStringLiteral("书库数据库未打开");
+            *error = L10n::ui(QStringLiteral("书库数据库未打开"));
         return entries;
     }
 
@@ -1608,8 +1734,8 @@ void ShelfPage::reload()
     refreshBatchBar();
 
     if (!m_database || !m_database->isOpen()) {
-        m_subLabel->setText(QStringLiteral("书库未打开"));
-        m_cardsLayout->addWidget(buildEmptyState(0, true, QStringLiteral("书库数据库未打开，无法读取书架"), m_cardsHost));
+        m_subLabel->setText(L10n::ui(QStringLiteral("书库未打开")));
+        m_cardsLayout->addWidget(buildEmptyState(0, true, L10n::ui(QStringLiteral("书库数据库未打开，无法读取书架")), m_cardsHost));
         emit contentChanged();
         return;
     }
@@ -1626,21 +1752,21 @@ void ShelfPage::reload()
     const int novels = countError.isEmpty() ? BookDao(*m_database).count(novelQuery, nullptr)
                                             : qMax(0, total - comics);
     if (m_filterChips.size() >= 2) {
-        m_filterChips.at(0)->setText(QStringLiteral("漫画 %1").arg(comics));
-        m_filterChips.at(1)->setText(QStringLiteral("小说 %1").arg(novels));
+        m_filterChips.at(0)->setText(L10n::ui(QStringLiteral("漫画 %1")).arg(comics));
+        m_filterChips.at(1)->setText(L10n::ui(QStringLiteral("小说 %1")).arg(novels));
     }
     if (total < 0) {
-        m_subLabel->setText(QStringLiteral("读取书库失败"));
+        m_subLabel->setText(L10n::ui(QStringLiteral("读取书库失败")));
         m_cardsLayout->addWidget(buildEmptyState(0, true, countError, m_cardsHost));
         emit contentChanged();
         return;
     }
     const bool novelTab = m_typeFilter.has_value() && *m_typeFilter == BookType::Novel;
-    const QString tabName = novelTab ? QStringLiteral("小说") : QStringLiteral("漫画");
+    const QString tabName = novelTab ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"));
     const int tabCount = novelTab ? novels : comics;
-    m_subLabel->setText(QStringLiteral("%1 · 共 %2 本%3")
+    m_subLabel->setText(L10n::ui(QStringLiteral("%1 · 共 %2 本%3"))
                         .arg(tabName).arg(tabCount)
-                        .arg(hasExtraFilters() ? QStringLiteral(" · 已筛选") : QString()));
+                        .arg(hasExtraFilters() ? L10n::ui(QStringLiteral(" · 已筛选")) : QString()));
 
     QString queryError;
     m_entries = queryEntries(&queryError);
@@ -1679,7 +1805,8 @@ void ShelfPage::updateCoverHeights()
     // 网格 4 列等宽；每张卡片左右各留 6px 内边距，封面格宽度 = 列宽 - 12
     constexpr int kCardPadX = 6;
     constexpr int kGridGap = 16;
-    const int colW = (gridHost->width() - kGridGap * (kGridColumns - 1)) / kGridColumns;
+    const int cols = qBound(2, m_gridColumns, 4);
+    const int colW = (gridHost->width() - kGridGap * (cols - 1)) / cols;
     const int tileW = qMax(1, colW - kCardPadX * 2);
     const int tileH = qMax(1, qRound(tileW * kCoverHeightRatio));
     for (CoverTile *tile : tiles) {
@@ -1688,10 +1815,62 @@ void ShelfPage::updateCoverHeights()
     }
 }
 
+int ShelfPage::gridColumnsForWidth(int width) const
+{
+    constexpr int kGap = 16;
+    constexpr int kTargetColW = 220;
+    if (width <= 0)
+        return 4;
+    // 四舍五入到最近列数，避免默认窗口宽度刚好卡在 3 / 4 列边界上被压成 3 列大封面
+    return qBound(2, qRound(double(width + kGap) / double(kTargetColW + kGap)), 4);
+}
+
+void ShelfPage::relayoutGridForWidth()
+{
+    if (m_viewMode != ViewMode::Grid || !m_cardsHost)
+        return;
+    const int width = m_cardsHost->width();
+    if (width <= 0)
+        return;
+    const int cols = gridColumnsForWidth(width);
+    if (cols == m_gridColumns)
+        return;
+    m_gridColumns = cols;
+
+    // 原地按新列数重排现有卡片（不重建 BookCard，避免整架闪一下）
+    const QList<BookCard *> cards = m_cardsHost->findChildren<BookCard *>();
+    QWidget *host = cards.isEmpty() ? nullptr : cards.first()->parentWidget();
+    auto *grid = host ? qobject_cast<QGridLayout *>(host->layout()) : nullptr;
+    if (grid) {
+        QList<BookCard *> ordered;
+        ordered.reserve(cards.size());
+        while (QLayoutItem *item = grid->takeAt(0)) {
+            if (QWidget *w = item->widget()) {
+                if (auto *card = qobject_cast<BookCard *>(w))
+                    ordered.append(card);
+            }
+            delete item;
+        }
+        for (int c = 0; c < 4; ++c)
+            grid->setColumnStretch(c, 0);
+        for (int c = 0; c < cols; ++c)
+            grid->setColumnStretch(c, 1);
+        for (int i = 0; i < ordered.size(); ++i)
+            grid->addWidget(ordered.at(i), i / cols, i % cols);
+    }
+    updateCoverHeights();
+    if (m_cardsHost)
+        m_cardsHost->update();
+}
+
 bool ShelfPage::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_cardsHost && event->type() == QEvent::Resize)
-        QTimer::singleShot(0, this, [this] { updateCoverHeights(); });
+    if (watched == m_cardsHost && event->type() == QEvent::Resize) {
+        QTimer::singleShot(0, this, [this] {
+            relayoutGridForWidth();
+            updateCoverHeights();
+        });
+    }
     return QScrollArea::eventFilter(watched, event);
 }
 
@@ -1700,6 +1879,7 @@ void ShelfPage::showEvent(QShowEvent *event)
     QScrollArea::showEvent(event);
     // 从阅读页 / 简介页切回书架时，重新按当前列宽结算封面高度，避免布局沿用隐藏期间的旧尺寸
     QTimer::singleShot(0, this, [this] {
+        relayoutGridForWidth();
         updateCoverHeights();
         if (m_cardsHost)
             m_cardsHost->update();
@@ -1716,7 +1896,8 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(16);
     grid->setVerticalSpacing(22);
-    for (int c = 0; c < kGridColumns; ++c)
+    const int cols = qBound(2, m_gridColumns, 4);
+    for (int c = 0; c < cols; ++c)
         grid->setColumnStretch(c, 1);
 
     for (int i = 0; i < entries.size(); ++i) {
@@ -1724,6 +1905,7 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
         const Book &book = entry.summary.book;
 
         auto *card = new BookCard(book.id, host);
+        card->setAccessibleName(L10n::ui(QStringLiteral("打开简介：%1")).arg(book.title));
         auto *cl = new QVBoxLayout(card);
         cl->setContentsMargins(6, 6, 6, 8);
         cl->setSpacing(8);
@@ -1740,15 +1922,15 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
 
         if (book.sourceMismatch > 0) {
             const bool severe = book.sourceMismatch >= 2;
-            auto *mismatchBadge = new QLabel(severe ? QStringLiteral("书名不符") : QStringLiteral("元数据不符"), card);
+            auto *mismatchBadge = new QLabel(severe ? L10n::ui(QStringLiteral("书名不符")) : L10n::ui(QStringLiteral("元数据不符")), card);
             mismatchBadge->setObjectName(severe ? QStringLiteral("MismatchBadge")
                                                 : QStringLiteral("MismatchBadgeMild"));
             mismatchBadge->setAlignment(Qt::AlignCenter);
             mismatchBadge->setFixedHeight(20);
             mismatchBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             mismatchBadge->setToolTip(severe
-                    ? QStringLiteral("文件名解析出的标题与书名对不上，标记不可忽略（仅作提醒，不影响阅读）；可在简介页重新检测或重新选择位置")
-                    : QStringLiteral("页数 / 章节数或重复关联与记录不一致，可在简介页点「忽略标记」（仅作提醒，不影响阅读）"));
+                    ? L10n::ui(QStringLiteral("文件名解析出的标题与书名对不上，标记不可忽略（仅作提醒，不影响阅读）；可在简介页重新检测或重新选择位置"))
+                    : L10n::ui(QStringLiteral("页数 / 章节数或重复关联与记录不一致，可在简介页点「忽略标记」（仅作提醒，不影响阅读）")));
             makeMouseTransparent(mismatchBadge);
             titleRow->addWidget(mismatchBadge, 0, Qt::AlignVCenter);
         }
@@ -1776,7 +1958,7 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
             card->setCheckable(true);
             card->setChecked(m_batchSelected.contains(book.id));
         }
-        grid->addWidget(card, i / kGridColumns, i % kGridColumns);
+        grid->addWidget(card, i / cols, i % cols);
     }
     return host;
 }
@@ -1794,6 +1976,7 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
         const Book &book = entry.summary.book;
 
         auto *card = new BookCard(book.id, host);
+        card->setAccessibleName(L10n::ui(QStringLiteral("打开简介：%1")).arg(book.title));
         card->setFixedHeight(104);
         auto *row = new QHBoxLayout(card);
         row->setContentsMargins(12, 8, 16, 8);
@@ -1815,7 +1998,7 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
         makeMouseTransparent(meta);
         col->addWidget(meta);
 
-        auto *path = new ElidedLabel(entry.filePath.isEmpty() ? QStringLiteral("（文件记录缺失）")
+        auto *path = new ElidedLabel(entry.filePath.isEmpty() ? L10n::ui(QStringLiteral("（文件记录缺失）"))
                                                               : QDir::toNativeSeparators(entry.filePath),
                                      card);
         path->setObjectName(QStringLiteral("RowMeta"));
@@ -1827,15 +2010,15 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
 
         if (book.sourceMismatch > 0) {
             const bool severe = book.sourceMismatch >= 2;
-            auto *mismatchBadge = new QLabel(severe ? QStringLiteral("书名不符") : QStringLiteral("元数据不符"), card);
+            auto *mismatchBadge = new QLabel(severe ? L10n::ui(QStringLiteral("书名不符")) : L10n::ui(QStringLiteral("元数据不符")), card);
             mismatchBadge->setObjectName(severe ? QStringLiteral("MismatchBadge")
                                                 : QStringLiteral("MismatchBadgeMild"));
             mismatchBadge->setAlignment(Qt::AlignCenter);
             mismatchBadge->setFixedHeight(20);
             mismatchBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             mismatchBadge->setToolTip(severe
-                    ? QStringLiteral("文件名解析出的标题与书名对不上，标记不可忽略（仅作提醒，不影响阅读）；可在简介页重新检测或重新选择位置")
-                    : QStringLiteral("页数 / 章节数或重复关联与记录不一致，可在简介页点「忽略标记」（仅作提醒，不影响阅读）"));
+                    ? L10n::ui(QStringLiteral("文件名解析出的标题与书名对不上，标记不可忽略（仅作提醒，不影响阅读）；可在简介页重新检测或重新选择位置"))
+                    : L10n::ui(QStringLiteral("页数 / 章节数或重复关联与记录不一致，可在简介页点「忽略标记」（仅作提醒，不影响阅读）")));
             makeMouseTransparent(mismatchBadge);
             row->addWidget(mismatchBadge, 0, Qt::AlignVCenter);
         }
@@ -1874,14 +2057,14 @@ QWidget *ShelfPage::buildEmptyState(int totalBooks, bool failed, const QString &
     QString title;
     QString hint;
     if (failed) {
-        title = QStringLiteral("读取书库失败");
+        title = L10n::ui(QStringLiteral("读取书库失败"));
         hint = errorText;
     } else if (totalBooks == 0) {
-        title = QStringLiteral("书架还是空的");
-        hint = QStringLiteral("点击右上角「导入」，选择 ZIP / CBZ / RAR / CBR / 7Z 漫画包、TXT 小说或漫画文件夹，也可以直接拖进窗口");
+        title = L10n::ui(QStringLiteral("书架还是空的"));
+        hint = L10n::ui(QStringLiteral("点击右上角「导入」，选择 ZIP / CBZ / RAR / CBR / 7Z 漫画包、TXT 小说或漫画文件夹，也可以直接拖进窗口"));
     } else {
-        title = QStringLiteral("没有找到符合条件的书");
-        hint = QStringLiteral("换个搜索词，或者切换上方「漫画 / 小说」分栏、取消侧栏筛选试试");
+        title = L10n::ui(QStringLiteral("没有找到符合条件的书"));
+        hint = L10n::ui(QStringLiteral("换个搜索词，或者切换上方「漫画 / 小说」分栏、取消侧栏筛选试试"));
     }
 
     auto *titleLabel = new QLabel(title, card);
@@ -1896,7 +2079,7 @@ QWidget *ShelfPage::buildEmptyState(int totalBooks, bool failed, const QString &
     lay->addWidget(hintLabel);
 
     if (!failed && totalBooks == 0) {
-        auto *importBtn = new QPushButton(QStringLiteral("选择文件导入…"), card);
+        auto *importBtn = new QPushButton(L10n::ui(QStringLiteral("选择文件导入…")), card);
         importBtn->setObjectName(QStringLiteral("PrimaryBtn"));
         importBtn->setCursor(Qt::PointingHandCursor);
         importBtn->setFixedHeight(34);
@@ -1934,15 +2117,15 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     const bool inReadingList = ReadingDao(*m_database).isInReadingList(bookId);
     QMenu menu(this);
     Theme::polishMenu(&menu);
-    QAction *infoAct = menu.addAction(QStringLiteral("查看简介"));
-    QAction *readAct = menu.addAction(QStringLiteral("开始阅读"));
-    QAction *wantAct = menu.addAction(inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"));
-    QAction *revealAct = menu.addAction(QStringLiteral("在文件夹中显示"));
+    QAction *infoAct = menu.addAction(L10n::ui(QStringLiteral("查看简介")));
+    QAction *readAct = menu.addAction(L10n::ui(QStringLiteral("开始阅读")));
+    QAction *wantAct = menu.addAction(inReadingList ? L10n::ui(QStringLiteral("移出待读")) : L10n::ui(QStringLiteral("加入待读")));
+    QAction *revealAct = menu.addAction(L10n::ui(QStringLiteral("在文件夹中显示")));
     menu.addSeparator();
 
     // 收藏夹：勾选状态 = 是否已在该收藏夹；支持顶层新建 / 子收藏夹嵌套
     const QList<FavoriteFolder> favorites = org.listFavoriteFolders();
-    QMenu *favMenu = menu.addMenu(QStringLiteral("收藏夹  ›"));
+    QMenu *favMenu = menu.addMenu(L10n::ui(QStringLiteral("收藏夹  ›")));
     Theme::polishMenu(favMenu);
     QHash<QAction *, qint64> folderActions;
     {
@@ -1962,12 +2145,12 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     }
     if (!favorites.isEmpty())
         favMenu->addSeparator();
-    QAction *newFavoriteAct = favMenu->addAction(QStringLiteral("新建收藏夹…"));
-    QAction *newSubFavoriteAct = favMenu->addAction(QStringLiteral("新建子收藏夹…"));
+    QAction *newFavoriteAct = favMenu->addAction(L10n::ui(QStringLiteral("新建收藏夹…")));
+    QAction *newSubFavoriteAct = favMenu->addAction(L10n::ui(QStringLiteral("新建子收藏夹…")));
 
     // 手动分类：同上，支持树形嵌套
     const QList<Category> categories = org.listCategories();
-    QMenu *catMenu = menu.addMenu(QStringLiteral("手动分类  ›"));
+    QMenu *catMenu = menu.addMenu(L10n::ui(QStringLiteral("手动分类  ›")));
     Theme::polishMenu(catMenu);
     QHash<QAction *, qint64> categoryActions;
     {
@@ -1987,11 +2170,11 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     }
     if (!categories.isEmpty())
         catMenu->addSeparator();
-    QAction *newCategoryAct = catMenu->addAction(QStringLiteral("新建分类…"));
-    QAction *newSubCategoryAct = catMenu->addAction(QStringLiteral("新建子分类…"));
+    QAction *newCategoryAct = catMenu->addAction(L10n::ui(QStringLiteral("新建分类…")));
+    QAction *newSubCategoryAct = catMenu->addAction(L10n::ui(QStringLiteral("新建子分类…")));
 
     menu.addSeparator();
-    QAction *removeAct = menu.addAction(QStringLiteral("从书库移除…"));
+    QAction *removeAct = menu.addAction(L10n::ui(QStringLiteral("从书库移除…")));
 
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
@@ -2006,13 +2189,13 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
         const bool ok = inReadingList ? reading.removeFromReadingList(bookId, &error)
                                       : reading.addToReadingList(bookId, &error);
         if (!ok) {
-            emit messageRequested(QStringLiteral("%1失败：%2")
-                                  .arg(inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"), error));
+            emit messageRequested(L10n::ui(QStringLiteral("%1失败：%2"))
+                                  .arg(inReadingList ? L10n::ui(QStringLiteral("移出待读")) : L10n::ui(QStringLiteral("加入待读")), error));
             return;
         }
         emit messageRequested(inReadingList
-                              ? QStringLiteral("已移出待读清单：《%1》").arg(bookTitle)
-                              : QStringLiteral("已加入待读清单：《%1》").arg(bookTitle));
+                              ? L10n::ui(QStringLiteral("已移出待读清单：《%1》")).arg(bookTitle)
+                              : L10n::ui(QStringLiteral("已加入待读清单：《%1》")).arg(bookTitle));
     } else if (chosen == revealAct) {
         revealInFolder(bookId);
     } else if (chosen == removeAct) {
@@ -2024,42 +2207,42 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
         const bool ok = inside ? org.removeBookFromFavoriteFolder(folderId, bookId, &error)
                                : org.addBookToFavoriteFolder(folderId, bookId, &error);
         if (!ok) {
-            emit messageRequested(QStringLiteral("更新收藏夹失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("更新收藏夹失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(inside ? QStringLiteral("已从收藏夹移出《%1》").arg(bookTitle)
-                                     : QStringLiteral("已收藏《%1》").arg(bookTitle));
+        emit messageRequested(inside ? L10n::ui(QStringLiteral("已从收藏夹移出《%1》")).arg(bookTitle)
+                                     : L10n::ui(QStringLiteral("已收藏《%1》")).arg(bookTitle));
         reloadKeepingScroll();
     } else if (chosen == newFavoriteAct || chosen == newSubFavoriteAct) {
         qint64 parentId = 0;
         if (chosen == newSubFavoriteAct) {
             if (favorites.isEmpty()) {
-                emit messageRequested(QStringLiteral("还没有收藏夹，先新建一个顶层收藏夹"));
+                emit messageRequested(L10n::ui(QStringLiteral("还没有收藏夹，先新建一个顶层收藏夹")));
                 return;
             }
             QStringList names;
             for (const FavoriteFolder &f : favorites)
                 names << f.name;
-            const int idx = promptChoice(this, QStringLiteral("新建子收藏夹"), QStringLiteral("放到哪个收藏夹下面："), names);
+            const int idx = promptChoice(this, L10n::ui(QStringLiteral("新建子收藏夹")), L10n::ui(QStringLiteral("放到哪个收藏夹下面：")), names);
             if (idx < 0)
                 return;
             parentId = favorites.at(idx).id;
         }
         bool ok = false;
-        const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建收藏夹")), L10n::ui(QStringLiteral("收藏夹名称：")), &ok);
         if (!ok || name.isEmpty())
             return;
         QString error;
         const qint64 newId = org.createFavoriteFolder(name, parentId, 0, &error);
         if (newId <= 0) {
-            emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建收藏夹失败：%1")).arg(error));
             return;
         }
         if (!org.addBookToFavoriteFolder(newId, bookId, &error)) {
-            emit messageRequested(QStringLiteral("加入收藏夹失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("加入收藏夹失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(QStringLiteral("已新建收藏夹「%1」并收藏《%2》").arg(name, bookTitle));
+        emit messageRequested(L10n::ui(QStringLiteral("已新建收藏夹「%1」并收藏《%2》")).arg(name, bookTitle));
         reloadKeepingScroll();
     } else if (categoryActions.contains(chosen)) {
         const qint64 catId = categoryActions.value(chosen);
@@ -2068,42 +2251,42 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
         const bool ok = inside ? org.removeBookFromCategory(catId, bookId, &error)
                                : org.addBookToCategory(catId, bookId, &error);
         if (!ok) {
-            emit messageRequested(QStringLiteral("更新分类失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("更新分类失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(inside ? QStringLiteral("已从分类移出《%1》").arg(bookTitle)
-                                     : QStringLiteral("已把《%1》加入分类").arg(bookTitle));
+        emit messageRequested(inside ? L10n::ui(QStringLiteral("已从分类移出《%1》")).arg(bookTitle)
+                                     : L10n::ui(QStringLiteral("已把《%1》加入分类")).arg(bookTitle));
         reloadKeepingScroll();
     } else if (chosen == newCategoryAct || chosen == newSubCategoryAct) {
         qint64 parentId = 0;
         if (chosen == newSubCategoryAct) {
             if (categories.isEmpty()) {
-                emit messageRequested(QStringLiteral("还没有分类，先新建一个顶层分类"));
+                emit messageRequested(L10n::ui(QStringLiteral("还没有分类，先新建一个顶层分类")));
                 return;
             }
             QStringList names;
             for (const Category &c : categories)
                 names << c.name;
-            const int idx = promptChoice(this, QStringLiteral("新建子分类"), QStringLiteral("放到哪个分类下面："), names);
+            const int idx = promptChoice(this, L10n::ui(QStringLiteral("新建子分类")), L10n::ui(QStringLiteral("放到哪个分类下面：")), names);
             if (idx < 0)
                 return;
             parentId = categories.at(idx).id;
         }
         bool ok = false;
-        const QString name = promptText(this, QStringLiteral("新建分类"), QStringLiteral("分类名称："), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建分类")), L10n::ui(QStringLiteral("分类名称：")), &ok);
         if (!ok || name.isEmpty())
             return;
         QString error;
         const qint64 newId = org.createCategory(name, parentId, 0, &error);
         if (newId <= 0) {
-            emit messageRequested(QStringLiteral("新建分类失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建分类失败：%1")).arg(error));
             return;
         }
         if (!org.addBookToCategory(newId, bookId, &error)) {
-            emit messageRequested(QStringLiteral("加入分类失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("加入分类失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(QStringLiteral("已新建分类「%1」并加入《%2》").arg(name, bookTitle));
+        emit messageRequested(L10n::ui(QStringLiteral("已新建分类「%1」并加入《%2》")).arg(name, bookTitle));
         reloadKeepingScroll();
     }
 }
@@ -2117,7 +2300,7 @@ void ShelfPage::revealInFolder(qint64 bookId)
         return;
     const QString path = QDir::cleanPath(files.first().path);
     if (!QFileInfo::exists(path)) {
-        emit messageRequested(QStringLiteral("文件不存在：%1").arg(QDir::toNativeSeparators(path)));
+        emit messageRequested(L10n::ui(QStringLiteral("文件不存在：%1")).arg(QDir::toNativeSeparators(path)));
         return;
     }
 #ifdef Q_OS_WIN
@@ -2157,7 +2340,7 @@ void ShelfPage::toggleScriptConversion()
     }
     bool toTraditional = true;
     if (tradChanges == 0 && simpChanges == 0) {
-        emit messageRequested(QStringLiteral("当前列表没有可转换的汉字"));
+        emit messageRequested(L10n::ui(QStringLiteral("当前列表没有可转换的汉字")));
         return;
     }
     if (simpChanges > tradChanges)
@@ -2170,7 +2353,7 @@ void ShelfPage::mergeSelectedEpisodes()
     if (!m_database || !m_database->isOpen())
         return;
     if (m_batchSelected.size() < 2) {
-        emit messageRequested(QStringLiteral("至少勾选两本漫画才能合并为分集"));
+        emit messageRequested(L10n::ui(QStringLiteral("至少勾选两本漫画才能合并为分集")));
         return;
     }
     BookDao bookDao(*m_database);
@@ -2182,12 +2365,12 @@ void ShelfPage::mergeSelectedEpisodes()
     }
     for (const Book &b : books) {
         if (b.type != BookType::Comic) {
-            emit messageRequested(QStringLiteral("只有漫画可以合并为分集（《%1》不是漫画）").arg(b.title));
+            emit messageRequested(L10n::ui(QStringLiteral("只有漫画可以合并为分集（《%1》不是漫画）")).arg(b.title));
             return;
         }
     }
     if (books.size() < 2) {
-        emit messageRequested(QStringLiteral("至少勾选两本漫画才能合并为分集"));
+        emit messageRequested(L10n::ui(QStringLiteral("至少勾选两本漫画才能合并为分集")));
         return;
     }
     const QString mergedTitle = deriveMergedTitle(books);
@@ -2214,7 +2397,7 @@ void ShelfPage::mergeSelectedEpisodes()
 
     QSqlDatabase db = m_database->db();
     if (!db.transaction()) {
-        emit messageRequested(QStringLiteral("合并分集失败：%1").arg(db.lastError().text()));
+        emit messageRequested(L10n::ui(QStringLiteral("合并分集失败：%1")).arg(db.lastError().text()));
         return;
     }
     QSqlQuery q(db);
@@ -2240,7 +2423,7 @@ void ShelfPage::mergeSelectedEpisodes()
         q.addBindValue(tc.id);
         if (!q.exec()) {
             db.rollback();
-            emit messageRequested(QStringLiteral("合并分集失败：%1").arg(q.lastError().text()));
+            emit messageRequested(L10n::ui(QStringLiteral("合并分集失败：%1")).arg(q.lastError().text()));
             return;
         }
     }
@@ -2268,7 +2451,7 @@ void ShelfPage::mergeSelectedEpisodes()
             q.addBindValue(src.id);
             if (!q.exec() || q.numRowsAffected() != 1) {
                 db.rollback();
-                emit messageRequested(QStringLiteral("合并分集失败：无法转移文件记录"));
+                emit messageRequested(L10n::ui(QStringLiteral("合并分集失败：无法转移文件记录")));
                 return;
             }
         }
@@ -2286,7 +2469,7 @@ void ShelfPage::mergeSelectedEpisodes()
             QString cerr;
             if (ChapterDao(*m_database).add(c, &cerr) <= 0) {
                 db.rollback();
-                emit messageRequested(QStringLiteral("合并分集失败：%1").arg(cerr));
+                emit messageRequested(L10n::ui(QStringLiteral("合并分集失败：%1")).arg(cerr));
                 return;
             }
         } else if (srcChapters.size() == 1) {
@@ -2309,7 +2492,7 @@ void ShelfPage::mergeSelectedEpisodes()
             q.addBindValue(src.id);
             if (!q.exec()) {
                 db.rollback();
-                emit messageRequested(QStringLiteral("合并分集失败：无法转移章节记录"));
+                emit messageRequested(L10n::ui(QStringLiteral("合并分集失败：无法转移章节记录")));
                 return;
             }
         } else {
@@ -2325,7 +2508,7 @@ void ShelfPage::mergeSelectedEpisodes()
                 q.addBindValue(src.id);
                 if (!q.exec()) {
                     db.rollback();
-                    emit messageRequested(QStringLiteral("合并分集失败：无法转移章节记录"));
+                    emit messageRequested(L10n::ui(QStringLiteral("合并分集失败：无法转移章节记录")));
                     return;
                 }
             }
@@ -2335,7 +2518,7 @@ void ShelfPage::mergeSelectedEpisodes()
         q.addBindValue(src.id);
         if (!q.exec()) {
             db.rollback();
-            emit messageRequested(QStringLiteral("合并分集失败：%1").arg(q.lastError().text()));
+            emit messageRequested(L10n::ui(QStringLiteral("合并分集失败：%1")).arg(q.lastError().text()));
             return;
         }
     }
@@ -2356,12 +2539,12 @@ void ShelfPage::mergeSelectedEpisodes()
     q.addBindValue(target.id);
     if (!q.exec()) {
         db.rollback();
-        emit messageRequested(QStringLiteral("保存合并结果失败：%1").arg(q.lastError().text()));
+        emit messageRequested(L10n::ui(QStringLiteral("保存合并结果失败：%1")).arg(q.lastError().text()));
         return;
     }
     if (!db.commit()) {
         db.rollback();
-        emit messageRequested(QStringLiteral("保存合并结果失败：%1").arg(db.lastError().text()));
+        emit messageRequested(L10n::ui(QStringLiteral("保存合并结果失败：%1")).arg(db.lastError().text()));
         return;
     }
     for (const QString &path : coverFilesToDelete) {
@@ -2369,12 +2552,12 @@ void ShelfPage::mergeSelectedEpisodes()
             QFile::remove(path);
     }
     if (addedEpisodes <= 0) {
-        emit messageRequested(QStringLiteral("勾选的漫画没有可合并的文件"));
+        emit messageRequested(L10n::ui(QStringLiteral("勾选的漫画没有可合并的文件")));
         return;
     }
     setBatchMode(false);
     reload();
-    emit messageRequested(QStringLiteral("已合并为《%1》的分集（共 %2 集），可在简介页改名或调整顺序")
+    emit messageRequested(L10n::ui(QStringLiteral("已合并为《%1》的分集（共 %2 集），可在简介页改名或调整顺序"))
                               .arg(mergedTitle).arg(FileDao(*m_database).listByBook(target.id).size()));
 }
 
@@ -2383,7 +2566,7 @@ void ShelfPage::addSelectedToFavoriteFolder()
     if (!m_database || !m_database->isOpen())
         return;
     if (m_batchSelected.isEmpty()) {
-        emit messageRequested(QStringLiteral("先点卡片勾选要分组的书"));
+        emit messageRequested(L10n::ui(QStringLiteral("先点卡片勾选要分组的书")));
         return;
     }
     OrganizationDao org(*m_database);
@@ -2403,7 +2586,7 @@ void ShelfPage::addSelectedToFavoriteFolder()
     addTree(0, 0);
     if (!folders.isEmpty())
         menu.addSeparator();
-    QAction *newAct = menu.addAction(QStringLiteral("新建收藏夹…"));
+    QAction *newAct = menu.addAction(L10n::ui(QStringLiteral("新建收藏夹…")));
     QAction *chosen = menu.exec(QCursor::pos());
     if (!chosen)
         return;
@@ -2413,12 +2596,12 @@ void ShelfPage::addSelectedToFavoriteFolder()
     QString error;
     if (chosen == newAct) {
         bool ok = false;
-        const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建收藏夹")), L10n::ui(QStringLiteral("收藏夹名称：")), &ok);
         if (!ok || name.trimmed().isEmpty())
             return;
         folderId = org.createFavoriteFolder(name.trimmed(), 0, 0, &error);
         if (folderId <= 0) {
-            emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建收藏夹失败：%1")).arg(error));
             return;
         }
         folderName = name.trimmed();
@@ -2438,7 +2621,7 @@ void ShelfPage::addSelectedToFavoriteFolder()
         if (org.addBookToFavoriteFolder(folderId, bookId, &error))
             ++added;
     }
-    emit messageRequested(QStringLiteral("已把 %1 本加入收藏夹「%2」").arg(added).arg(folderName));
+    emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本加入收藏夹「%2」")).arg(added).arg(folderName));
     reloadKeepingScroll();
 }
 
@@ -2447,7 +2630,7 @@ void ShelfPage::addSelectedToCategory()
     if (!m_database || !m_database->isOpen())
         return;
     if (m_batchSelected.isEmpty()) {
-        emit messageRequested(QStringLiteral("先点卡片勾选要分组的书"));
+        emit messageRequested(L10n::ui(QStringLiteral("先点卡片勾选要分组的书")));
         return;
     }
     OrganizationDao org(*m_database);
@@ -2467,7 +2650,7 @@ void ShelfPage::addSelectedToCategory()
     addTree(0, 0);
     if (!categories.isEmpty())
         menu.addSeparator();
-    QAction *newAct = menu.addAction(QStringLiteral("新建分类…"));
+    QAction *newAct = menu.addAction(L10n::ui(QStringLiteral("新建分类…")));
     QAction *chosen = menu.exec(QCursor::pos());
     if (!chosen)
         return;
@@ -2477,12 +2660,12 @@ void ShelfPage::addSelectedToCategory()
     QString error;
     if (chosen == newAct) {
         bool ok = false;
-        const QString name = promptText(this, QStringLiteral("新建分类"), QStringLiteral("分类名称："), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建分类")), L10n::ui(QStringLiteral("分类名称：")), &ok);
         if (!ok || name.trimmed().isEmpty())
             return;
         categoryId = org.createCategory(name.trimmed(), 0, 0, &error);
         if (categoryId <= 0) {
-            emit messageRequested(QStringLiteral("新建分类失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建分类失败：%1")).arg(error));
             return;
         }
         categoryName = name.trimmed();
@@ -2502,7 +2685,7 @@ void ShelfPage::addSelectedToCategory()
         if (org.addBookToCategory(categoryId, bookId, &error))
             ++added;
     }
-    emit messageRequested(QStringLiteral("已把 %1 本加入分类「%2」").arg(added).arg(categoryName));
+    emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本加入分类「%2」")).arg(added).arg(categoryName));
     reloadKeepingScroll();
 }
 
@@ -2511,32 +2694,32 @@ void ShelfPage::splitSelectedEpisodes()
     if (!m_database || !m_database->isOpen())
         return;
     if (m_batchSelected.size() != 1) {
-        emit messageRequested(QStringLiteral("拆分分集时只勾选一本多集漫画"));
+        emit messageRequested(L10n::ui(QStringLiteral("拆分分集时只勾选一本多集漫画")));
         return;
     }
     const qint64 bookId = *m_batchSelected.constBegin();
     const std::optional<Book> found = BookDao(*m_database).findById(bookId);
     if (!found || found->type != BookType::Comic) {
-        emit messageRequested(QStringLiteral("只有多集漫画可以拆分分集"));
+        emit messageRequested(L10n::ui(QStringLiteral("只有多集漫画可以拆分分集")));
         return;
     }
     const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
     if (files.size() <= 1) {
-        emit messageRequested(QStringLiteral("这本漫画只有一个分集，无需拆分"));
+        emit messageRequested(L10n::ui(QStringLiteral("这本漫画只有一个分集，无需拆分")));
         return;
     }
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(bookId);
 
     // 统一纸白弹窗：自绘标题行 / 勾选行 / 按钮，不出现系统原生标题栏与复选框
-    PaperDialog dialog(this, QStringLiteral("拆分分集"));
+    PaperDialog dialog(this, L10n::ui(QStringLiteral("拆分分集")));
     dialog.setFixedWidth(452);
 
-    auto *head = new QLabel(QStringLiteral("从《%1》中拆出分集").arg(found->title), &dialog);
+    auto *head = new QLabel(L10n::ui(QStringLiteral("从《%1》中拆出分集")).arg(found->title), &dialog);
     head->setObjectName(QStringLiteral("DialogHeading"));
     head->setWordWrap(true);
     dialog.bodyLayout()->addWidget(head);
 
-    auto *hint = new QLabel(QStringLiteral("勾选要拆出的分集，拆出后成为独立书籍；原文件不会删除。至少留下一集。"), &dialog);
+    auto *hint = new QLabel(L10n::ui(QStringLiteral("勾选要拆出的分集，拆出后成为独立书籍；原文件不会删除。至少留下一集。")), &dialog);
     hint->setObjectName(QStringLiteral("DialogHint"));
     hint->setWordWrap(true);
     dialog.bodyLayout()->addWidget(hint);
@@ -2574,14 +2757,14 @@ void ShelfPage::splitSelectedEpisodes()
             title = f.kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
         }
         if (title.trimmed().isEmpty())
-            title = QStringLiteral("第 %1 集").arg(i + 1);
+            title = L10n::ui(QStringLiteral("第 %1 集")).arg(i + 1);
         auto *row = new PaperCheckRow(QStringLiteral("%1. %2").arg(i + 1).arg(title), content);
         listLayout->addWidget(row);
         checks.append(qMakePair(f.id, row));
     }
     listLayout->addStretch(1);
 
-    auto *okBtn = dialog.addFooter(QStringLiteral("取消"), QStringLiteral("拆出所选"));
+    auto *okBtn = dialog.addFooter(L10n::ui(QStringLiteral("取消")), L10n::ui(QStringLiteral("拆出所选")));
     Q_UNUSED(okBtn)
     if (dialog.exec() != QDialog::Accepted)
         return;
@@ -2592,11 +2775,11 @@ void ShelfPage::splitSelectedEpisodes()
             chosenIds.append(entry.first);
     }
     if (chosenIds.isEmpty()) {
-        emit messageRequested(QStringLiteral("还没有勾选要拆出的分集"));
+        emit messageRequested(L10n::ui(QStringLiteral("还没有勾选要拆出的分集")));
         return;
     }
     if (chosenIds.size() >= files.size()) {
-        emit messageRequested(QStringLiteral("至少要留下一集，不能把所有分集都拆出去"));
+        emit messageRequested(L10n::ui(QStringLiteral("至少要留下一集，不能把所有分集都拆出去")));
         return;
     }
     ImportOptions opts;
@@ -2615,15 +2798,15 @@ void ShelfPage::splitSelectedEpisodes()
     setBatchMode(false);
     reload();
     if (detached > 0)
-        emit messageRequested(QStringLiteral("已把 %1 集拆出为独立书籍").arg(detached));
+        emit messageRequested(L10n::ui(QStringLiteral("已把 %1 集拆出为独立书籍")).arg(detached));
     else
-        emit messageRequested(QStringLiteral("拆分分集失败：%1").arg(lastError));
+        emit messageRequested(L10n::ui(QStringLiteral("拆分分集失败：%1")).arg(lastError));
 }
 
 void ShelfPage::convertSelectedTitles(bool toTraditional)
 {
     if (m_batchSelected.isEmpty()) {
-        emit messageRequested(QStringLiteral("先点卡片勾选要转换的书"));
+        emit messageRequested(L10n::ui(QStringLiteral("先点卡片勾选要转换的书")));
         return;
     }
     convertBooks(m_batchSelected.values(), toTraditional);
@@ -2634,10 +2817,10 @@ void ShelfPage::convertBooks(const QList<qint64> &bookIds, bool toTraditional)
     if (!m_database || !m_database->isOpen())
         return;
     if (bookIds.isEmpty()) {
-        emit messageRequested(QStringLiteral("当前列表没有可转换的书"));
+        emit messageRequested(L10n::ui(QStringLiteral("当前列表没有可转换的书")));
         return;
     }
-    const QString target = toTraditional ? QStringLiteral("繁体") : QStringLiteral("简体");
+    const QString target = toTraditional ? L10n::ui(QStringLiteral("繁体")) : L10n::ui(QStringLiteral("简体"));
     BookDao dao(*m_database);
     int changed = 0;
     int failed = 0;
@@ -2669,12 +2852,12 @@ void ShelfPage::convertBooks(const QList<qint64> &bookIds, bool toTraditional)
     if (wroteAny)
         refreshEntriesInPlace();   // 原地更新卡片文字，不重建卡片，避免整架闪烁
     if (failed > 0) {
-        emit messageRequested(QStringLiteral("转换了 %1 本，%2 本写入失败：%3")
+        emit messageRequested(L10n::ui(QStringLiteral("转换了 %1 本，%2 本写入失败：%3"))
                               .arg(changed).arg(failed).arg(firstError));
     } else if (changed == 0) {
-        emit messageRequested(QStringLiteral("已经是%1，无需转换").arg(target));
+        emit messageRequested(L10n::ui(QStringLiteral("已经是%1，无需转换")).arg(target));
     } else {
-        emit messageRequested(QStringLiteral("已把 %1 本书转为%2").arg(changed).arg(target));
+        emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本书转为%2")).arg(changed).arg(target));
     }
 }
 
@@ -2736,9 +2919,14 @@ void ShelfPage::refreshEntriesInPlace()
         if (auto *grid = qobject_cast<QGridLayout *>(layout)) {
             while (QLayoutItem *item = grid->takeAt(0))
                 delete item;
+            const int cols = qBound(2, m_gridColumns, 4);
+            for (int c = 0; c < 4; ++c)
+                grid->setColumnStretch(c, 0);
+            for (int c = 0; c < cols; ++c)
+                grid->setColumnStretch(c, 1);
             for (int i = 0; i < m_entries.size(); ++i) {
                 if (BookCard *card = cardById.value(m_entries.at(i).summary.book.id))
-                    grid->addWidget(card, i / kGridColumns, i % kGridColumns);
+                    grid->addWidget(card, i / cols, i % cols);
             }
         } else if (auto *list = qobject_cast<QVBoxLayout *>(layout)) {
             while (QLayoutItem *item = list->takeAt(0))
@@ -2760,10 +2948,10 @@ void ShelfPage::removeBookWithConfirm(qint64 bookId)
     if (!book)
         return;
 
-    if (!PaperDialog::confirm(this, QStringLiteral("从书库移除"),
-                              QStringLiteral("要把《%1》从书库移除吗？").arg(book->title),
-                              QStringLiteral("书库内保存的副本和封面会一起删除；link 方式引用的原始文件不会被删除。"),
-                              QStringLiteral("移除"), true))
+    if (!PaperDialog::confirm(this, L10n::ui(QStringLiteral("从书库移除")),
+                              L10n::ui(QStringLiteral("要把《%1》从书库移除吗？")).arg(book->title),
+                              L10n::ui(QStringLiteral("书库内保存的副本和封面会一起删除；link 方式引用的原始文件不会被删除。")),
+                              L10n::ui(QStringLiteral("移除")), true))
         return;
 
     const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
@@ -2772,7 +2960,7 @@ void ShelfPage::removeBookWithConfirm(qint64 bookId)
 
     QString error;
     if (!BookDao(*m_database).remove(bookId, &error)) {
-        emit messageRequested(QStringLiteral("移除失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("移除失败：%1")).arg(error));
         return;
     }
 
@@ -2799,7 +2987,7 @@ void ShelfPage::removeBookWithConfirm(qint64 bookId)
     }
 
     reload();
-    emit messageRequested(QStringLiteral("已从书库移除《%1》").arg(book->title));
+    emit messageRequested(L10n::ui(QStringLiteral("已从书库移除《%1》")).arg(book->title));
 }
 
 #include "ShelfPage.moc"

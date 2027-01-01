@@ -36,6 +36,9 @@ class SettingsPage : public QScrollArea
 public:
     explicit SettingsPage(AppSettings *settings, QWidget *parent = nullptr);
 
+    // 快捷键在别的页面改了设置（如 Ctrl+Shift+P 隐私模式）后，重画当前设置分类，保持开关状态同步
+    void refreshCurrentCategory();
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 

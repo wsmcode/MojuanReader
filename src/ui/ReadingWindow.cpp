@@ -31,6 +31,7 @@
 #include <QtMath>
 
 #include <cmath>
+#include "L10n.h"
 
 #ifdef Q_OS_WIN
 #  ifndef NOMINMAX
@@ -155,7 +156,7 @@ void drawBrokenPage(QPainter &p, const QRectF &rect, int page, const QColor &fg,
     p.fillPath(path, QColor(fg.red(), fg.green(), fg.blue(), 22));
     p.setPen(muted);
     p.setFont(uiFont(12));
-    p.drawText(rect, Qt::AlignCenter, QStringLiteral("第 %1 页无法显示").arg(page + 1));
+    p.drawText(rect, Qt::AlignCenter, L10n::ui(QStringLiteral("第 %1 页无法显示")).arg(page + 1));
     p.restore();
 }
 
@@ -216,7 +217,7 @@ ReadingWindow::ReadingWindow(Database *database, AppSettings *settings, QWidget 
     , m_database(database)
     , m_settings(settings)
 {
-    setWindowTitle(QStringLiteral("墨卷阅读"));
+    setWindowTitle(L10n::ui(QStringLiteral("墨卷阅读")));
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint
                    | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
@@ -320,11 +321,11 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
         return false;
     };
     if (!m_database || !m_database->isOpen())
-        return fail(QStringLiteral("书库数据库未打开"));
+        return fail(L10n::ui(QStringLiteral("书库数据库未打开")));
 
     const std::optional<Book> book = BookDao(*m_database).findById(bookId);
     if (!book)
-        return fail(QStringLiteral("找不到这本书（可能已被移出书库）"));
+        return fail(L10n::ui(QStringLiteral("找不到这本书（可能已被移出书库）")));
 
     const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
     const bool isComicBook = (book->type == BookType::Comic);
@@ -349,10 +350,10 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
             readable = files.first();
     }
     if (isComicBook ? comicFiles.isEmpty() : !readable)
-        return fail(QStringLiteral("这本书没有可读取的文件记录"));
+        return fail(L10n::ui(QStringLiteral("这本书没有可读取的文件记录")));
     if (!isComicBook && (readable->path.trimmed().isEmpty() || !QFileInfo::exists(readable->path)))
-        return fail(QStringLiteral("文件丢失（丢失前的存储位置：%1）。请到简介页点「重新检测」或「更改存储位置…」")
-                    .arg(readable->path.trimmed().isEmpty() ? QStringLiteral("（空）")
+        return fail(L10n::ui(QStringLiteral("文件丢失（丢失前的存储位置：%1）。请到简介页点「重新检测」或「更改存储位置…」"))
+                    .arg(readable->path.trimmed().isEmpty() ? L10n::ui(QStringLiteral("（空）"))
                                                             : QDir::toNativeSeparators(readable->path)));
     if (isComicBook) {
         bool anyExists = false;
@@ -364,8 +365,8 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
         }
         if (!anyExists) {
             const BookFile &first = comicFiles.first();
-            return fail(QStringLiteral("文件丢失（丢失前的存储位置：%1）。请到简介页点「重新检测」或「更改存储位置…」")
-                        .arg(first.path.trimmed().isEmpty() ? QStringLiteral("（空）")
+            return fail(L10n::ui(QStringLiteral("文件丢失（丢失前的存储位置：%1）。请到简介页点「重新检测」或「更改存储位置…」"))
+                        .arg(first.path.trimmed().isEmpty() ? L10n::ui(QStringLiteral("（空）"))
                                                             : QDir::toNativeSeparators(first.path)));
         }
     }
@@ -499,7 +500,7 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
     }
 
     m_ready = true;
-    setWindowTitle(QStringLiteral("《%1》 · 墨卷阅读").arg(m_book.title));
+    setWindowTitle(L10n::ui(QStringLiteral("《%1》 · 墨卷阅读")).arg(m_book.title));
     updateCardGeometry();
     relayout();
 
@@ -950,6 +951,52 @@ void ReadingWindow::paintEvent(QPaintEvent *event)
     paintChrome(p, pal);
     if (m_jumpOpen)
         paintJumpOverlay(p, pal);
+    if (!m_osdText.isEmpty())
+        paintOsd(p);
+    p.restore();
+}
+
+void ReadingWindow::showOsd(const QString &text, int ms)
+{
+    m_osdText = text;
+    if (!m_osdTimer) {
+        m_osdTimer = new QTimer(this);
+        m_osdTimer->setSingleShot(true);
+        connect(m_osdTimer, &QTimer::timeout, this, [this] {
+            m_osdText.clear();
+            update();
+        });
+    }
+    m_osdTimer->start(qMax(300, ms));
+    update();
+}
+
+void ReadingWindow::paintOsd(QPainter &p) const
+{
+    if (m_osdText.isEmpty() || m_cardRect.isEmpty())
+        return;
+    p.save();
+    const QFont f = uiFont(12, true);
+    p.setFont(f);
+    const QFontMetricsF fm(f);
+    const qreal maxTextW = qMin<qreal>(qMax<qreal>(160.0, m_stageRect.width() - 96.0), 560.0);
+    const QRectF bound = fm.boundingRect(QRectF(0, 0, maxTextW, 320),
+                                         Qt::AlignCenter | Qt::TextWordWrap, m_osdText);
+    const qreal w = qMin(maxTextW, bound.width()) + 36.0;
+    const qreal h = bound.height() + 20.0;
+    const QRectF pill(m_cardRect.center().x() - w / 2.0, m_cardRect.top() + 58.0, w, h);
+    QPainterPath path;
+    path.addRoundedRect(pill, h / 2.0, h / 2.0);
+    QColor bg = Theme::ink();
+    bg.setAlpha(238);
+    p.fillPath(path, bg);
+    QColor border = Theme::accent();
+    border.setAlpha(110);
+    p.setPen(QPen(border, 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+    p.setPen(Theme::paper());
+    p.drawText(pill.adjusted(18, 10, -18, -10), Qt::AlignCenter | Qt::TextWordWrap, m_osdText);
     p.restore();
 }
 
@@ -958,11 +1005,11 @@ void ReadingWindow::paintError(QPainter &p, const Palette &pal)
     p.fillRect(m_stageRect, Theme::paper());
     p.setPen(pal.barText);
     p.setFont(uiFont(18, true));
-    p.drawText(m_stageRect.adjusted(0, -20, 0, -20), Qt::AlignCenter, QStringLiteral("打不开这本书"));
+    p.drawText(m_stageRect.adjusted(0, -20, 0, -20), Qt::AlignCenter, L10n::ui(QStringLiteral("打不开这本书")));
     p.setPen(pal.barMuted);
     p.setFont(uiFont(12));
     p.drawText(m_stageRect.adjusted(40, 30, -40, 30), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
-               m_error.isEmpty() ? QStringLiteral("没有可显示的内容") : m_error);
+               m_error.isEmpty() ? L10n::ui(QStringLiteral("没有可显示的内容")) : m_error);
 }
 
 QString ReadingWindow::bottomInfoText() const
@@ -980,10 +1027,10 @@ QString ReadingWindow::bottomInfoText() const
                                   : QStringLiteral("%1 / %2").arg(sp.first + 1).arg(cnt);
         }
         if (m_comicMode == ComicMode::Scroll)
-            return QStringLiteral("%1 / %2 · 卷轴").arg(local + 1).arg(cnt);
+            return L10n::ui(QStringLiteral("%1 / %2 · 卷轴")).arg(local + 1).arg(cnt);
         return QStringLiteral("%1 / %2").arg(local + 1).arg(cnt);
     }
-    return QStringLiteral("第 %1 / %2 章").arg(m_chapter + 1).arg(m_novel.chapterCount());
+    return L10n::ui(QStringLiteral("第 %1 / %2 章")).arg(m_chapter + 1).arg(m_novel.chapterCount());
 }
 
 void ReadingWindow::drawSegChip(QPainter &p, const QRectF &rect, const QString &text, bool active, bool hover,
@@ -1221,14 +1268,14 @@ QString ReadingWindow::progressBubbleText(double ratio) const
         const int cnt = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
         const int local = qBound(0, int(std::floor(ratio * cnt)), cnt - 1);
         const QString prefix = m_comic.episodeCount() > 1 && ep >= 0
-                ? QStringLiteral("第 %1 集 · ").arg(ep + 1) : QString();
+                ? L10n::ui(QStringLiteral("第 %1 集 · ")).arg(ep + 1) : QString();
         if (m_comicMode == ComicMode::Double) {
             const auto sp = ReaderMath::spreadForPage(local, cnt, true);
             if (sp.second >= 0)
-                return prefix + QStringLiteral("第 %1–%2 页 · %3%").arg(sp.first + 1).arg(sp.second + 1)
+                return prefix + L10n::ui(QStringLiteral("第 %1–%2 页 · %3%")).arg(sp.first + 1).arg(sp.second + 1)
                         .arg(qRound(double(sp.first) / cnt * 100.0));
         }
-        return prefix + QStringLiteral("第 %1 页 · %2%").arg(local + 1).arg(qRound(double(local) / cnt * 100.0));
+        return prefix + L10n::ui(QStringLiteral("第 %1 页 · %2%")).arg(local + 1).arg(qRound(double(local) / cnt * 100.0));
     }
     const int cc = m_novel.chapterCount();
     if (cc <= 0)
@@ -1304,24 +1351,24 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
             curNum = sp.second >= 0 ? QStringLiteral("%1–%2").arg(sp.first + 1).arg(sp.second + 1)
                                     : QStringLiteral("%1").arg(sp.first + 1);
             totalStr = QStringLiteral(" / %1").arg(epCount);
-            sub = QStringLiteral("双页");
+            sub = L10n::ui(QStringLiteral("双页"));
         } else if (m_comicMode == ComicMode::Scroll) {
             curNum = QStringLiteral("%1").arg(local + 1);
             totalStr = QStringLiteral(" / %1").arg(epCount);
-            sub = QStringLiteral("卷轴");
+            sub = L10n::ui(QStringLiteral("卷轴"));
         } else {
             curNum = QStringLiteral("%1").arg(local + 1);
             totalStr = QStringLiteral(" / %1").arg(epCount);
-            sub = QStringLiteral("单页");
+            sub = L10n::ui(QStringLiteral("单页"));
         }
         const QString subBase = sub;
         if (m_comic.episodeCount() > 1 && ep >= 0)
-            sub += QStringLiteral(" · 第 %1 集 %2").arg(ep + 1).arg(m_comic.episodeTitle(ep));
+            sub += L10n::ui(QStringLiteral(" · 第 %1 集 %2")).arg(ep + 1).arg(m_comic.episodeTitle(ep));
         if (qAbs(m_zoom - 1.0) > 0.001)
             sub += QStringLiteral(" · %1%").arg(qRound(m_zoom * 100.0));
         // 广告页标记优先放在行首，避免被长集名省略号吞掉
         if (currentSpreadIsAd())
-            sub = QStringLiteral("广告页 · ") + subBase;
+            sub = L10n::ui(QStringLiteral("广告页 · ")) + subBase;
         const QFont f1 = uiFont(15, true);
         const QFont f2 = uiFont(12);
         p.setFont(f1);
@@ -1339,7 +1386,7 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
         p.setFont(uiFont(13, true));
         p.setPen(pal.chromeFg);
         p.drawText(line1, Qt::AlignVCenter | Qt::AlignLeft,
-                   QStringLiteral("第 %1 / %2 章").arg(m_chapter + 1).arg(m_novel.chapterCount()));
+                   L10n::ui(QStringLiteral("第 %1 / %2 章")).arg(m_chapter + 1).arg(m_novel.chapterCount()));
         const QString title = m_novel.chapterTitle(m_chapter);
         p.setFont(uiFont(11));
         p.setPen(pal.chromeMuted);
@@ -1365,13 +1412,13 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
         case HitKind::EpisodeMenu: {
             const int ep = qBound(0, m_comic.episodeOfPage(m_pageIndex), qMax(0, m_comic.episodeCount() - 1));
             const QString label = m_comic.episodeCount() > 1
-                    ? QStringLiteral("第 %1 / %2 集 ▾").arg(ep + 1).arg(m_comic.episodeCount())
-                    : QStringLiteral("选集 ▾");
+                    ? L10n::ui(QStringLiteral("第 %1 / %2 集 ▾")).arg(ep + 1).arg(m_comic.episodeCount())
+                    : L10n::ui(QStringLiteral("选集 ▾"));
             drawSegChip(p, h.rect, label, m_episodeMenuOpen, hover, pressed, true, pal);
             break;
         }
         case HitKind::SlackMode:
-            drawSegChip(p, h.rect, QStringLiteral("摸鱼"), false, hover, pressed, true, pal);
+            drawSegChip(p, h.rect, L10n::ui(QStringLiteral("摸鱼")), false, hover, pressed, true, pal);
             break;
         default:
             break;
@@ -1400,11 +1447,11 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
 
     // 行标签
     const QStringList labels = m_isComic
-            ? QStringList{QStringLiteral("阅读模式"), QStringLiteral("缩放"), QStringLiteral("页间距"),
-                          QStringLiteral("自动翻页"), QStringLiteral("亮度"), QStringLiteral("对比度"),
-                          QStringLiteral("底色"), QStringLiteral("广告页")}
-            : QStringList{QStringLiteral("字号"), QStringLiteral("行距"), QStringLiteral("主题"),
-                          QStringLiteral("自动翻页"), QStringLiteral("亮度"), QStringLiteral("对比度")};
+            ? QStringList{L10n::ui(QStringLiteral("阅读模式")), L10n::ui(QStringLiteral("缩放")), L10n::ui(QStringLiteral("页间距")),
+                          L10n::ui(QStringLiteral("自动翻页")), L10n::ui(QStringLiteral("亮度")), L10n::ui(QStringLiteral("对比度")),
+                          L10n::ui(QStringLiteral("底色")), L10n::ui(QStringLiteral("广告页"))}
+            : QStringList{L10n::ui(QStringLiteral("字号")), L10n::ui(QStringLiteral("行距")), L10n::ui(QStringLiteral("主题")),
+                          L10n::ui(QStringLiteral("自动翻页")), L10n::ui(QStringLiteral("亮度")), L10n::ui(QStringLiteral("对比度"))};
     p.setFont(uiFont(11));
     p.setPen(pal.barMuted);
     for (int i = 0; i < labels.size(); ++i) {
@@ -1421,13 +1468,13 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
         const bool pressed = (m_pressedKind == h.kind && m_pressedArg == h.arg);
         switch (h.kind) {
         case HitKind::ModeSingle:
-            drawSegChip(p, h.rect, QStringLiteral("单页"), m_comicMode == ComicMode::Single, hover, pressed, true, pal);
+            drawSegChip(p, h.rect, L10n::ui(QStringLiteral("单页")), m_comicMode == ComicMode::Single, hover, pressed, true, pal);
             break;
         case HitKind::ModeDouble:
-            drawSegChip(p, h.rect, QStringLiteral("双页"), m_comicMode == ComicMode::Double, hover, pressed, true, pal);
+            drawSegChip(p, h.rect, L10n::ui(QStringLiteral("双页")), m_comicMode == ComicMode::Double, hover, pressed, true, pal);
             break;
         case HitKind::ModeScroll:
-            drawSegChip(p, h.rect, QStringLiteral("卷轴"), m_comicMode == ComicMode::Scroll, hover, pressed, true, pal);
+            drawSegChip(p, h.rect, L10n::ui(QStringLiteral("卷轴")), m_comicMode == ComicMode::Scroll, hover, pressed, true, pal);
             break;
         case HitKind::ZoomOut:
             drawSegChip(p, h.rect, QStringLiteral("−"), false, hover, pressed, m_zoom > kMinZoom + 0.001, pal);
@@ -1442,13 +1489,13 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
             const int idx = qBound(0, h.arg, 3);
             const int val = kGapPresets[idx];
             const bool active = (m_pageGap == val);
-            drawSegChip(p, h.rect, val == 0 ? QStringLiteral("无") : QString::number(val), active, hover, pressed,
+            drawSegChip(p, h.rect, val == 0 ? L10n::ui(QStringLiteral("无")) : QString::number(val), active, hover, pressed,
                         true, pal);
             break;
         }
         case HitKind::AutoTurn: {
             const int sec = qBound(0, h.arg, 10);
-            const QString label = sec == 0 ? QStringLiteral("关") : QStringLiteral("%1s").arg(sec);
+            const QString label = sec == 0 ? L10n::ui(QStringLiteral("关")) : QStringLiteral("%1s").arg(sec);
             drawSegChip(p, h.rect, label, m_autoTurnSec == sec, hover, pressed, true, pal);
             break;
         }
@@ -1475,12 +1522,12 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
         case HitKind::BgColor: {
             const int idx = qBound(0, h.arg, 3);
             const QColor c(kStageBgPresets[idx]);
-            drawThemeChip(p, h.rect, QString::fromUtf8(kStageBgNames[idx]), c,
+            drawThemeChip(p, h.rect, L10n::ui(QString::fromUtf8(kStageBgNames[idx])), c,
                           m_stageBgColor.name() == c.name(), hover, pressed, pal);
             break;
         }
         case HitKind::MarkAd:
-            drawSegChip(p, h.rect, currentSpreadIsAd() ? QStringLiteral("取消广告标记") : QStringLiteral("标记当前页为广告"),
+            drawSegChip(p, h.rect, currentSpreadIsAd() ? L10n::ui(QStringLiteral("取消广告标记")) : L10n::ui(QStringLiteral("标记当前页为广告")),
                         currentSpreadIsAd(), hover, pressed, true, pal);
             break;
         case HitKind::FontDown:
@@ -1500,15 +1547,15 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
             break;
         }
         case HitKind::ThemePaper:
-            drawThemeChip(p, h.rect, QStringLiteral("纸白"), QColor(0xf4, 0xf0, 0xe6),
+            drawThemeChip(p, h.rect, L10n::ui(QStringLiteral("纸白")), QColor(0xf4, 0xf0, 0xe6),
                           m_novelTheme == NovelTheme::Paper, hover, pressed, pal);
             break;
         case HitKind::ThemeSepia:
-            drawThemeChip(p, h.rect, QStringLiteral("暖黄"), QColor(0xf0, 0xe2, 0xc4),
+            drawThemeChip(p, h.rect, L10n::ui(QStringLiteral("暖黄")), QColor(0xf0, 0xe2, 0xc4),
                           m_novelTheme == NovelTheme::Sepia, hover, pressed, pal);
             break;
         case HitKind::ThemeNight:
-            drawThemeChip(p, h.rect, QStringLiteral("墨黑"), QColor(0x1e, 0x1c, 0x19),
+            drawThemeChip(p, h.rect, L10n::ui(QStringLiteral("墨黑")), QColor(0x1e, 0x1c, 0x19),
                           m_novelTheme == NovelTheme::Night, hover, pressed, pal);
             break;
         default:
@@ -1552,11 +1599,11 @@ void ReadingWindow::paintEpisodeMenu(QPainter &p, const Palette &pal)
     p.setFont(uiFont(13, true));
     p.setPen(pal.barText);
     p.drawText(QRectF(m_episodeRect.left() + 16.0, m_episodeRect.top(), 120.0, kEpisodeHeaderH),
-               Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("选集"));
+               Qt::AlignVCenter | Qt::AlignLeft, L10n::ui(QStringLiteral("选集")));
     p.setFont(uiFont(11));
     p.setPen(pal.barMuted);
     p.drawText(QRectF(m_episodeRect.left(), m_episodeRect.top(), m_episodeRect.width() - 16.0, kEpisodeHeaderH),
-               Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("共 %1 集").arg(m_comic.episodeCount()));
+               Qt::AlignVCenter | Qt::AlignRight, L10n::ui(QStringLiteral("共 %1 集")).arg(m_comic.episodeCount()));
     p.fillRect(QRectF(m_episodeRect.left(), m_episodeRect.top() + kEpisodeHeaderH - 1.0,
                       m_episodeRect.width(), 1.0), pal.panelBorder);
 
@@ -1593,13 +1640,13 @@ void ReadingWindow::paintEpisodeMenu(QPainter &p, const Palette &pal)
             p.fillPath(bar, pal.accent);
         }
         // 左侧：第 N 集
-        const QString epNum = QStringLiteral("第 %1 集").arg(i + 1);
+        const QString epNum = L10n::ui(QStringLiteral("第 %1 集")).arg(i + 1);
         p.setFont(cur ? curTitleFont : titleFont);
         p.setPen(cur ? pal.accentText : pal.barText);
         p.drawText(QRectF(row.left() + 14.0, row.top(), 58.0, row.height()),
                    Qt::AlignVCenter | Qt::AlignLeft, epNum);
         // 右侧：页数
-        const QString pageText = QStringLiteral("%1 页").arg(m_comic.episodePageCount(i));
+        const QString pageText = L10n::ui(QStringLiteral("%1 页")).arg(m_comic.episodePageCount(i));
         p.setFont(smallFont);
         p.setPen(cur ? pal.accentText : pal.barMuted);
         const double pageW = smallFm.horizontalAdvance(pageText);
@@ -1655,12 +1702,12 @@ void ReadingWindow::paintJumpOverlay(QPainter &p, const Palette &pal)
     p.setFont(uiFont(14, true));
     p.setPen(pal.barText);
     p.drawText(QRectF(panel.left(), panel.top() + 16.0, panel.width(), 24.0), Qt::AlignCenter,
-               QStringLiteral("跳到第几页"));
+               L10n::ui(QStringLiteral("跳到第几页")));
     p.setFont(uiFont(11));
     p.setPen(pal.barMuted);
     const QString sub = m_comic.episodeCount() > 1 && ep >= 0
-            ? QStringLiteral("当前第 %1 集 · 共 %2 页").arg(ep + 1).arg(epCount)
-            : QStringLiteral("共 %1 页").arg(epCount);
+            ? L10n::ui(QStringLiteral("当前第 %1 集 · 共 %2 页")).arg(ep + 1).arg(epCount)
+            : L10n::ui(QStringLiteral("共 %1 页")).arg(epCount);
     p.drawText(QRectF(panel.left(), panel.top() + 42.0, panel.width(), 20.0), Qt::AlignCenter, sub);
 
     const QRectF inputRect(panel.center().x() - 96.0, panel.top() + 72.0, 192.0, 40.0);
@@ -1673,7 +1720,7 @@ void ReadingWindow::paintJumpOverlay(QPainter &p, const Palette &pal)
         p.setFont(uiFont(13));
         p.setPen(pal.barMuted);
         p.drawText(inputRect.adjusted(12.0, 0.0, -12.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft,
-                   QStringLiteral("输入页码"));
+                   L10n::ui(QStringLiteral("输入页码")));
     } else {
         p.setFont(uiFont(16, true));
         p.setPen(pal.barText);
@@ -1683,7 +1730,7 @@ void ReadingWindow::paintJumpOverlay(QPainter &p, const Palette &pal)
     p.setFont(uiFont(11));
     p.setPen(pal.barMuted);
     p.drawText(QRectF(panel.left(), panel.top() + 122.0, panel.width(), 20.0), Qt::AlignCenter,
-               QStringLiteral("Enter 跳转 · Esc 取消"));
+               L10n::ui(QStringLiteral("Enter 跳转 · Esc 取消")));
     p.restore();
 }
 
@@ -1751,7 +1798,7 @@ void ReadingWindow::paintSlackCover(QPainter &p)
     p.setFont(uiFont(11, true));
     p.setPen(QColor(0xff, 0xff, 0xff, 235));
     p.drawText(QRectF(top.left() + 16.0, top.top(), top.width() * 0.6, top.height()),
-               Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("季度工作总结.docx - Word"));
+               Qt::AlignVCenter | Qt::AlignLeft, L10n::ui(QStringLiteral("季度工作总结.docx - Word")));
     QFont mf(QStringLiteral("Segoe MDL2 Assets"));
     mf.setPixelSize(11);
     p.setFont(mf);
@@ -1763,8 +1810,8 @@ void ReadingWindow::paintSlackCover(QPainter &p)
     const QRectF ribbon(r.left(), top.bottom(), r.width(), 58.0);
     p.fillRect(ribbon, QColor(0xf8, 0xf9, 0xfb));
     p.fillRect(QRectF(ribbon.left(), ribbon.bottom() - 1.0, ribbon.width(), 1.0), QColor(0xdc, 0xe1, 0xe7));
-    const QStringList tabs = {QStringLiteral("文件"), QStringLiteral("开始"), QStringLiteral("插入"),
-                              QStringLiteral("布局"), QStringLiteral("引用"), QStringLiteral("审阅"), QStringLiteral("视图")};
+    const QStringList tabs = {L10n::ui(QStringLiteral("文件")), L10n::ui(QStringLiteral("开始")), L10n::ui(QStringLiteral("插入")),
+                              L10n::ui(QStringLiteral("布局")), L10n::ui(QStringLiteral("引用")), L10n::ui(QStringLiteral("审阅")), L10n::ui(QStringLiteral("视图"))};
     const QFont tabFont = uiFont(11);
     p.setFont(tabFont);
     const QFontMetricsF tfm(tabFont);
@@ -1801,12 +1848,12 @@ void ReadingWindow::paintSlackCover(QPainter &p)
     p.setFont(uiFont(20, true));
     p.setPen(QColor(0x22, 0x26, 0x2b));
     p.drawText(QRectF(page.left() + padX, y, textW, 30.0), Qt::AlignHCenter | Qt::AlignVCenter,
-               QStringLiteral("2027 年度工作总结"));
+               L10n::ui(QStringLiteral("2027 年度工作总结")));
     y += 36.0;
     p.setFont(uiFont(10));
     p.setPen(QColor(0x7a, 0x82, 0x8c));
     p.drawText(QRectF(page.left() + padX, y, textW, 18.0), Qt::AlignHCenter | Qt::AlignVCenter,
-               QStringLiteral("市场部 · 内部资料"));
+               L10n::ui(QStringLiteral("市场部 · 内部资料")));
     y += 34.0;
 
     auto drawSection = [&](const QString &heading, const QString &body) {
@@ -1825,21 +1872,21 @@ void ReadingWindow::paintSlackCover(QPainter &p)
             return;
     };
     if (y < page.bottom() - 80.0)
-        drawSection(QStringLiteral("一、本季度主要工作"),
-                    QStringLiteral("本季度围绕年度目标，持续推进重点项目落地，整体业务保持稳中向好。团队完成核心产品迭代 3 次，优化重点流程 5 项，客户满意度较上季度提升 6.8%。"));
+        drawSection(L10n::ui(QStringLiteral("一、本季度主要工作")),
+                    L10n::ui(QStringLiteral("本季度围绕年度目标，持续推进重点项目落地，整体业务保持稳中向好。团队完成核心产品迭代 3 次，优化重点流程 5 项，客户满意度较上季度提升 6.8%。")));
     if (y < page.bottom() - 80.0)
-        drawSection(QStringLiteral("二、存在的问题与不足"),
-                    QStringLiteral("部分项目复盘不够及时，跨部门协作的信息同步仍有提升空间；后续将通过周例会纪要和任务看板及时跟踪，确保问题闭环。"));
+        drawSection(L10n::ui(QStringLiteral("二、存在的问题与不足")),
+                    L10n::ui(QStringLiteral("部分项目复盘不够及时，跨部门协作的信息同步仍有提升空间；后续将通过周例会纪要和任务看板及时跟踪，确保问题闭环。")));
     if (y < page.bottom() - 80.0)
-        drawSection(QStringLiteral("三、下季度工作计划"),
-                    QStringLiteral("继续聚焦核心业务，完善数据口径与过程管理，按计划推进重点版本上线，并做好人员分工与风险预案。"));
+        drawSection(L10n::ui(QStringLiteral("三、下季度工作计划")),
+                    L10n::ui(QStringLiteral("继续聚焦核心业务，完善数据口径与过程管理，按计划推进重点版本上线，并做好人员分工与风险预案。")));
     if (y < page.bottom() - 80.0)
-        drawSection(QStringLiteral("四、需要协调的事项"),
-                    QStringLiteral("请相关部门协助确认下季度预算与资源排期，便于项目按节点推进。"));
+        drawSection(L10n::ui(QStringLiteral("四、需要协调的事项")),
+                    L10n::ui(QStringLiteral("请相关部门协助确认下季度预算与资源排期，便于项目按节点推进。")));
     p.setFont(uiFont(11));
     p.setPen(QColor(0x5b, 0x64, 0x6e));
     p.drawText(QRectF(page.left() + padX, page.bottom() - 34.0, textW, 20.0), Qt::AlignVCenter | Qt::AlignRight,
-               QStringLiteral("2027 年 1 月"));
+               L10n::ui(QStringLiteral("2027 年 1 月")));
 
     // 底部状态栏
     const QRectF status(r.left(), r.bottom() - 24.0, r.width(), 24.0);
@@ -1847,9 +1894,9 @@ void ReadingWindow::paintSlackCover(QPainter &p)
     p.setFont(uiFont(10));
     p.setPen(QColor(255, 255, 255, 220));
     p.drawText(QRectF(status.left() + 16.0, status.top(), 360.0, status.height()), Qt::AlignVCenter | Qt::AlignLeft,
-               QStringLiteral("第 1 页，共 3 页       字数：1,286"));
+               L10n::ui(QStringLiteral("第 1 页，共 3 页       字数：1,286")));
     p.drawText(QRectF(status.right() - 220.0, status.top(), 204.0, status.height()), Qt::AlignVCenter | Qt::AlignRight,
-               QStringLiteral("中文(中国)       100%"));
+               L10n::ui(QStringLiteral("中文(中国)       100%")));
     p.restore();
 }
 
@@ -2042,7 +2089,7 @@ QImage ReadingWindow::imageFor(int page)
         img = m_comic.image(page, &err);
         if (img.isNull()) {
             m_failedPages.insert(page);
-            qWarning().noquote() << QStringLiteral("阅读窗口：第 %1 页解码失败：%2").arg(page + 1).arg(err);
+            qWarning().noquote() << L10n::ui(QStringLiteral("阅读窗口：第 %1 页解码失败：%2")).arg(page + 1).arg(err);
         }
     }
     m_images.insert(page, img);
@@ -2195,7 +2242,7 @@ void ReadingWindow::setComicMode(ComicMode mode, bool persist)
             QString err;
             ReadingDao(*m_database).saveComicMode(m_bookId, modeKey, &err);
             if (!err.isEmpty())
-                qWarning().noquote() << QStringLiteral("阅读窗口：保存每本漫画的阅读模式失败：%1").arg(err);
+                qWarning().noquote() << L10n::ui(QStringLiteral("阅读窗口：保存每本漫画的阅读模式失败：%1")).arg(err);
         }
     }
     clampPan();
@@ -2357,7 +2404,7 @@ void ReadingWindow::toggleAdPage()
                     m_adPages.remove(p);
                 changed = true;
             } else if (!err.isEmpty()) {
-                qWarning().noquote() << QStringLiteral("阅读窗口：保存广告页标记失败：%1").arg(err);
+                qWarning().noquote() << L10n::ui(QStringLiteral("阅读窗口：保存广告页标记失败：%1")).arg(err);
             }
         }
     } else {
@@ -2749,7 +2796,7 @@ void ReadingWindow::rebuildNovelDoc(bool keepFraction)
         QTextCharFormat cf;
         cf.setFont(f);
         cf.setForeground(pal.stageMuted);
-        addBlock(bf, cf, QStringLiteral("· 全 书 完 ·"));
+        addBlock(bf, cf, L10n::ui(QStringLiteral("· 全 书 完 ·")));
     }
 
     m_doc = std::move(doc);
@@ -2845,12 +2892,12 @@ void ReadingWindow::paintToc(QPainter &p, const Palette &pal)
     p.setFont(uiFont(16, true));
     p.setPen(pal.barText);
     p.drawText(QRectF(dr.left() + 22.0, dr.top(), dr.width() - 44.0, kTocHeaderH),
-               Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("目录"));
+               Qt::AlignVCenter | Qt::AlignLeft, L10n::ui(QStringLiteral("目录")));
     p.setFont(uiFont(11));
     p.setPen(pal.barMuted);
     p.drawText(QRectF(dr.left() + 22.0, dr.top(), dr.width() - 44.0, kTocHeaderH),
                Qt::AlignVCenter | Qt::AlignRight,
-               QStringLiteral("共 %1 章").arg(m_novel.chapterCount()));
+               L10n::ui(QStringLiteral("共 %1 章")).arg(m_novel.chapterCount()));
     p.fillRect(QRectF(dr.left(), dr.top() + kTocHeaderH - 1.0, dr.width() - 1.0, 1.0), pal.barLine);
 
     // 列表
@@ -3091,7 +3138,7 @@ void ReadingWindow::saveProgressNow()
     QString err;
     ReadingDao(*m_database).saveProgress(pr, &err);
     if (!err.isEmpty())
-        qWarning().noquote() << QStringLiteral("阅读窗口：保存阅读进度失败：%1").arg(err);
+        qWarning().noquote() << L10n::ui(QStringLiteral("阅读窗口：保存阅读进度失败：%1")).arg(err);
 }
 
 void ReadingWindow::addHistoryForSession()
@@ -3118,24 +3165,24 @@ void ReadingWindow::addHistoryForSession()
             const int epStart = m_comic.firstPageOfEpisode(ep);
             const int local = qBound(0, page - epStart, qMax(1, m_comic.episodePageCount(ep)) - 1);
             e.detail = m_comic.episodeCount() > 1
-                    ? QStringLiteral("第 %1 集 · 第 %2 页").arg(ep + 1).arg(local + 1)
-                    : (pc > 0 ? QStringLiteral("第 %1 页").arg(local + 1) : QStringLiteral("漫画"));
+                    ? L10n::ui(QStringLiteral("第 %1 集 · 第 %2 页")).arg(ep + 1).arg(local + 1)
+                    : (pc > 0 ? L10n::ui(QStringLiteral("第 %1 页")).arg(local + 1) : L10n::ui(QStringLiteral("漫画")));
         } else {
-            e.detail = pc > 0 ? QStringLiteral("第 %1 页").arg(page + 1) : QStringLiteral("漫画");
+            e.detail = pc > 0 ? L10n::ui(QStringLiteral("第 %1 页")).arg(page + 1) : L10n::ui(QStringLiteral("漫画"));
         }
         e.percent = ReaderMath::comicPercent(page, pc);
     } else {
         QString t = m_novel.chapterTitle(m_chapter);
         if (t.size() > 16)
             t = t.left(15) + QStringLiteral("…");
-        e.detail = QStringLiteral("第 %1 章 · %2").arg(m_chapter + 1).arg(t);
+        e.detail = L10n::ui(QStringLiteral("第 %1 章 · %2")).arg(m_chapter + 1).arg(t);
         e.percent = ReaderMath::novelPercent(m_chapter, m_novel.chapterCount(), novelFraction());
     }
     ReadingDao dao(*m_database);
     QString err;
     dao.addHistory(e, &err);
     if (!err.isEmpty()) {
-        qWarning().noquote() << QStringLiteral("阅读窗口：写入阅读历史失败：%1").arg(err);
+        qWarning().noquote() << L10n::ui(QStringLiteral("阅读窗口：写入阅读历史失败：%1")).arg(err);
         return;
     }
     dao.pruneHistory(m_settings ? m_settings->historyLimit() : 1000);
@@ -3345,9 +3392,9 @@ void ReadingWindow::toggleSlackMode()
         m_draggingSlider = false;
         if (m_chromeTimer)
             m_chromeTimer->stop();
-        setWindowTitle(QStringLiteral("季度工作总结.docx - Word"));
+        setWindowTitle(L10n::ui(QStringLiteral("季度工作总结.docx - Word")));
     } else {
-        setWindowTitle(QStringLiteral("《%1》 · 墨卷阅读").arg(m_book.title));
+        setWindowTitle(L10n::ui(QStringLiteral("《%1》 · 墨卷阅读")).arg(m_book.title));
     }
     restartAutoTimer();
     rebuildHits();
@@ -3672,7 +3719,8 @@ void ReadingWindow::keyPressEvent(QKeyEvent *event)
 {
     const int key = event->key();
     if (m_slackMode) {
-        if (key == Qt::Key_Escape || key == Qt::Key_QuoteLeft || key == Qt::Key_AsciiTilde)
+        if (key == Qt::Key_Escape || key == Qt::Key_QuoteLeft || key == Qt::Key_AsciiTilde
+                || (key == Qt::Key_M && (event->modifiers() & Qt::ControlModifier)))
             toggleSlackMode();
         event->accept();
         return;
@@ -3725,6 +3773,19 @@ void ReadingWindow::keyPressEvent(QKeyEvent *event)
         toggleSlackMode();
         event->accept();
         return;
+    }
+    // 第 21 步：Ctrl+M 摸鱼模式开关（漫画 / 小说通用）；Ctrl+E 预留编辑模式入口
+    if (event->modifiers() & Qt::ControlModifier) {
+        if (key == Qt::Key_M) {
+            toggleSlackMode();
+            event->accept();
+            return;
+        }
+        if (key == Qt::Key_E) {
+            showOsd(L10n::ui(QStringLiteral("编辑模式将在「编辑漫画」阶段接入（Ctrl+E 已预留）")), 2200);
+            event->accept();
+            return;
+        }
     }
 
     if (m_isComic) {

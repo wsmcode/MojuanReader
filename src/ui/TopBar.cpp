@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QToolButton>
 #include <QVariantAnimation>
+#include "L10n.h"
 
 namespace {
 
@@ -24,26 +25,26 @@ QList<ToolDef> toolsForPage(int page)
 {
     if (page == 0) {   // 阅读页
         return {
-            { Glyphs::Import,   QStringLiteral("导入"),     QStringLiteral("import"),   true  },
-            { Glyphs::Continue, QStringLiteral("继续阅读"), QStringLiteral("continue"), false },
-            { Glyphs::WantRead, QStringLiteral("添加待读"), QStringLiteral("want_read"), false },
+            { Glyphs::Import,   L10n::ui(QStringLiteral("导入")),     QStringLiteral("import"),   true  },
+            { Glyphs::Continue, L10n::ui(QStringLiteral("继续阅读")), QStringLiteral("continue"), false },
+            { Glyphs::WantRead, L10n::ui(QStringLiteral("添加待读")), QStringLiteral("want_read"), false },
         };
     }
     if (page == 1) {   // 书架页
         return {
-            { Glyphs::Import, QStringLiteral("导入"), QStringLiteral("import"), true  },
-            { Glyphs::Grid,   QStringLiteral("网格"), QStringLiteral("view_grid"), false },
-            { Glyphs::List,   QStringLiteral("列表"), QStringLiteral("view_list"), false },
-            { Glyphs::Sort,     QStringLiteral("排序"),     QStringLiteral("sort"), false },
-            { Glyphs::Filter,   QStringLiteral("筛选"),     QStringLiteral("filter"), false },
-            { Glyphs::Language, QStringLiteral("简繁"),     QStringLiteral("convert_script"), false },
-            { Glyphs::Edit,     QStringLiteral("批量编辑"), QStringLiteral("batch_edit"), false },
-            { Glyphs::List,     QStringLiteral("分集管理"), QStringLiteral("episode_manage"), false },
+            { Glyphs::Import, L10n::ui(QStringLiteral("导入")), QStringLiteral("import"), true  },
+            { Glyphs::Grid,   L10n::ui(QStringLiteral("网格")), QStringLiteral("view_grid"), false },
+            { Glyphs::List,   L10n::ui(QStringLiteral("列表")), QStringLiteral("view_list"), false },
+            { Glyphs::Sort,     L10n::ui(QStringLiteral("排序")),     QStringLiteral("sort"), false },
+            { Glyphs::Filter,   L10n::ui(QStringLiteral("筛选")),     QStringLiteral("filter"), false },
+            { Glyphs::Language, L10n::ui(QStringLiteral("简繁")),     QStringLiteral("convert_script"), false },
+            { Glyphs::Edit,     L10n::ui(QStringLiteral("批量编辑")), QStringLiteral("batch_edit"), false },
+            { Glyphs::List,     L10n::ui(QStringLiteral("分集管理")), QStringLiteral("episode_manage"), false },
         };
     }
     if (page == 3) {   // 简介页（当前页模式）：只留“返回书架”
         return {
-            { Glyphs::Back, QStringLiteral("返回书架"), QStringLiteral("detail_back"), false },
+            { Glyphs::Back, L10n::ui(QStringLiteral("返回书架")), QStringLiteral("detail_back"), false },
         };
     }
     return {};         // 设置页：暂时没有工具，只保留右侧搜索
@@ -52,9 +53,9 @@ QList<ToolDef> toolsForPage(int page)
 QString searchPlaceholderForPage(int page)
 {
     switch (page) {
-    case 0:  return QStringLiteral("搜索阅读记录");
-    case 1:  return QStringLiteral("搜索书名、作者、标签");
-    default: return QStringLiteral("搜索设置项");
+    case 0:  return L10n::ui(QStringLiteral("搜索阅读记录"));
+    case 1:  return L10n::ui(QStringLiteral("搜索书名、作者、标签"));
+    default: return L10n::ui(QStringLiteral("搜索设置项"));
     }
 }
 
@@ -92,7 +93,7 @@ TopBar::TopBar(QWidget *parent)
     m_searchBtn->setIcon(Glyphs::makeIcon(Glyphs::Search, Theme::inkSoft(), 14));
     m_searchBtn->setIconSize(QSize(16, 16));
     m_searchBtn->setCursor(Qt::PointingHandCursor);
-    m_searchBtn->setToolTip(QStringLiteral("搜索"));
+    m_searchBtn->setToolTip(L10n::ui(QStringLiteral("搜索")));
     m_searchBtn->setFocusPolicy(Qt::NoFocus);
     lay->addWidget(m_searchBtn);
 
@@ -184,6 +185,14 @@ void TopBar::rebuildTools(int page)
                 || id == QLatin1String("batch_edit")) {
             btn->setCheckable(true);
         }
+        static const QHash<QString, QString> tips = {
+            { QStringLiteral("import"), L10n::ui(QStringLiteral("导入书籍（Ctrl+O）")) },
+            { QStringLiteral("view_grid"), L10n::ui(QStringLiteral("网格视图（Ctrl+1）")) },
+            { QStringLiteral("view_list"), L10n::ui(QStringLiteral("列表视图（Ctrl+2）")) },
+            { QStringLiteral("convert_script"), L10n::ui(QStringLiteral("书名简繁转换（Ctrl+T）")) },
+            { QStringLiteral("want_read"), L10n::ui(QStringLiteral("添加待读（Alt+W）")) },
+        };
+        btn->setToolTip(tips.value(id, def.text));
         m_toolButtons.insert(id, btn);
         connect(btn, &QToolButton::clicked, this, [this, id, btn] {
             emit toolTriggered(id, btn->mapToGlobal(QPoint(0, btn->height())));
@@ -203,6 +212,25 @@ QPoint TopBar::toolAnchor(const QString &id) const
     if (QToolButton *btn = m_toolButtons.value(id))
         return btn->mapToGlobal(QPoint(0, btn->height()));
     return QPoint();
+}
+
+void TopBar::openSearch()
+{
+    if (!m_searchBtn || !m_searchBtn->isVisible())
+        return;
+    if (m_searchEdit->width() <= 0) {
+        if (m_searchAnim->state() == QAbstractAnimation::Running)
+            m_searchAnim->stop();
+        m_searchEdit->setVisible(true);
+        m_searchAnim->setStartValue(0);
+        m_searchAnim->setEndValue(kSearchWidth);
+        m_searchAnim->start();
+        m_searchEdit->setFocus(Qt::OtherFocusReason);
+    } else {
+        m_searchEdit->setVisible(true);
+        m_searchEdit->setFocus(Qt::OtherFocusReason);
+        m_searchEdit->selectAll();
+    }
 }
 
 void TopBar::toggleSearch()

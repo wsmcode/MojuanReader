@@ -80,6 +80,19 @@ public:
     QString bookDetailMode() const;
     void setBookDetailMode(const QString &mode);
 
+    // ---- 界面语言（简体 / 繁体）----
+    // "zh-Hans"（默认）或 "zh-Hant"；切换后重启生效。
+    QString uiLanguage() const;
+    void setUiLanguage(const QString &language);
+
+    // ---- 新手引导 ----
+    bool onboardingDone() const;                 // 默认 false，首次启动显示一次引导
+    void setOnboardingDone(bool done);
+
+    // ---- 无障碍：高对比度 ----
+    bool highContrast() const;                   // 默认 false
+    void setHighContrast(bool enabled);
+
     // ---- 界面：书架默认视图 / 默认排序 ----
     // defaultSort：updated / created / title / published / favorite / lastread / readcount / filesize
     // defaultView：grid / list

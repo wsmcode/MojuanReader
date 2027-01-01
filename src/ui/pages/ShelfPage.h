@@ -96,6 +96,8 @@ public:
     void splitSelectedEpisodes();
     void addSelectedToFavoriteFolder();
     void addSelectedToCategory();
+    // 第 21 步快捷键 Alt+W：把当前键盘焦点卡片（没有焦点时取当前书架第一本）加入待读清单
+    bool addCurrentToReadingList();
 
 public slots:
     void reload();
@@ -133,6 +135,8 @@ private:
     void applySidebarGeometry();         // 按收起状态设置侧栏宽度
     void refreshCollapsedBar();          // 收起时的一段竖条快捷按钮
     void updateCoverHeights();           // 按当前列宽统一重算网格封面高度（保持默认封面比例）
+    void relayoutGridForWidth();         // 第 21 步响应式：按可用宽度在 2~4 列间调整，原地重排卡片不闪烁
+    int gridColumnsForWidth(int width) const;
     void convertBooks(const QList<qint64> &bookIds, bool toTraditional);   // 批量简繁核心（直接写库）
     void refreshEntriesInPlace();   // 简繁转换后原地更新卡片标题 / 作者，不销毁重建，避免闪烁
     void toggleBatchSelection(qint64 bookId);
@@ -148,6 +152,7 @@ private:
     AppSettings *m_settings = nullptr;
 
     ViewMode m_viewMode = ViewMode::Grid;
+    int m_gridColumns = 4;   // 第 21 步响应式网格：宽屏 4 列，中屏 3 列，窄屏 2 列
     std::optional<BookType> m_typeFilter = BookType::Comic;   // 漫画 / 小说分开：始终命中其中一栏，没有“全部”
     ShelfQuery::Sort m_sortMode = ShelfQuery::Sort::CreatedDesc;
     QString m_searchText;

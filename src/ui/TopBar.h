@@ -40,6 +40,9 @@ public:
     // 某个工具按钮左下角的屏幕坐标（快捷键弹出菜单时复用按钮位置）；找不到返回 QPoint()
     QPoint toolAnchor(const QString &id) const;
 
+    // 快捷键 Ctrl+F：展开搜索框并聚焦（已经展开时直接全选输入框内容）
+    void openSearch();
+
 signals:
     // 第二个参数是按钮左下角的屏幕坐标，AppShell 用它弹排序 / 筛选 / 导入菜单
     void toolTriggered(const QString &id, const QPoint &globalPos);

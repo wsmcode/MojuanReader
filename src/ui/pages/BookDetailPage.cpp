@@ -38,6 +38,7 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include "../L10n.h"
 #include <QImage>
 #include <functional>
 #include <memory>
@@ -107,18 +108,18 @@ constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
 
 QString typeText(BookType type)
 {
-    return type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+    return type == BookType::Novel ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"));
 }
 
 QString kindText(FileKind kind)
 {
     switch (kind) {
-    case FileKind::Folder: return QStringLiteral("文件夹");
-    case FileKind::Zip:    return QStringLiteral("ZIP 压缩包");
-    case FileKind::Cbz:    return QStringLiteral("CBZ 漫画包");
-    case FileKind::Txt:    return QStringLiteral("TXT 文本");
-    case FileKind::Epub:   return QStringLiteral("EPUB 电子书");
-    default:               return QStringLiteral("其他");
+    case FileKind::Folder: return L10n::ui(QStringLiteral("文件夹"));
+    case FileKind::Zip:    return L10n::ui(QStringLiteral("ZIP 压缩包"));
+    case FileKind::Cbz:    return L10n::ui(QStringLiteral("CBZ 漫画包"));
+    case FileKind::Txt:    return L10n::ui(QStringLiteral("TXT 文本"));
+    case FileKind::Epub:   return L10n::ui(QStringLiteral("EPUB 电子书"));
+    default:               return L10n::ui(QStringLiteral("其他"));
     }
 }
 
@@ -222,8 +223,8 @@ void BookDetailPage::buildUi()
     // ---------- 页头 ----------
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
-    titleCol->addWidget(makeLabel(QStringLiteral("简介"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("查看书籍信息，整理简介、标签、评分、阅读状态与收藏夹；简介默认只读，点「编辑」才可修改"),
+    titleCol->addWidget(makeLabel(L10n::ui(QStringLiteral("简介")), QStringLiteral("PageTitle"), canvas));
+    titleCol->addWidget(makeLabel(L10n::ui(QStringLiteral("查看书籍信息，整理简介、标签、评分、阅读状态与收藏夹；简介默认只读，点「编辑」才可修改")),
                                   QStringLiteral("PageSub"), canvas));
     root->addLayout(titleCol);
 
@@ -241,31 +242,31 @@ void BookDetailPage::buildUi()
     m_missingBadge->setFixedSize(22, 22);
     m_missingBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     missingHead->addWidget(m_missingBadge, 0, Qt::AlignVCenter);
-    m_missingTitle = makeLabel(QStringLiteral("文件丢失"), QStringLiteral("MissingTitle"), m_missingCard);
+    m_missingTitle = makeLabel(L10n::ui(QStringLiteral("文件丢失")), QStringLiteral("MissingTitle"), m_missingCard);
     missingHead->addWidget(m_missingTitle, 0, Qt::AlignVCenter);
     missingHead->addStretch(1);
-    m_recheckBtn = new QPushButton(QStringLiteral("重新检测"), m_missingCard);
+    m_recheckBtn = new QPushButton(L10n::ui(QStringLiteral("重新检测")), m_missingCard);
     m_recheckBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_recheckBtn->setCursor(Qt::PointingHandCursor);
     m_recheckBtn->setFocusPolicy(Qt::NoFocus);
     m_recheckBtn->setFixedHeight(30);
-    m_recheckBtn->setToolTip(QStringLiteral("移动硬盘 / U 盘重新接入后点这里，检查原存储位置并刷新文件记录"));
+    m_recheckBtn->setToolTip(L10n::ui(QStringLiteral("移动硬盘 / U 盘重新接入后点这里，检查原存储位置并刷新文件记录")));
     connect(m_recheckBtn, &QPushButton::clicked, this, &BookDetailPage::recheckSourceFile);
     missingHead->addWidget(m_recheckBtn);
-    m_ignoreMismatchBtn = new QPushButton(QStringLiteral("忽略标记"), m_missingCard);
+    m_ignoreMismatchBtn = new QPushButton(L10n::ui(QStringLiteral("忽略标记")), m_missingCard);
     m_ignoreMismatchBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_ignoreMismatchBtn->setCursor(Qt::PointingHandCursor);
     m_ignoreMismatchBtn->setFocusPolicy(Qt::NoFocus);
     m_ignoreMismatchBtn->setFixedHeight(30);
-    m_ignoreMismatchBtn->setToolTip(QStringLiteral("确认这个文件没问题，忽略「元数据不符」提醒（仅页数 / 章节数或重复关联不符时可忽略）"));
+    m_ignoreMismatchBtn->setToolTip(L10n::ui(QStringLiteral("确认这个文件没问题，忽略「元数据不符」提醒（仅页数 / 章节数或重复关联不符时可忽略）")));
     connect(m_ignoreMismatchBtn, &QPushButton::clicked, this, &BookDetailPage::ignoreMismatchedSource);
     missingHead->addWidget(m_ignoreMismatchBtn);
-    m_changeSourceBtn = new QPushButton(QStringLiteral("更改存储位置…"), m_missingCard);
+    m_changeSourceBtn = new QPushButton(L10n::ui(QStringLiteral("更改存储位置…")), m_missingCard);
     m_changeSourceBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_changeSourceBtn->setCursor(Qt::PointingHandCursor);
     m_changeSourceBtn->setFocusPolicy(Qt::NoFocus);
     m_changeSourceBtn->setFixedHeight(30);
-    m_changeSourceBtn->setToolTip(QStringLiteral("文件被移动、改名或换了盘符时，选择它现在所在的位置重新关联"));
+    m_changeSourceBtn->setToolTip(L10n::ui(QStringLiteral("文件被移动、改名或换了盘符时，选择它现在所在的位置重新关联")));
     connect(m_changeSourceBtn, &QPushButton::clicked, this, &BookDetailPage::changeSourceLocation);
     missingHead->addWidget(m_changeSourceBtn);
     missingLay->addLayout(missingHead);
@@ -300,20 +301,20 @@ void BookDetailPage::buildUi()
     coverCol->addWidget(coverFrame, 0, Qt::AlignHCenter);
 
     // 更换封面：放在封面卡片外面下方的轻文字链接，不再塞进封面框里显得臃肿
-    m_changeCoverBtn = new QPushButton(QStringLiteral("更换封面…"), hero);
+    m_changeCoverBtn = new QPushButton(L10n::ui(QStringLiteral("更换封面…")), hero);
     m_changeCoverBtn->setObjectName(QStringLiteral("TextLinkBtn"));
     m_changeCoverBtn->setFixedHeight(22);
     m_changeCoverBtn->setCursor(Qt::PointingHandCursor);
     m_changeCoverBtn->setFocusPolicy(Qt::NoFocus);
-    m_changeCoverBtn->setToolTip(QStringLiteral("从本地选一张图片作为这本书的自定义封面"));
+    m_changeCoverBtn->setToolTip(L10n::ui(QStringLiteral("从本地选一张图片作为这本书的自定义封面")));
     connect(m_changeCoverBtn, &QPushButton::clicked, this, &BookDetailPage::changeCover);
 
-    m_manageCoversBtn = new QPushButton(QStringLiteral("封面管理"), hero);
+    m_manageCoversBtn = new QPushButton(L10n::ui(QStringLiteral("封面管理")), hero);
     m_manageCoversBtn->setObjectName(QStringLiteral("TextLinkBtn"));
     m_manageCoversBtn->setFixedHeight(22);
     m_manageCoversBtn->setCursor(Qt::PointingHandCursor);
     m_manageCoversBtn->setFocusPolicy(Qt::NoFocus);
-    m_manageCoversBtn->setToolTip(QStringLiteral("查看自动提取与手动保存的所有封面，可切换当前封面、删除不要的封面，或从漫画某一页提取封面"));
+    m_manageCoversBtn->setToolTip(L10n::ui(QStringLiteral("查看自动提取与手动保存的所有封面，可切换当前封面、删除不要的封面，或从漫画某一页提取封面")));
     connect(m_manageCoversBtn, &QPushButton::clicked, this, &BookDetailPage::toggleCoverPanel);
     auto *coverLinkRow = new QHBoxLayout;
     coverLinkRow->setContentsMargins(0, 0, 0, 0);
@@ -342,7 +343,7 @@ void BookDetailPage::buildUi()
     m_kindBadge->setAlignment(Qt::AlignCenter);
     m_kindBadge->setFixedHeight(20);
     m_kindBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_sourceBadge = makeLabel(QStringLiteral("本地"), QStringLiteral("TypeBadgeMuted"), hero);
+    m_sourceBadge = makeLabel(L10n::ui(QStringLiteral("本地")), QStringLiteral("TypeBadgeMuted"), hero);
     m_sourceBadge->setAlignment(Qt::AlignCenter);
     m_sourceBadge->setFixedHeight(20);
     m_sourceBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -370,7 +371,7 @@ void BookDetailPage::buildUi()
     col->addSpacing(4);
     auto *starRow = new QHBoxLayout;
     starRow->setSpacing(4);
-    starRow->addWidget(makeLabel(QStringLiteral("评分"), QStringLiteral("FieldLabel"), hero));
+    starRow->addWidget(makeLabel(L10n::ui(QStringLiteral("评分")), QStringLiteral("FieldLabel"), hero));
     starRow->addSpacing(6);
     for (int i = 0; i < 5; ++i) {
         auto *star = new QToolButton(hero);
@@ -379,7 +380,7 @@ void BookDetailPage::buildUi()
         star->setFixedSize(28, 28);
         star->setCursor(Qt::PointingHandCursor);
         star->setFocusPolicy(Qt::NoFocus);
-        star->setToolTip(QStringLiteral("点击设为 %1 星（再点一次清除）").arg(i + 1));
+        star->setToolTip(L10n::ui(QStringLiteral("点击设为 %1 星（再点一次清除）")).arg(i + 1));
         star->installEventFilter(this);
         connect(star, &QToolButton::clicked, this, [this, i] {
             if (!m_book)
@@ -395,12 +396,12 @@ void BookDetailPage::buildUi()
     m_favoriteState = makeLabel(QString(), QStringLiteral("FavoriteState"), hero);
     m_favoriteState->installEventFilter(this);
     starRow->addWidget(m_favoriteState);
-    m_resetRatingBtn = new QPushButton(QStringLiteral("重置评分"), hero);
+    m_resetRatingBtn = new QPushButton(L10n::ui(QStringLiteral("重置评分")), hero);
     m_resetRatingBtn->setObjectName(QStringLiteral("TextLinkBtn"));
     m_resetRatingBtn->setCursor(Qt::PointingHandCursor);
     m_resetRatingBtn->setFocusPolicy(Qt::NoFocus);
     m_resetRatingBtn->setFixedHeight(24);
-    m_resetRatingBtn->setToolTip(QStringLiteral("把评分清零、回到未评分（误触星标时用）"));
+    m_resetRatingBtn->setToolTip(L10n::ui(QStringLiteral("把评分清零、回到未评分（误触星标时用）")));
     connect(m_resetRatingBtn, &QPushButton::clicked, this, [this] { setFavoriteLevel(0); });
     starRow->addWidget(m_resetRatingBtn);
     starRow->addStretch(1);
@@ -416,26 +417,26 @@ void BookDetailPage::buildUi()
 
     auto *tagsHead = new QHBoxLayout;
     tagsHead->setSpacing(8);
-    tagsHead->addWidget(makeLabel(QStringLiteral("标签"), QStringLiteral("SectionTitle"), tagsCard));
-    m_tagCountLabel = makeLabel(QStringLiteral("已选 0"), QStringLiteral("Pill"), tagsCard);
+    tagsHead->addWidget(makeLabel(L10n::ui(QStringLiteral("标签")), QStringLiteral("SectionTitle"), tagsCard));
+    m_tagCountLabel = makeLabel(L10n::ui(QStringLiteral("已选 0")), QStringLiteral("Pill"), tagsCard);
     m_tagCountLabel->setAlignment(Qt::AlignCenter);
     m_tagCountLabel->setFixedHeight(22);
     m_tagCountLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     tagsHead->addWidget(m_tagCountLabel);
     tagsHead->addStretch(1);
-    m_addTagBtn = new QPushButton(QStringLiteral(" 添加"), tagsCard);
+    m_addTagBtn = new QPushButton(L10n::ui(QStringLiteral(" 添加")), tagsCard);
     m_addTagBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::inkSoft(), 12));
     m_addTagBtn->setIconSize(QSize(13, 13));
     m_addTagBtn->setCursor(Qt::PointingHandCursor);
     m_addTagBtn->setFocusPolicy(Qt::NoFocus);
     m_addTagBtn->setFixedHeight(30);
-    m_addTagBtn->setToolTip(QStringLiteral("从常用标签小池里挑选，也可以添加自定义标签"));
+    m_addTagBtn->setToolTip(L10n::ui(QStringLiteral("从常用标签小池里挑选，也可以添加自定义标签")));
     connect(m_addTagBtn, &QPushButton::clicked, this, &BookDetailPage::toggleAddPanel);
     tagsHead->addWidget(m_addTagBtn);
     tl->addLayout(tagsHead);
 
-    auto *tagsHint = makeLabel(QStringLiteral("只显示这本书已有的标签；点右上角「添加」从常用小池里挑选，已选标签可直接点 × 移除"),
+    auto *tagsHint = makeLabel(L10n::ui(QStringLiteral("只显示这本书已有的标签；点右上角「添加」从常用小池里挑选，已选标签可直接点 × 移除")),
                                QStringLiteral("SectionHint"), tagsCard);
     tagsHint->setWordWrap(true);
     tl->addWidget(tagsHint);
@@ -455,8 +456,8 @@ void BookDetailPage::buildUi()
 
     auto *poolHead = new QHBoxLayout;
     poolHead->setSpacing(8);
-    poolHead->addWidget(makeLabel(QStringLiteral("常用标签小池"), QStringLiteral("FieldLabel"), m_addPanel));
-    m_poolTitleLabel = makeLabel(QStringLiteral("漫画 · 可在「设置 → 标签」调整"),
+    poolHead->addWidget(makeLabel(L10n::ui(QStringLiteral("常用标签小池")), QStringLiteral("FieldLabel"), m_addPanel));
+    m_poolTitleLabel = makeLabel(L10n::ui(QStringLiteral("漫画 · 可在「设置 → 标签」调整")),
                                  QStringLiteral("RowMeta"), m_addPanel);
     poolHead->addWidget(m_poolTitleLabel);
     poolHead->addStretch(1);
@@ -467,13 +468,13 @@ void BookDetailPage::buildUi()
     m_poolLayout->setContentsMargins(0, 0, 0, 0);
     pl->addWidget(m_poolHost);
 
-    m_customRevealBtn = new QPushButton(QStringLiteral("＋ 自定义标签…"), m_addPanel);
+    m_customRevealBtn = new QPushButton(L10n::ui(QStringLiteral("＋ 自定义标签…")), m_addPanel);
     m_customRevealBtn->setObjectName(QStringLiteral("CustomTagBtn"));
     m_customRevealBtn->setCursor(Qt::PointingHandCursor);
     m_customRevealBtn->setFocusPolicy(Qt::NoFocus);
     m_customRevealBtn->setFixedHeight(26);
     m_customRevealBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    m_customRevealBtn->setToolTip(QStringLiteral("临时给这本书加一个自定义标签，不会进固定小池"));
+    m_customRevealBtn->setToolTip(L10n::ui(QStringLiteral("临时给这本书加一个自定义标签，不会进固定小池")));
     connect(m_customRevealBtn, &QPushButton::clicked, this, [this] { setCustomTagRowVisible(true); });
     auto *revealRow = new QHBoxLayout;
     revealRow->setContentsMargins(0, 0, 0, 0);
@@ -489,14 +490,14 @@ void BookDetailPage::buildUi()
     cr->setSpacing(8);
     m_customEdit = new QLineEdit(m_customRow);
     m_customEdit->setObjectName(QStringLiteral("Field"));
-    m_customEdit->setPlaceholderText(QStringLiteral("输入自定义标签，例如：想重看、朋友推荐…"));
+    m_customEdit->setPlaceholderText(L10n::ui(QStringLiteral("输入自定义标签，例如：想重看、朋友推荐…")));
     m_customEdit->setFixedHeight(32);
-    m_customAddBtn = new QPushButton(QStringLiteral("添加"), m_customRow);
+    m_customAddBtn = new QPushButton(L10n::ui(QStringLiteral("添加")), m_customRow);
     m_customAddBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_customAddBtn->setCursor(Qt::PointingHandCursor);
     m_customAddBtn->setFocusPolicy(Qt::NoFocus);
     m_customAddBtn->setFixedHeight(32);
-    m_customCancelBtn = new QPushButton(QStringLiteral("取消"), m_customRow);
+    m_customCancelBtn = new QPushButton(L10n::ui(QStringLiteral("取消")), m_customRow);
     m_customCancelBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_customCancelBtn->setCursor(Qt::PointingHandCursor);
     m_customCancelBtn->setFocusPolicy(Qt::NoFocus);
@@ -523,16 +524,16 @@ void BookDetailPage::buildUi()
 
     auto *orgHead = new QHBoxLayout;
     orgHead->setSpacing(8);
-    orgHead->addWidget(makeLabel(QStringLiteral("阅读整理"), QStringLiteral("SectionTitle"), orgCard));
+    orgHead->addWidget(makeLabel(L10n::ui(QStringLiteral("阅读整理")), QStringLiteral("SectionTitle"), orgCard));
     orgHead->addStretch(1);
     ol->addLayout(orgHead);
 
     auto *stateRow = new QHBoxLayout;
     stateRow->setSpacing(4);
-    auto *stateLabel = makeLabel(QStringLiteral("阅读状态"), QStringLiteral("FieldLabel"), orgCard);
+    auto *stateLabel = makeLabel(L10n::ui(QStringLiteral("阅读状态")), QStringLiteral("FieldLabel"), orgCard);
     stateLabel->setFixedWidth(56);
     stateRow->addWidget(stateLabel);
-    const QStringList stateNames = { QStringLiteral("未读"), QStringLiteral("在读"), QStringLiteral("已读完") };
+    const QStringList stateNames = { L10n::ui(QStringLiteral("未读")), L10n::ui(QStringLiteral("在读")), L10n::ui(QStringLiteral("已读完")) };
     for (int i = 0; i < stateNames.size(); ++i) {
         auto *chip = new QPushButton(stateNames.at(i), orgCard);
         chip->setObjectName(QStringLiteral("Chip"));
@@ -540,7 +541,7 @@ void BookDetailPage::buildUi()
         chip->setCursor(Qt::PointingHandCursor);
         chip->setFocusPolicy(Qt::NoFocus);
         chip->setFixedHeight(26);
-        chip->setToolTip(QStringLiteral("点击切换整本书的阅读状态"));
+        chip->setToolTip(L10n::ui(QStringLiteral("点击切换整本书的阅读状态")));
         m_stateButtons.append(chip);
         stateRow->addWidget(chip);
         connect(chip, &QPushButton::clicked, this, [this, i] {
@@ -555,7 +556,7 @@ void BookDetailPage::buildUi()
 
     auto *folderRow = new QHBoxLayout;
     folderRow->setSpacing(4);
-    auto *folderLabel = makeLabel(QStringLiteral("收藏夹"), QStringLiteral("FieldLabel"), orgCard);
+    auto *folderLabel = makeLabel(L10n::ui(QStringLiteral("收藏夹")), QStringLiteral("FieldLabel"), orgCard);
     folderLabel->setFixedWidth(56);
     folderRow->addWidget(folderLabel, 0, Qt::AlignTop);
     m_folderHost = new QWidget(orgCard);
@@ -570,7 +571,7 @@ void BookDetailPage::buildUi()
 
     auto *actionRow = new QHBoxLayout;
     actionRow->setSpacing(8);
-    m_readBtn = new QPushButton(QStringLiteral("开始阅读"), hero);
+    m_readBtn = new QPushButton(L10n::ui(QStringLiteral("开始阅读")), hero);
     m_readBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     m_readBtn->setCursor(Qt::PointingHandCursor);
     m_readBtn->setFocusPolicy(Qt::NoFocus);
@@ -579,24 +580,24 @@ void BookDetailPage::buildUi()
         if (m_bookId > 0)
             emit readRequested(m_bookId);
     });
-    m_wantBtn = new QPushButton(QStringLiteral("加入待读"), hero);
+    m_wantBtn = new QPushButton(L10n::ui(QStringLiteral("加入待读")), hero);
     m_wantBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_wantBtn->setCursor(Qt::PointingHandCursor);
     m_wantBtn->setFocusPolicy(Qt::NoFocus);
     m_wantBtn->setFixedHeight(34);
     connect(m_wantBtn, &QPushButton::clicked, this, &BookDetailPage::toggleReadingList);
-    m_revealBtn = new QPushButton(QStringLiteral("在文件夹中显示"), hero);
+    m_revealBtn = new QPushButton(L10n::ui(QStringLiteral("在文件夹中显示")), hero);
     m_revealBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_revealBtn->setCursor(Qt::PointingHandCursor);
     m_revealBtn->setFocusPolicy(Qt::NoFocus);
     m_revealBtn->setFixedHeight(34);
     connect(m_revealBtn, &QPushButton::clicked, this, &BookDetailPage::revealInFolder);
-    m_exportBtn = new QPushButton(QStringLiteral("导出"), hero);
+    m_exportBtn = new QPushButton(L10n::ui(QStringLiteral("导出")), hero);
     m_exportBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_exportBtn->setCursor(Qt::PointingHandCursor);
     m_exportBtn->setFocusPolicy(Qt::NoFocus);
     m_exportBtn->setFixedHeight(34);
-    m_exportBtn->setToolTip(QStringLiteral("直接导出原文件 / 默认导出为通用格式"));
+    m_exportBtn->setToolTip(L10n::ui(QStringLiteral("直接导出原文件 / 默认导出为通用格式")));
     connect(m_exportBtn, &QPushButton::clicked, this, &BookDetailPage::showExportMenu);
     actionRow->addWidget(m_readBtn);
     actionRow->addWidget(m_wantBtn);
@@ -624,10 +625,10 @@ void BookDetailPage::buildUi()
     epTitleCol->addWidget(m_episodeSummary);
     epHead->addLayout(epTitleCol);
     epHead->addStretch(1);
-    const QStringList viewNames = { QStringLiteral("紧凑"), QStringLiteral("卡片"), QStringLiteral("封面") };
-    const QStringList viewTips = { QStringLiteral("图一：胶囊式分集列表（默认）"),
-                                   QStringLiteral("图二：带封面缩略图的卡片网格"),
-                                   QStringLiteral("图三：横向封面卡片") };
+    const QStringList viewNames = { L10n::ui(QStringLiteral("紧凑")), L10n::ui(QStringLiteral("卡片")), L10n::ui(QStringLiteral("封面")) };
+    const QStringList viewTips = { L10n::ui(QStringLiteral("图一：胶囊式分集列表（默认）")),
+                                   L10n::ui(QStringLiteral("图二：带封面缩略图的卡片网格")),
+                                   L10n::ui(QStringLiteral("图三：横向封面卡片")) };
     for (int i = 0; i < viewNames.size(); ++i) {
         auto *vb = new QPushButton(viewNames.at(i), m_episodePanel);
         vb->setObjectName(QStringLiteral("EpisodeViewBtn"));
@@ -656,9 +657,9 @@ void BookDetailPage::buildUi()
         b->setToolTip(tip);
         return b;
     };
-    auto *importFileBtn = makeLinkBtn(QStringLiteral("导入文件"), QStringLiteral("把 CBZ / ZIP 漫画文件添加到分集"));
+    auto *importFileBtn = makeLinkBtn(L10n::ui(QStringLiteral("导入文件")), L10n::ui(QStringLiteral("把 CBZ / ZIP 漫画文件添加到分集")));
     connect(importFileBtn, &QPushButton::clicked, this, &BookDetailPage::importEpisodeFile);
-    auto *importFolderBtn = makeLinkBtn(QStringLiteral("导入文件夹"), QStringLiteral("把漫画文件夹添加到分集"));
+    auto *importFolderBtn = makeLinkBtn(L10n::ui(QStringLiteral("导入文件夹")), L10n::ui(QStringLiteral("把漫画文件夹添加到分集")));
     connect(importFolderBtn, &QPushButton::clicked, this, &BookDetailPage::importEpisodeFolder);
     epHead->addWidget(importFileBtn);
     epHead->addWidget(importFolderBtn);
@@ -680,8 +681,8 @@ void BookDetailPage::buildUi()
     cpl->setSpacing(12);
     auto *cpHead = new QHBoxLayout;
     cpHead->setSpacing(10);
-    cpHead->addWidget(makeLabel(QStringLiteral("封面管理"), QStringLiteral("SectionTitle"), m_coverPanel));
-    auto *cpHint = makeLabel(QStringLiteral("自动提取、手动指定与从漫画页面选出的封面都保存在这里，可随时切换或删除"),
+    cpHead->addWidget(makeLabel(L10n::ui(QStringLiteral("封面管理")), QStringLiteral("SectionTitle"), m_coverPanel));
+    auto *cpHint = makeLabel(L10n::ui(QStringLiteral("自动提取、手动指定与从漫画页面选出的封面都保存在这里，可随时切换或删除")),
                              QStringLiteral("SectionHint"), m_coverPanel);
     cpHint->setWordWrap(true);
     cpHead->addWidget(cpHint, 1);
@@ -691,15 +692,15 @@ void BookDetailPage::buildUi()
     auto *exRow = new QHBoxLayout(m_coverExtractRow);
     exRow->setContentsMargins(0, 0, 0, 0);
     exRow->setSpacing(10);
-    m_coverPickerBtn = new QPushButton(QStringLiteral("从漫画页面选封面…"), m_coverExtractRow);
+    m_coverPickerBtn = new QPushButton(L10n::ui(QStringLiteral("从漫画页面选封面…")), m_coverExtractRow);
     m_coverPickerBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_coverPickerBtn->setCursor(Qt::PointingHandCursor);
     m_coverPickerBtn->setFocusPolicy(Qt::NoFocus);
     m_coverPickerBtn->setFixedHeight(30);
-    m_coverPickerBtn->setToolTip(QStringLiteral("展开整本漫画的页面缩略图，直接看第几页是哪张图，点哪一页就把那一页设为封面"));
+    m_coverPickerBtn->setToolTip(L10n::ui(QStringLiteral("展开整本漫画的页面缩略图，直接看第几页是哪张图，点哪一页就把那一页设为封面")));
     connect(m_coverPickerBtn, &QPushButton::clicked, this, &BookDetailPage::toggleCoverPagePicker);
     exRow->addWidget(m_coverPickerBtn);
-    auto *exHint = makeLabel(QStringLiteral("展开后能看到每页的缩略图和页码，点某一页即可把它设为当前封面"),
+    auto *exHint = makeLabel(L10n::ui(QStringLiteral("展开后能看到每页的缩略图和页码，点某一页即可把它设为当前封面")),
                              QStringLiteral("SectionHint"), m_coverExtractRow);
     exHint->setWordWrap(true);
     exRow->addWidget(exHint, 1);
@@ -717,7 +718,7 @@ void BookDetailPage::buildUi()
     auto *pkLay = new QVBoxLayout(m_coverPagePicker);
     pkLay->setContentsMargins(0, 4, 0, 0);
     pkLay->setSpacing(10);
-    pkLay->addWidget(makeLabel(QStringLiteral("选择页面作为封面（点击图片即提取并设为当前封面，已保存过的页面会标「已保存」）"),
+    pkLay->addWidget(makeLabel(L10n::ui(QStringLiteral("选择页面作为封面（点击图片即提取并设为当前封面，已保存过的页面会标「已保存」）")),
                                QStringLiteral("SectionHint"), m_coverPagePicker));
     m_coverPickHost = new QWidget(m_coverPagePicker);
     m_coverPickHost->setObjectName(QStringLiteral("CoverPickHost"));
@@ -742,24 +743,24 @@ void BookDetailPage::buildUi()
 
     auto *introHead = new QHBoxLayout;
     introHead->setSpacing(8);
-    introHead->addWidget(makeLabel(QStringLiteral("简介"), QStringLiteral("SectionTitle"), introCard));
+    introHead->addWidget(makeLabel(L10n::ui(QStringLiteral("简介")), QStringLiteral("SectionTitle"), introCard));
     introHead->addStretch(1);
-    m_autofillMetaBtn = new QPushButton(QStringLiteral("按文件名补全"), introCard);
+    m_autofillMetaBtn = new QPushButton(L10n::ui(QStringLiteral("按文件名补全")), introCard);
     m_autofillMetaBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_autofillMetaBtn->setCursor(Qt::PointingHandCursor);
     m_autofillMetaBtn->setFocusPolicy(Qt::NoFocus);
     m_autofillMetaBtn->setFixedHeight(30);
-    m_autofillMetaBtn->setToolTip(QStringLiteral("从原始文件名识别作者 / 出版年份，并清理标题里的作者、年份、[完结]、卷号等噪声；只补空字段，可随时用原始文件名改回"));
+    m_autofillMetaBtn->setToolTip(L10n::ui(QStringLiteral("从原始文件名识别作者 / 出版年份，并清理标题里的作者、年份、[完结]、卷号等噪声；只补空字段，可随时用原始文件名改回")));
     connect(m_autofillMetaBtn, &QPushButton::clicked, this, &BookDetailPage::autofillMetadataFromFilename);
     introHead->addWidget(m_autofillMetaBtn);
-    m_editBtn = new QPushButton(QStringLiteral(" 编辑"), introCard);
+    m_editBtn = new QPushButton(L10n::ui(QStringLiteral(" 编辑")), introCard);
     m_editBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_editBtn->setIcon(Glyphs::makeIcon(Glyphs::Edit, Theme::inkSoft(), 12));
     m_editBtn->setIconSize(QSize(13, 13));
     m_editBtn->setCursor(Qt::PointingHandCursor);
     m_editBtn->setFocusPolicy(Qt::NoFocus);
     m_editBtn->setFixedHeight(30);
-    m_editBtn->setToolTip(QStringLiteral("编辑标题、别名、作者与简介（简介支持 Markdown，F5 刷新元数据）"));
+    m_editBtn->setToolTip(L10n::ui(QStringLiteral("编辑标题、别名、作者与简介（简介支持 Markdown，F5 刷新元数据）")));
     connect(m_editBtn, &QPushButton::clicked, this, &BookDetailPage::enterEditMode);
     introHead->addWidget(m_editBtn);
     el->addLayout(introHead);
@@ -784,7 +785,7 @@ void BookDetailPage::buildUi()
     auto *fl = new QVBoxLayout(m_editView);
     fl->setContentsMargins(0, 0, 0, 0);
     fl->setSpacing(7);
-    fl->addWidget(makeLabel(QStringLiteral("正在编辑：修改后点「保存修改」，点「取消」放弃本次改动"),
+    fl->addWidget(makeLabel(L10n::ui(QStringLiteral("正在编辑：修改后点「保存修改」，点「取消」放弃本次改动")),
                             QStringLiteral("SectionHint"), m_editView));
     fl->addSpacing(2);
 
@@ -795,51 +796,51 @@ void BookDetailPage::buildUi()
     m_rawNameHint->setWordWrap(true);
     m_rawNameHint->setTextInteractionFlags(Qt::TextSelectableByMouse);
     rawRow->addWidget(m_rawNameHint, 1);
-    m_useRawNameBtn = new QPushButton(QStringLiteral("用原始文件名"), m_editView);
+    m_useRawNameBtn = new QPushButton(L10n::ui(QStringLiteral("用原始文件名")), m_editView);
     m_useRawNameBtn->setObjectName(QStringLiteral("TextLinkBtn"));
     m_useRawNameBtn->setCursor(Qt::PointingHandCursor);
     m_useRawNameBtn->setFocusPolicy(Qt::NoFocus);
-    m_useRawNameBtn->setToolTip(QStringLiteral("把完整原始文件名填进标题框，可继续手动修改后保存"));
+    m_useRawNameBtn->setToolTip(L10n::ui(QStringLiteral("把完整原始文件名填进标题框，可继续手动修改后保存")));
     connect(m_useRawNameBtn, &QPushButton::clicked, this, &BookDetailPage::useRawFilename);
     rawRow->addWidget(m_useRawNameBtn, 0, Qt::AlignVCenter);
     fl->addLayout(rawRow);
 
-    fl->addWidget(makeLabel(QStringLiteral("标题"), QStringLiteral("FieldLabel"), m_editView));
+    fl->addWidget(makeLabel(L10n::ui(QStringLiteral("标题")), QStringLiteral("FieldLabel"), m_editView));
     m_titleEdit = new QLineEdit(m_editView);
     m_titleEdit->setObjectName(QStringLiteral("Field"));
-    m_titleEdit->setPlaceholderText(QStringLiteral("输入书名"));
+    m_titleEdit->setPlaceholderText(L10n::ui(QStringLiteral("输入书名")));
     m_titleEdit->setFixedHeight(34);
     fl->addWidget(m_titleEdit);
 
     fl->addSpacing(2);
-    fl->addWidget(makeLabel(QStringLiteral("别名"), QStringLiteral("FieldLabel"), m_editView));
+    fl->addWidget(makeLabel(L10n::ui(QStringLiteral("别名")), QStringLiteral("FieldLabel"), m_editView));
     m_aliasEdit = new QLineEdit(m_editView);
     m_aliasEdit->setObjectName(QStringLiteral("Field"));
-    m_aliasEdit->setPlaceholderText(QStringLiteral("其他名字 / 外文名，多个用逗号分隔；搜索时可用别名找到这本书"));
+    m_aliasEdit->setPlaceholderText(L10n::ui(QStringLiteral("其他名字 / 外文名，多个用逗号分隔；搜索时可用别名找到这本书")));
     m_aliasEdit->setFixedHeight(34);
     fl->addWidget(m_aliasEdit);
 
     fl->addSpacing(2);
-    fl->addWidget(makeLabel(QStringLiteral("作者"), QStringLiteral("FieldLabel"), m_editView));
+    fl->addWidget(makeLabel(L10n::ui(QStringLiteral("作者")), QStringLiteral("FieldLabel"), m_editView));
     m_authorEdit = new QLineEdit(m_editView);
     m_authorEdit->setObjectName(QStringLiteral("Field"));
-    m_authorEdit->setPlaceholderText(QStringLiteral("可留空"));
+    m_authorEdit->setPlaceholderText(L10n::ui(QStringLiteral("可留空")));
     m_authorEdit->setFixedHeight(34);
     fl->addWidget(m_authorEdit);
 
     fl->addSpacing(2);
-    fl->addWidget(makeLabel(QStringLiteral("出版时间"), QStringLiteral("FieldLabel"), m_editView));
+    fl->addWidget(makeLabel(L10n::ui(QStringLiteral("出版时间")), QStringLiteral("FieldLabel"), m_editView));
     m_publishedEdit = new QLineEdit(m_editView);
     m_publishedEdit->setObjectName(QStringLiteral("Field"));
-    m_publishedEdit->setPlaceholderText(QStringLiteral("如 2024-05 或 2024，可留空"));
+    m_publishedEdit->setPlaceholderText(L10n::ui(QStringLiteral("如 2024-05 或 2024，可留空")));
     m_publishedEdit->setFixedHeight(34);
     fl->addWidget(m_publishedEdit);
 
     fl->addSpacing(2);
-    fl->addWidget(makeLabel(QStringLiteral("简介"), QStringLiteral("FieldLabel"), m_editView));
+    fl->addWidget(makeLabel(L10n::ui(QStringLiteral("简介")), QStringLiteral("FieldLabel"), m_editView));
     m_descEdit = new QPlainTextEdit(m_editView);
     m_descEdit->setObjectName(QStringLiteral("DescEdit"));
-    m_descEdit->setPlaceholderText(QStringLiteral("写一段介绍吧…"));
+    m_descEdit->setPlaceholderText(L10n::ui(QStringLiteral("写一段介绍吧…")));
     m_descEdit->setMinimumHeight(150);
     m_descEdit->setTabChangesFocus(true);
     fl->addWidget(m_descEdit, 1);
@@ -848,13 +849,13 @@ void BookDetailPage::buildUi()
     auto *editButtons = new QHBoxLayout;
     editButtons->setSpacing(8);
     editButtons->addStretch(1);
-    m_cancelEditBtn = new QPushButton(QStringLiteral("取消"), m_editView);
+    m_cancelEditBtn = new QPushButton(L10n::ui(QStringLiteral("取消")), m_editView);
     m_cancelEditBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_cancelEditBtn->setCursor(Qt::PointingHandCursor);
     m_cancelEditBtn->setFocusPolicy(Qt::NoFocus);
     m_cancelEditBtn->setFixedHeight(32);
     connect(m_cancelEditBtn, &QPushButton::clicked, this, &BookDetailPage::leaveEditMode);
-    m_saveBtn = new QPushButton(QStringLiteral("保存修改"), m_editView);
+    m_saveBtn = new QPushButton(L10n::ui(QStringLiteral("保存修改")), m_editView);
     m_saveBtn->setObjectName(QStringLiteral("PrimaryBtn"));
     m_saveBtn->setCursor(Qt::PointingHandCursor);
     m_saveBtn->setFocusPolicy(Qt::NoFocus);
@@ -875,7 +876,7 @@ void BookDetailPage::buildUi()
     auto *il = new QVBoxLayout(infoCard);
     il->setContentsMargins(24, 22, 24, 22);
     il->setSpacing(12);
-    il->addWidget(makeLabel(QStringLiteral("文件信息"), QStringLiteral("SectionTitle"), infoCard));
+    il->addWidget(makeLabel(L10n::ui(QStringLiteral("文件信息")), QStringLiteral("SectionTitle"), infoCard));
 
     auto *grid = new QGridLayout;
     grid->setContentsMargins(0, 0, 0, 0);
@@ -899,13 +900,13 @@ void BookDetailPage::buildUi()
     m_infoAdded = makeLabel(QString(), QStringLiteral("InfoValue"), infoCard);
     m_infoRawName = makeLabel(QString(), QStringLiteral("InfoValue"), infoCard);
     m_infoPath = makeLabel(QString(), QStringLiteral("PathValue"), infoCard);
-    addInfoRow(0, QStringLiteral("类型"), m_infoType);
-    addInfoRow(1, QStringLiteral("格式"), m_infoFormat);
-    addInfoRow(2, QStringLiteral("页数 / 章节"), m_infoCount);
-    addInfoRow(3, QStringLiteral("大小"), m_infoSize);
-    addInfoRow(4, QStringLiteral("导入时间"), m_infoAdded);
-    addInfoRow(5, QStringLiteral("原始文件名"), m_infoRawName);
-    addInfoRow(6, QStringLiteral("文件路径"), m_infoPath);
+    addInfoRow(0, L10n::ui(QStringLiteral("类型")), m_infoType);
+    addInfoRow(1, L10n::ui(QStringLiteral("格式")), m_infoFormat);
+    addInfoRow(2, L10n::ui(QStringLiteral("页数 / 章节")), m_infoCount);
+    addInfoRow(3, L10n::ui(QStringLiteral("大小")), m_infoSize);
+    addInfoRow(4, L10n::ui(QStringLiteral("导入时间")), m_infoAdded);
+    addInfoRow(5, L10n::ui(QStringLiteral("原始文件名")), m_infoRawName);
+    addInfoRow(6, L10n::ui(QStringLiteral("文件路径")), m_infoPath);
     il->addLayout(grid);
     il->addStretch(1);
 
@@ -920,7 +921,7 @@ void BookDetailPage::buildUi()
     pv->setSpacing(14);
     auto *pvHead = new QHBoxLayout;
     pvHead->setSpacing(10);
-    pvHead->addWidget(makeLabel(QStringLiteral("全本预览"), QStringLiteral("SectionTitle"), m_previewCard));
+    pvHead->addWidget(makeLabel(L10n::ui(QStringLiteral("全本预览")), QStringLiteral("SectionTitle"), m_previewCard));
     m_previewSummary = makeLabel(QString(), QStringLiteral("SectionHint"), m_previewCard);
     pvHead->addWidget(m_previewSummary, 1);
     pv->addLayout(pvHead);
@@ -956,15 +957,15 @@ bool BookDetailPage::loadBook(qint64 bookId)
         m_customEdit->clear();
     closeAddPanel();
     if (!m_database || !m_database->isOpen()) {
-        emit messageRequested(QStringLiteral("书库数据库未打开"));
+        emit messageRequested(L10n::ui(QStringLiteral("书库数据库未打开")));
         return false;
     }
 
     QString error;
     const std::optional<Book> book = BookDao(*m_database).findById(bookId, &error);
     if (!book) {
-        emit messageRequested(error.isEmpty() ? QStringLiteral("条目不存在或已被移除")
-                                               : QStringLiteral("读取简介失败：%1").arg(error));
+        emit messageRequested(error.isEmpty() ? L10n::ui(QStringLiteral("条目不存在或已被移除"))
+                                               : L10n::ui(QStringLiteral("读取简介失败：%1")).arg(error));
         return false;
     }
     m_book = *book;
@@ -1027,7 +1028,7 @@ void BookDetailPage::refreshOrgSection()
     OrganizationDao org(*m_database);
     const QList<FavoriteFolder> folders = org.listFavoriteFolders();
     if (folders.isEmpty()) {
-        auto *empty = makeLabel(QStringLiteral("还没有收藏夹"), QStringLiteral("RowMeta"), m_folderHost);
+        auto *empty = makeLabel(L10n::ui(QStringLiteral("还没有收藏夹")), QStringLiteral("RowMeta"), m_folderHost);
         empty->setFixedHeight(24);
         empty->setAlignment(Qt::AlignVCenter);
         m_folderLayout->addWidget(empty);
@@ -1041,18 +1042,18 @@ void BookDetailPage::refreshOrgSection()
         chip->setCursor(Qt::PointingHandCursor);
         chip->setFocusPolicy(Qt::NoFocus);
         chip->setFixedHeight(24);
-        chip->setToolTip(inside ? QStringLiteral("点击从该收藏夹移出") : QStringLiteral("点击加入该收藏夹"));
+        chip->setToolTip(inside ? L10n::ui(QStringLiteral("点击从该收藏夹移出")) : L10n::ui(QStringLiteral("点击加入该收藏夹")));
         connect(chip, &QPushButton::clicked, this, [this, id = f.id](bool checked) {
             toggleBookFolder(id, checked);
         });
         m_folderLayout->addWidget(chip);
     }
-    auto *newBtn = new QPushButton(QStringLiteral("＋ 新建收藏夹"), m_folderHost);
+    auto *newBtn = new QPushButton(L10n::ui(QStringLiteral("＋ 新建收藏夹")), m_folderHost);
     newBtn->setObjectName(QStringLiteral("PoolChip"));
     newBtn->setCursor(Qt::PointingHandCursor);
     newBtn->setFocusPolicy(Qt::NoFocus);
     newBtn->setFixedHeight(24);
-    newBtn->setToolTip(QStringLiteral("新建一个收藏夹并把这本书放进去"));
+    newBtn->setToolTip(L10n::ui(QStringLiteral("新建一个收藏夹并把这本书放进去")));
     connect(newBtn, &QPushButton::clicked, this, &BookDetailPage::createFolderAndAdd);
     m_folderLayout->addWidget(newBtn);
 }
@@ -1083,7 +1084,7 @@ void BookDetailPage::applyReadingState(ShelfQuery::ReadState state)
         ok = reading.saveProgress(prog, &error);
     }
     if (!ok) {
-        emit messageRequested(QStringLiteral("更新阅读状态失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("更新阅读状态失败：%1")).arg(error));
         return;
     }
     refreshOrgSection();
@@ -1099,7 +1100,7 @@ void BookDetailPage::toggleBookFolder(qint64 folderId, bool inside)
     const bool ok = inside ? org.addBookToFavoriteFolder(folderId, m_bookId, &error)
                            : org.removeBookFromFavoriteFolder(folderId, m_bookId, &error);
     if (!ok) {
-        emit messageRequested(QStringLiteral("更新收藏夹失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("更新收藏夹失败：%1")).arg(error));
         refreshOrgSection();
         return;
     }
@@ -1112,21 +1113,21 @@ void BookDetailPage::createFolderAndAdd()
     if (!m_database || !m_database->isOpen() || m_bookId <= 0)
         return;
     bool ok = false;
-    const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+    const QString name = promptText(this, L10n::ui(QStringLiteral("新建收藏夹")), L10n::ui(QStringLiteral("收藏夹名称：")), &ok);
     if (!ok || name.trimmed().isEmpty())
         return;
     OrganizationDao org(*m_database);
     QString error;
     const qint64 id = org.createFavoriteFolder(name.trimmed(), 0, 0, &error);
     if (id <= 0) {
-        emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("新建收藏夹失败：%1")).arg(error));
         return;
     }
     if (!org.addBookToFavoriteFolder(id, m_bookId, &error)) {
-        emit messageRequested(QStringLiteral("加入收藏夹失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("加入收藏夹失败：%1")).arg(error));
         return;
     }
-    emit messageRequested(QStringLiteral("已新建收藏夹「%1」并加入本书").arg(name.trimmed()));
+    emit messageRequested(L10n::ui(QStringLiteral("已新建收藏夹「%1」并加入本书")).arg(name.trimmed()));
     refreshOrgSection();
     emit bookChanged(m_bookId);
 }
@@ -1143,23 +1144,23 @@ void BookDetailPage::refreshHeader()
     m_typeBadge->style()->unpolish(m_typeBadge);
     m_typeBadge->style()->polish(m_typeBadge);
 
-    m_kindBadge->setText(m_files.isEmpty() ? QStringLiteral("未知格式")
+    m_kindBadge->setText(m_files.isEmpty() ? L10n::ui(QStringLiteral("未知格式"))
                                            : kindText(m_files.first().kind));
-    m_sourceBadge->setText(QStringLiteral("来源：本地"));
+    m_sourceBadge->setText(L10n::ui(QStringLiteral("来源：本地")));
 
     m_titleLabel->setText(book.title);
     QStringList meta;
     if (!book.author.isEmpty())
-        meta << QStringLiteral("作者：%1").arg(book.author);
+        meta << L10n::ui(QStringLiteral("作者：%1")).arg(book.author);
     if (!book.publishedOn.isEmpty())
-        meta << QStringLiteral("出版：%1").arg(book.publishedOn);
+        meta << L10n::ui(QStringLiteral("出版：%1")).arg(book.publishedOn);
     if (!book.originalTitle.isEmpty())
-        meta << QStringLiteral("原名：%1").arg(book.originalTitle);
-    m_metaLineLabel->setText(meta.isEmpty() ? QStringLiteral("暂无作者与出版信息")
+        meta << L10n::ui(QStringLiteral("原名：%1")).arg(book.originalTitle);
+    m_metaLineLabel->setText(meta.isEmpty() ? L10n::ui(QStringLiteral("暂无作者与出版信息"))
                                             : meta.join(QStringLiteral("  ·  ")));
     if (m_aliasLabel) {
         m_aliasLabel->setText(m_aliases.isEmpty() ? QString()
-                                                  : QStringLiteral("别名：%1").arg(m_aliases.join(QStringLiteral(" · "))));
+                                                  : L10n::ui(QStringLiteral("别名：%1")).arg(m_aliases.join(QStringLiteral(" · "))));
         m_aliasLabel->setToolTip(m_aliases.join(QStringLiteral("\n")));
         m_aliasLabel->setVisible(!m_aliases.isEmpty());
     }
@@ -1184,7 +1185,7 @@ void BookDetailPage::refreshReadView()
     const QString text = m_book->description;
     const bool empty = text.trimmed().isEmpty();
     if (empty) {
-        m_descDisplay->setText(QStringLiteral("还没有简介，点击右上角「编辑」补上一段介绍。"));
+        m_descDisplay->setText(L10n::ui(QStringLiteral("还没有简介，点击右上角「编辑」补上一段介绍。")));
     } else {
         // Markdown -> 富文本：支持标题、加粗、斜体、列表、引用、代码、链接；单个换行按 Markdown 规则处理
         QTextDocument doc;
@@ -1208,7 +1209,7 @@ void BookDetailPage::refreshMetadataFromStore()
     if (!loadBook(m_bookId))
         return;
     verticalScrollBar()->setValue(keepScroll);
-    emit messageRequested(QStringLiteral("已刷新元数据（F5）"));
+    emit messageRequested(L10n::ui(QStringLiteral("已刷新元数据（F5）")));
 }
 
 void BookDetailPage::refreshFileInfo()
@@ -1228,7 +1229,7 @@ void BookDetailPage::refreshFileInfo()
     } else {
         QString fmt = kindText(m_files.first().kind);
         if (m_files.size() > 1)
-            fmt += QStringLiteral("（共 %1 集）").arg(m_files.size());
+            fmt += L10n::ui(QStringLiteral("（共 %1 集）")).arg(m_files.size());
         m_infoFormat->setText(fmt);
         const QString rawName = rawFilenameStem();
         m_infoRawName->setText(rawName.isEmpty() ? QStringLiteral("—") : rawName);
@@ -1249,7 +1250,7 @@ void BookDetailPage::refreshFileInfo()
             qint64 words = 0;
             for (const Chapter &c : chapters)
                 words += c.wordCount;
-            m_infoCount->setText(QStringLiteral("%1 章 · %2 字").arg(chapters.size()).arg(words));
+            m_infoCount->setText(L10n::ui(QStringLiteral("%1 章 · %2 字")).arg(chapters.size()).arg(words));
         }
     } else {
         int pages = 0;
@@ -1257,11 +1258,11 @@ void BookDetailPage::refreshFileInfo()
             pages += c.wordCount;
         if (m_files.size() > 1)
             // 多集漫画按集展示，不把各集页数相加成“一本 60 页的漫画”
-            m_infoCount->setText(QStringLiteral("%1 集").arg(m_files.size()));
+            m_infoCount->setText(L10n::ui(QStringLiteral("%1 集")).arg(m_files.size()));
         else if (pages <= 0)
             m_infoCount->setText(QStringLiteral("—"));
         else
-            m_infoCount->setText(QStringLiteral("%1 页").arg(pages));
+            m_infoCount->setText(L10n::ui(QStringLiteral("%1 页")).arg(pages));
     }
 
     qint64 totalSize = 0;
@@ -1335,50 +1336,50 @@ void BookDetailPage::refreshMissingBanner()
             }
         }
         const QString native = bad->path.trimmed().isEmpty()
-                ? QStringLiteral("（原文件记录没有保存路径）")
+                ? L10n::ui(QStringLiteral("（原文件记录没有保存路径）"))
                 : QDir::toNativeSeparators(bad->path);
-        QString pathLine = QStringLiteral("丢失前的存储位置：%1").arg(native);
+        QString pathLine = L10n::ui(QStringLiteral("丢失前的存储位置：%1")).arg(native);
         if (missingCount > 1)
-            pathLine += QStringLiteral("（共 %1 个文件找不到）").arg(missingCount);
-        m_missingTitle->setText(QStringLiteral("文件丢失"));
+            pathLine += L10n::ui(QStringLiteral("（共 %1 个文件找不到）")).arg(missingCount);
+        m_missingTitle->setText(L10n::ui(QStringLiteral("文件丢失")));
         m_missingPath->setText(pathLine);
         m_missingPath->setToolTip(native);
-        m_missingHint->setText(QStringLiteral(
+        m_missingHint->setText(L10n::ui(QStringLiteral(
             "可能是移动硬盘 / U 盘没有接入，或者文件被移动、改名了。重新接入原存储位置后点「重新检测」；"
             "如果文件换了位置，点「更改存储位置…」指向它现在所在的地方。\n"
-            "重新关联只更新文件记录，不改书名、简介、封面和书签；如果原位置的文件和元数据对不上，会标记这本书提醒你，但不会拦截阅读。"));
+            "重新关联只更新文件记录，不改书名、简介、封面和书签；如果原位置的文件和元数据对不上，会标记这本书提醒你，但不会拦截阅读。")));
         m_recheckBtn->show();
         m_ignoreMismatchBtn->hide();
-        m_changeSourceBtn->setText(QStringLiteral("更改存储位置…"));
+        m_changeSourceBtn->setText(L10n::ui(QStringLiteral("更改存储位置…")));
     } else if (mismatch) {
         const QString filePath = m_book->sourceMismatchPath.trimmed().isEmpty()
                 ? (m_files.isEmpty() ? QString() : m_files.first().path)
                 : m_book->sourceMismatchPath;
         const QString native = filePath.trimmed().isEmpty()
-                ? QStringLiteral("（没有记录文件位置）")
+                ? L10n::ui(QStringLiteral("（没有记录文件位置）"))
                 : QDir::toNativeSeparators(filePath);
         const QString detail = m_book->sourceMismatchDetail.trimmed().isEmpty()
-                ? QStringLiteral("文件与元数据不一致") : m_book->sourceMismatchDetail.trimmed();
-        m_missingPath->setText(QStringLiteral("文件位置：%1").arg(native));
+                ? L10n::ui(QStringLiteral("文件与元数据不一致")) : m_book->sourceMismatchDetail.trimmed();
+        m_missingPath->setText(L10n::ui(QStringLiteral("文件位置：%1")).arg(native));
         m_missingPath->setToolTip(native);
         if (mismatchLevel >= 2) {
-            m_missingTitle->setText(QStringLiteral("书名不符 · 已标记（不可忽略）"));
-            m_missingHint->setText(QStringLiteral(
+            m_missingTitle->setText(L10n::ui(QStringLiteral("书名不符 · 已标记（不可忽略）")));
+            m_missingHint->setText(L10n::ui(QStringLiteral(
                 "%1。\n标记只作提醒，不影响阅读；书名不符属于严重不符，这个标记不能忽略。"
-                "如果只是文件名不同，可把文件 / 文件夹改成与书名一致后点「重新检测」，或点「重新选择位置…」改选正确文件。")
+                "如果只是文件名不同，可把文件 / 文件夹改成与书名一致后点「重新检测」，或点「重新选择位置…」改选正确文件。"))
                 .arg(detail));
             m_recheckBtn->show();
             m_ignoreMismatchBtn->hide();
-            m_changeSourceBtn->setText(QStringLiteral("重新选择位置…"));
+            m_changeSourceBtn->setText(L10n::ui(QStringLiteral("重新选择位置…")));
         } else {
-            m_missingTitle->setText(QStringLiteral("元数据不符 · 可忽略"));
-            m_missingHint->setText(QStringLiteral(
-                "%1。\n标记只作提醒，不影响阅读；确认这个文件没问题，可以点「忽略标记」去掉，或点「重新选择位置…」改选别的文件。")
+            m_missingTitle->setText(L10n::ui(QStringLiteral("元数据不符 · 可忽略")));
+            m_missingHint->setText(L10n::ui(QStringLiteral(
+                "%1。\n标记只作提醒，不影响阅读；确认这个文件没问题，可以点「忽略标记」去掉，或点「重新选择位置…」改选别的文件。"))
                 .arg(detail));
             m_recheckBtn->hide();
             m_ignoreMismatchBtn->show();
             m_ignoreMismatchBtn->setEnabled(true);
-            m_changeSourceBtn->setText(QStringLiteral("重新选择位置…"));
+            m_changeSourceBtn->setText(L10n::ui(QStringLiteral("重新选择位置…")));
         }
     } else {
         m_ignoreMismatchBtn->hide();
@@ -1387,13 +1388,13 @@ void BookDetailPage::refreshMissingBanner()
     // 只有文件丢失才禁用阅读 / 打开位置；文件不符标记只提醒，不拦截
     if (m_readBtn) {
         m_readBtn->setEnabled(!missing);
-        m_readBtn->setToolTip(missing ? QStringLiteral("文件丢失，请先重新检测或更改存储位置")
-                                      : (mismatch ? QStringLiteral("文件已标记与元数据不符，仅作提醒，仍可阅读") : QString()));
+        m_readBtn->setToolTip(missing ? L10n::ui(QStringLiteral("文件丢失，请先重新检测或更改存储位置"))
+                                      : (mismatch ? L10n::ui(QStringLiteral("文件已标记与元数据不符，仅作提醒，仍可阅读")) : QString()));
     }
     if (m_revealBtn) {
         m_revealBtn->setEnabled(!missing);
-        m_revealBtn->setToolTip(missing ? QStringLiteral("文件丢失，原存储位置当前无法访问")
-                                        : (mismatch ? QStringLiteral("文件已标记与元数据不符，仅作提醒，仍可打开文件夹") : QString()));
+        m_revealBtn->setToolTip(missing ? L10n::ui(QStringLiteral("文件丢失，原存储位置当前无法访问"))
+                                        : (mismatch ? L10n::ui(QStringLiteral("文件已标记与元数据不符，仅作提醒，仍可打开文件夹")) : QString()));
     }
 }
 
@@ -1402,7 +1403,7 @@ void BookDetailPage::recheckSourceFile()
     if (!m_database || !m_database->isOpen() || m_bookId <= 0)
         return;
     if (m_files.isEmpty()) {
-        emit messageRequested(QStringLiteral("这本书没有文件记录，无法重新检测"));
+        emit messageRequested(L10n::ui(QStringLiteral("这本书没有文件记录，无法重新检测")));
         return;
     }
     QString root = m_settings ? m_settings->libraryRoot() : QString();
@@ -1423,10 +1424,10 @@ void BookDetailPage::recheckSourceFile()
         emit bookChanged(m_bookId);
         emit messageRequested(r.error);
     } else if (r.missing) {
-        const QString native = r.path.isEmpty() ? QStringLiteral("（空）") : QDir::toNativeSeparators(r.path);
-        emit messageRequested(QStringLiteral("仍未找到文件。丢失前的存储位置：%1。接入移动硬盘 / U 盘后可再点「重新检测」；文件已移动请点「更改存储位置…」").arg(native));
+        const QString native = r.path.isEmpty() ? L10n::ui(QStringLiteral("（空）")) : QDir::toNativeSeparators(r.path);
+        emit messageRequested(L10n::ui(QStringLiteral("仍未找到文件。丢失前的存储位置：%1。接入移动硬盘 / U 盘后可再点「重新检测」；文件已移动请点「更改存储位置…」")).arg(native));
     } else {
-        emit messageRequested(QStringLiteral("重新检测失败：%1").arg(r.error));
+        emit messageRequested(L10n::ui(QStringLiteral("重新检测失败：%1")).arg(r.error));
     }
 }
 
@@ -1435,7 +1436,7 @@ void BookDetailPage::changeSourceLocation()
     if (!m_database || !m_database->isOpen() || m_bookId <= 0)
         return;
     if (m_files.isEmpty()) {
-        emit messageRequested(QStringLiteral("这本书没有文件记录，无法更改存储位置"));
+        emit messageRequested(L10n::ui(QStringLiteral("这本书没有文件记录，无法更改存储位置")));
         return;
     }
     const BookFile file = m_files.first();
@@ -1451,17 +1452,17 @@ void BookDetailPage::changeSourceLocation()
     const bool reselect = m_book && m_book->sourceMismatch;
     if (file.kind == FileKind::Folder) {
         selected = QFileDialog::getExistingDirectory(
-                this, reselect ? QStringLiteral("重新选择漫画文件夹") : QStringLiteral("选择漫画文件夹现在的位置"), startDir);
+                this, reselect ? L10n::ui(QStringLiteral("重新选择漫画文件夹")) : L10n::ui(QStringLiteral("选择漫画文件夹现在的位置")), startDir);
     } else if (file.kind == FileKind::Txt) {
         selected = QFileDialog::getOpenFileName(
-                this, reselect ? QStringLiteral("重新选择 TXT 小说文件") : QStringLiteral("选择 TXT 小说现在的位置"), startDir,
-                QStringLiteral("TXT 文本 (*.txt)"));
+                this, reselect ? L10n::ui(QStringLiteral("重新选择 TXT 小说文件")) : L10n::ui(QStringLiteral("选择 TXT 小说现在的位置")), startDir,
+                L10n::ui(QStringLiteral("TXT 文本 (*.txt)")));
     } else if (file.kind == FileKind::Zip || file.kind == FileKind::Cbz) {
         selected = QFileDialog::getOpenFileName(
-                this, reselect ? QStringLiteral("重新选择漫画压缩包") : QStringLiteral("选择漫画压缩包现在的位置"), startDir,
-                QStringLiteral("漫画压缩包 (*.zip *.cbz)"));
+                this, reselect ? L10n::ui(QStringLiteral("重新选择漫画压缩包")) : L10n::ui(QStringLiteral("选择漫画压缩包现在的位置")), startDir,
+                L10n::ui(QStringLiteral("漫画压缩包 (*.zip *.cbz)")));
     } else {
-        emit messageRequested(QStringLiteral("暂不支持重新关联这种文件类型"));
+        emit messageRequested(L10n::ui(QStringLiteral("暂不支持重新关联这种文件类型")));
         return;
     }
     if (selected.isEmpty())
@@ -1485,7 +1486,7 @@ void BookDetailPage::changeSourceLocation()
         emit bookChanged(m_bookId);
         emit messageRequested(r.error);
     } else {
-        emit messageRequested(QStringLiteral("无法重新关联：%1").arg(r.error));
+        emit messageRequested(L10n::ui(QStringLiteral("无法重新关联：%1")).arg(r.error));
     }
 }
 
@@ -1506,7 +1507,7 @@ void BookDetailPage::ignoreMismatchedSource()
         emit bookChanged(m_bookId);
         emit messageRequested(r.message);
     } else {
-        emit messageRequested(QStringLiteral("无法忽略标记：%1").arg(r.error));
+        emit messageRequested(L10n::ui(QStringLiteral("无法忽略标记：%1")).arg(r.error));
     }
 }
 
@@ -1528,8 +1529,8 @@ void BookDetailPage::refreshStars()
             visualChanged = true;
         }
     }
-    const QString stateText = level > 0 ? QStringLiteral("已评分 · %1 星").arg(level)
-                                        : QStringLiteral("未评分");
+    const QString stateText = level > 0 ? L10n::ui(QStringLiteral("已评分 · %1 星")).arg(level)
+                                        : L10n::ui(QStringLiteral("未评分"));
     if (m_favoriteState->text() != stateText) {
         m_favoriteState->setText(stateText);
         visualChanged = true;
@@ -1586,10 +1587,10 @@ void BookDetailPage::refreshTags()
             : QList<Tag>();
 
     if (m_tagCountLabel)
-        m_tagCountLabel->setText(QStringLiteral("已选 %1").arg(m_tags.size()));
+        m_tagCountLabel->setText(L10n::ui(QStringLiteral("已选 %1")).arg(m_tags.size()));
 
     if (m_tags.isEmpty()) {
-        m_tagsLayout->addWidget(makeLabel(QStringLiteral("还没有标签，点击右上角「添加」挑选几个吧"),
+        m_tagsLayout->addWidget(makeLabel(L10n::ui(QStringLiteral("还没有标签，点击右上角「添加」挑选几个吧")),
                                           QStringLiteral("SectionHint"), m_tagsHost));
     } else {
         for (const Tag &tag : m_tags) {
@@ -1599,7 +1600,7 @@ void BookDetailPage::refreshTags()
             chip->setFocusPolicy(Qt::NoFocus);
             chip->setFixedHeight(26);
             chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-            chip->setToolTip(QStringLiteral("点击移除标签「%1」").arg(tag.name));
+            chip->setToolTip(L10n::ui(QStringLiteral("点击移除标签「%1」")).arg(tag.name));
             const qint64 tagId = tag.id;
             connect(chip, &QPushButton::clicked, this, [this, tagId] { removeTag(tagId); });
             m_tagsLayout->addWidget(chip);
@@ -1629,13 +1630,13 @@ void BookDetailPage::rebuildAddPanel()
     clearLayoutItems(m_poolLayout);
 
     const bool novel = (m_book->type == BookType::Novel);
-    m_poolTitleLabel->setText(QStringLiteral("%1 · 可在「设置 → 标签」调整")
-                                      .arg(novel ? QStringLiteral("小说") : QStringLiteral("漫画")));
+    m_poolTitleLabel->setText(L10n::ui(QStringLiteral("%1 · 可在「设置 → 标签」调整"))
+                                      .arg(novel ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"))));
 
     const QStringList pool = smallTagPool();
     if (pool.isEmpty()) {
         m_poolLayout->addWidget(makeLabel(
-                QStringLiteral("常用标签小池是空的，请到「设置 → 标签」里从大池挑选；也可以在下面添加自定义标签。"),
+                L10n::ui(QStringLiteral("常用标签小池是空的，请到「设置 → 标签」里从大池挑选；也可以在下面添加自定义标签。")),
                 QStringLiteral("SectionHint"), m_poolHost));
     } else {
         for (const QString &tagName : pool) {
@@ -1648,8 +1649,8 @@ void BookDetailPage::rebuildAddPanel()
             chip->setFocusPolicy(Qt::NoFocus);
             chip->setFixedHeight(26);
             chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-            chip->setToolTip(attached ? QStringLiteral("点击移除标签「%1」").arg(tagName)
-                                      : QStringLiteral("点击添加标签「%1」").arg(tagName));
+            chip->setToolTip(attached ? L10n::ui(QStringLiteral("点击移除标签「%1」")).arg(tagName)
+                                      : L10n::ui(QStringLiteral("点击添加标签「%1」")).arg(tagName));
             connect(chip, &QPushButton::clicked, this, [this, tagName] { togglePoolTag(tagName); });
             m_poolLayout->addWidget(chip);
         }
@@ -1675,9 +1676,9 @@ void BookDetailPage::openAddPanel()
     setCustomTagRowVisible(false);
     rebuildAddPanel();
     m_addPanel->show();
-    m_addTagBtn->setText(QStringLiteral("收起"));
+    m_addTagBtn->setText(L10n::ui(QStringLiteral("收起")));
     m_addTagBtn->setIcon(QIcon());
-    m_addTagBtn->setToolTip(QStringLiteral("收起常用标签小池"));
+    m_addTagBtn->setToolTip(L10n::ui(QStringLiteral("收起常用标签小池")));
     if (widget())
         widget()->updateGeometry();
 }
@@ -1687,9 +1688,9 @@ void BookDetailPage::closeAddPanel()
     if (m_addPanel && m_addPanel->isVisible())
         m_addPanel->hide();
     if (m_addTagBtn) {
-        m_addTagBtn->setText(QStringLiteral(" 添加"));
+        m_addTagBtn->setText(L10n::ui(QStringLiteral(" 添加")));
         m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::inkSoft(), 12));
-        m_addTagBtn->setToolTip(QStringLiteral("从常用标签小池里挑选，也可以添加自定义标签"));
+        m_addTagBtn->setToolTip(L10n::ui(QStringLiteral("从常用标签小池里挑选，也可以添加自定义标签")));
     }
     setCustomTagRowVisible(false);
 }
@@ -1725,8 +1726,8 @@ void BookDetailPage::enterEditMode()
     m_editBtn->hide();
     const QString raw = rawFilenameStem();
     if (m_rawNameHint)
-        m_rawNameHint->setText(raw.isEmpty() ? QStringLiteral("没有可用的原始文件名")
-                                             : QStringLiteral("原始文件名：%1").arg(raw));
+        m_rawNameHint->setText(raw.isEmpty() ? L10n::ui(QStringLiteral("没有可用的原始文件名"))
+                                             : L10n::ui(QStringLiteral("原始文件名：%1")).arg(raw));
     if (m_useRawNameBtn)
         m_useRawNameBtn->setVisible(!raw.isEmpty());
     m_editView->show();
@@ -1758,7 +1759,7 @@ void BookDetailPage::autofillMetadataFromFilename()
         return;
     const QString raw = rawFilenameStem();
     if (raw.isEmpty()) {
-        emit messageRequested(QStringLiteral("没有可用的原始文件名，无法补全"));
+        emit messageRequested(L10n::ui(QStringLiteral("没有可用的原始文件名，无法补全")));
         return;
     }
     const MetadataTools::FilenameInfo parsed = MetadataTools::parseFilenameStem(raw);
@@ -1780,18 +1781,27 @@ void BookDetailPage::autofillMetadataFromFilename()
         changed = true;
     }
     if (!changed) {
-        emit messageRequested(QStringLiteral("没有可补全的字段（已填内容不会覆盖）"));
+        emit messageRequested(L10n::ui(QStringLiteral("没有可补全的字段（已填内容不会覆盖）")));
         return;
     }
     QString error;
     if (!BookDao(*m_database).update(updated, &error)) {
-        emit messageRequested(QStringLiteral("补全失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("补全失败：%1")).arg(error));
         return;
     }
     *m_book = updated;
     refreshHeader();
     emit bookChanged(m_bookId);
-    emit messageRequested(QStringLiteral("已按文件名补全元数据（可用「编辑 → 用原始文件名」改回）"));
+    emit messageRequested(L10n::ui(QStringLiteral("已按文件名补全元数据（可用「编辑 → 用原始文件名」改回）")));
+}
+
+bool BookDetailPage::handleEscapeKey()
+{
+    if (m_editView && m_editView->isVisible()) {
+        leaveEditMode();
+        return true;
+    }
+    return false;
 }
 
 void BookDetailPage::leaveEditMode()
@@ -1810,7 +1820,7 @@ void BookDetailPage::saveChanges()
         return;
     const QString title = m_titleEdit->text().trimmed();
     if (title.isEmpty()) {
-        emit messageRequested(QStringLiteral("标题不能为空"));
+        emit messageRequested(L10n::ui(QStringLiteral("标题不能为空")));
         m_titleEdit->setFocus(Qt::OtherFocusReason);
         return;
     }
@@ -1856,11 +1866,11 @@ void BookDetailPage::saveChanges()
 
     QString error;
     if (!BookDao(*m_database).update(updated, &error)) {
-        emit messageRequested(QStringLiteral("保存失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("保存失败：%1")).arg(error));
         return;
     }
     if (aliasesChanged && !BookDao(*m_database).setAliases(m_bookId, newAliases, &error)) {
-        emit messageRequested(QStringLiteral("保存别名失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("保存别名失败：%1")).arg(error));
         return;
     }
     if (aliasesChanged)
@@ -1869,7 +1879,7 @@ void BookDetailPage::saveChanges()
     leaveEditMode();
     refreshHeader();
     emit bookChanged(m_bookId);
-    emit messageRequested(QStringLiteral("已保存修改"));
+    emit messageRequested(L10n::ui(QStringLiteral("已保存修改")));
 }
 
 void BookDetailPage::changeCover()
@@ -1877,17 +1887,17 @@ void BookDetailPage::changeCover()
     if (!m_book || m_bookId <= 0 || !m_database || !m_database->isOpen())
         return;
     const QString file = QFileDialog::getOpenFileName(
-        this, QStringLiteral("选择自定义封面"), QString(),
-        QStringLiteral("图片文件 (*.jpg *.jpeg *.png *.webp *.bmp)"));
+        this, L10n::ui(QStringLiteral("选择自定义封面")), QString(),
+        L10n::ui(QStringLiteral("图片文件 (*.jpg *.jpeg *.png *.webp *.bmp)")));
     if (file.isEmpty())
         return;
     QImage img(file);
     if (img.isNull()) {
-        emit messageRequested(QStringLiteral("无法读取这张图片（格式不支持或文件已损坏）"));
+        emit messageRequested(L10n::ui(QStringLiteral("无法读取这张图片（格式不支持或文件已损坏）")));
         return;
     }
     addCoverFromImage(img, QStringLiteral("custom"), QStringLiteral("manual"), 0,
-                      QStringLiteral("已保存为当前封面"));
+                      L10n::ui(QStringLiteral("已保存为当前封面")));
 }
 
 bool BookDetailPage::addCoverFromImage(const QImage &sourceImg, const QString &prefix,
@@ -1898,7 +1908,7 @@ bool BookDetailPage::addCoverFromImage(const QImage &sourceImg, const QString &p
         return false;
     QImage img = sourceImg;
     if (img.isNull()) {
-        emit messageRequested(QStringLiteral("这张图片无法读取或已损坏"));
+        emit messageRequested(L10n::ui(QStringLiteral("这张图片无法读取或已损坏")));
         return false;
     }
     if (img.width() > 640)
@@ -1909,7 +1919,7 @@ bool BookDetailPage::addCoverFromImage(const QImage &sourceImg, const QString &p
         root = LibraryPaths::defaultRoot();
     const QString dir = LibraryPaths::coversDir(root);
     if (!QDir().mkpath(dir)) {
-        emit messageRequested(QStringLiteral("无法创建封面目录：%1").arg(QDir::toNativeSeparators(dir)));
+        emit messageRequested(L10n::ui(QStringLiteral("无法创建封面目录：%1")).arg(QDir::toNativeSeparators(dir)));
         return false;
     }
     // 每次保存都用唯一文件名，不覆盖旧封面（多封面管理可以随时切回）
@@ -1920,7 +1930,7 @@ bool BookDetailPage::addCoverFromImage(const QImage &sourceImg, const QString &p
                 + QStringLiteral("%1_%2_%3.jpg").arg(prefix).arg(m_bookId).arg(stamp++);
     } while (QFileInfo::exists(dest));
     if (!img.save(dest, "JPG", 90)) {
-        emit messageRequested(QStringLiteral("保存封面失败，请检查书库目录是否可写"));
+        emit messageRequested(L10n::ui(QStringLiteral("保存封面失败，请检查书库目录是否可写")));
         return false;
     }
 
@@ -1929,11 +1939,11 @@ bool BookDetailPage::addCoverFromImage(const QImage &sourceImg, const QString &p
     const qint64 coverId = covers.add(m_bookId, dest, source, pageIndex, &error);
     if (coverId <= 0) {
         QFile::remove(dest);
-        emit messageRequested(QStringLiteral("保存封面记录失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("保存封面记录失败：%1")).arg(error));
         return false;
     }
     if (!covers.setActive(m_bookId, coverId, &error)) {
-        emit messageRequested(QStringLiteral("切换封面失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("切换封面失败：%1")).arg(error));
         return false;
     }
     m_book->coverPath = dest;
@@ -1962,7 +1972,7 @@ void BookDetailPage::refreshCoverPanel()
 
     m_covers = CoverDao(*m_database).listByBook(m_bookId);
     if (m_manageCoversBtn)
-        m_manageCoversBtn->setText(QStringLiteral("封面管理（%1）").arg(m_covers.size()));
+        m_manageCoversBtn->setText(L10n::ui(QStringLiteral("封面管理（%1）")).arg(m_covers.size()));
 
     const bool canExtract = m_book && m_book->type == BookType::Comic && m_previewTotal > 0
             && m_previewDoc != nullptr;
@@ -1978,13 +1988,13 @@ void BookDetailPage::refreshCoverPanel()
             m_coverPagePicker->hide();
     }
     if (m_coverPickerBtn) {
-        m_coverPickerBtn->setText(m_coverPickerExpanded ? QStringLiteral("收起页面选择")
-                                                        : QStringLiteral("从漫画页面选封面…"));
+        m_coverPickerBtn->setText(m_coverPickerExpanded ? L10n::ui(QStringLiteral("收起页面选择"))
+                                                        : L10n::ui(QStringLiteral("从漫画页面选封面…")));
     }
 
     clearLayoutItems(m_coverPanelLayout);
     if (m_covers.isEmpty()) {
-        auto *empty = makeLabel(QStringLiteral("还没有封面，点封面上方的「更换封面…」，漫画也可以从页面提取"),
+        auto *empty = makeLabel(L10n::ui(QStringLiteral("还没有封面，点封面上方的「更换封面…」，漫画也可以从页面提取")),
                                 QStringLiteral("SectionHint"), m_coverPanelHost);
         empty->setWordWrap(true);
         m_coverPanelLayout->addWidget(empty);
@@ -2007,26 +2017,26 @@ void BookDetailPage::refreshCoverPanel()
             thumb->setAlignment(Qt::AlignCenter);
             const QPixmap pm = scaledCoverPixmap(QImage(cover.path), 130, 180);
             if (pm.isNull())
-                thumb->setText(QStringLiteral("封面文件丢失"));
+                thumb->setText(L10n::ui(QStringLiteral("封面文件丢失")));
             else
                 thumb->setPixmap(pm);
             tl->addWidget(thumb, 0, Qt::AlignHCenter);
 
             QString srcText;
             if (cover.source == QStringLiteral("auto")) {
-                srcText = cover.pageIndex > 0 ? QStringLiteral("自动提取 · 第 %1 页").arg(cover.pageIndex)
-                                              : QStringLiteral("自动提取");
+                srcText = cover.pageIndex > 0 ? L10n::ui(QStringLiteral("自动提取 · 第 %1 页")).arg(cover.pageIndex)
+                                              : L10n::ui(QStringLiteral("自动提取"));
             } else if (cover.source == QStringLiteral("page")) {
-                srcText = QStringLiteral("提取自第 %1 页").arg(qMax(1, cover.pageIndex));
+                srcText = L10n::ui(QStringLiteral("提取自第 %1 页")).arg(qMax(1, cover.pageIndex));
             } else {
-                srcText = QStringLiteral("手动指定");
+                srcText = L10n::ui(QStringLiteral("手动指定"));
             }
             auto *meta = makeLabel(srcText, QStringLiteral("CoverTileMeta"), tile);
             meta->setAlignment(Qt::AlignHCenter);
             tl->addWidget(meta);
 
             if (active) {
-                auto *badge = makeLabel(QStringLiteral("当前封面"), QStringLiteral("CoverActiveBadge"), tile);
+                auto *badge = makeLabel(L10n::ui(QStringLiteral("当前封面")), QStringLiteral("CoverActiveBadge"), tile);
                 badge->setAlignment(Qt::AlignCenter);
                 badge->setFixedHeight(26);
                 tl->addWidget(badge);
@@ -2034,13 +2044,13 @@ void BookDetailPage::refreshCoverPanel()
                 auto *btns = new QHBoxLayout;
                 btns->setContentsMargins(0, 0, 0, 0);
                 btns->setSpacing(4);
-                auto *useBtn = new QPushButton(QStringLiteral("设为封面"), tile);
+                auto *useBtn = new QPushButton(L10n::ui(QStringLiteral("设为封面")), tile);
                 useBtn->setObjectName(QStringLiteral("CoverTileBtn"));
                 useBtn->setCursor(Qt::PointingHandCursor);
                 useBtn->setFocusPolicy(Qt::NoFocus);
                 useBtn->setFixedHeight(26);
                 connect(useBtn, &QPushButton::clicked, this, [this, id = cover.id] { setActiveCover(id); });
-                auto *delBtn = new QPushButton(QStringLiteral("删除"), tile);
+                auto *delBtn = new QPushButton(L10n::ui(QStringLiteral("删除")), tile);
                 delBtn->setObjectName(QStringLiteral("CoverTileBtn"));
                 delBtn->setCursor(Qt::PointingHandCursor);
                 delBtn->setFocusPolicy(Qt::NoFocus);
@@ -2075,14 +2085,14 @@ void BookDetailPage::refreshCoverPanel()
 void BookDetailPage::toggleCoverPagePicker()
 {
     if (!m_previewDoc || m_previewTotal <= 0 || !m_coverPagePicker) {
-        emit messageRequested(QStringLiteral("当前没有可读取的漫画页面"));
+        emit messageRequested(L10n::ui(QStringLiteral("当前没有可读取的漫画页面")));
         return;
     }
     m_coverPickerExpanded = !m_coverPickerExpanded;
     if (m_coverPickerExpanded) {
         m_coverPagePicker->show();
         if (m_coverPickerBtn)
-            m_coverPickerBtn->setText(QStringLiteral("收起页面选择"));
+            m_coverPickerBtn->setText(L10n::ui(QStringLiteral("收起页面选择")));
         buildCoverPagePicker();
     } else {
         if (m_coverPickTimer)
@@ -2092,7 +2102,7 @@ void BookDetailPage::toggleCoverPagePicker()
         m_coverPagePicker->hide();
         m_coverPickNext = 0;
         if (m_coverPickerBtn)
-            m_coverPickerBtn->setText(QStringLiteral("从漫画页面选封面…"));
+            m_coverPickerBtn->setText(L10n::ui(QStringLiteral("从漫画页面选封面…")));
     }
 }
 
@@ -2108,7 +2118,7 @@ void BookDetailPage::clearCoverPicker()
     m_coverPickNext = 0;
     m_coverPickTotal = 0;
     if (m_coverPickerBtn)
-        m_coverPickerBtn->setText(QStringLiteral("从漫画页面选封面…"));
+        m_coverPickerBtn->setText(L10n::ui(QStringLiteral("从漫画页面选封面…")));
 }
 
 void BookDetailPage::buildCoverPagePicker()
@@ -2156,8 +2166,8 @@ void BookDetailPage::stepCoverPick()
     tile->setProperty("saved", saved);
     tile->setAttribute(Qt::WA_Hover, true);
     tile->setCursor(Qt::PointingHandCursor);
-    tile->setToolTip(saved ? QStringLiteral("第 %1 页 · 已有该页封面，点击切换为当前封面").arg(page)
-                           : QStringLiteral("第 %1 页 · 点击提取并设为当前封面").arg(page));
+    tile->setToolTip(saved ? L10n::ui(QStringLiteral("第 %1 页 · 已有该页封面，点击切换为当前封面")).arg(page)
+                           : L10n::ui(QStringLiteral("第 %1 页 · 点击提取并设为当前封面")).arg(page));
     tile->installEventFilter(this);
     auto *tl = new QVBoxLayout(tile);
     tl->setContentsMargins(5, 5, 5, 5);
@@ -2170,13 +2180,13 @@ void BookDetailPage::stepCoverPick()
     thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     const QPixmap pm = scaledCoverPixmap(img, 116, 154);
     if (pm.isNull())
-        thumb->setText(QStringLiteral("无法读取"));
+        thumb->setText(L10n::ui(QStringLiteral("无法读取")));
     else
         thumb->setPixmap(pm);
     tl->addWidget(thumb);
 
-    auto *pageLabel = makeLabel(saved ? QStringLiteral("第 %1 页 · 已保存").arg(page)
-                                      : QStringLiteral("第 %1 页").arg(page),
+    auto *pageLabel = makeLabel(saved ? L10n::ui(QStringLiteral("第 %1 页 · 已保存")).arg(page)
+                                      : L10n::ui(QStringLiteral("第 %1 页")).arg(page),
                                 QStringLiteral("CoverPickPage"), tile);
     pageLabel->setAlignment(Qt::AlignCenter);
     pageLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -2220,34 +2230,34 @@ void BookDetailPage::extractCoverFromPage(int page)
             }
         }
         if (!readable) {
-            emit messageRequested(QStringLiteral("原始文件不在，无法从漫画页面提取封面"));
+            emit messageRequested(L10n::ui(QStringLiteral("原始文件不在，无法从漫画页面提取封面")));
             return;
         }
         ComicDocument doc;
         const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
         if (!doc.open(*readable, zipEncoding, &error)) {
-            emit messageRequested(QStringLiteral("无法打开漫画：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("无法打开漫画：%1")).arg(error));
             return;
         }
         if (page > doc.pageCount()) {
-            emit messageRequested(QStringLiteral("页号超出范围（共 %1 页）").arg(doc.pageCount()));
+            emit messageRequested(L10n::ui(QStringLiteral("页号超出范围（共 %1 页）")).arg(doc.pageCount()));
             return;
         }
         img = doc.image(page - 1, &error);
     }
     if (img.isNull()) {
-        emit messageRequested(QStringLiteral("读取第 %1 页失败：%2").arg(page).arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("读取第 %1 页失败：%2")).arg(page).arg(error));
         return;
     }
     // 提取成功后自动收起页面选择，直接看到新封面进入封面列表
     const bool wasExpanded = m_coverPickerExpanded;
     m_coverPickerExpanded = false;
     if (!addCoverFromImage(img, QStringLiteral("page"), QStringLiteral("page"), page,
-                           QStringLiteral("已从第 %1 页提取封面并设为当前封面").arg(page))) {
+                           L10n::ui(QStringLiteral("已从第 %1 页提取封面并设为当前封面")).arg(page))) {
         m_coverPickerExpanded = wasExpanded;
         if (m_coverPickerBtn) {
-            m_coverPickerBtn->setText(m_coverPickerExpanded ? QStringLiteral("收起页面选择")
-                                                            : QStringLiteral("从漫画页面选封面…"));
+            m_coverPickerBtn->setText(m_coverPickerExpanded ? L10n::ui(QStringLiteral("收起页面选择"))
+                                                            : L10n::ui(QStringLiteral("从漫画页面选封面…")));
         }
     }
 }
@@ -2269,14 +2279,14 @@ void BookDetailPage::setActiveCover(qint64 coverId)
     }
     QString error;
     if (!CoverDao(*m_database).setActive(m_bookId, coverId, &error)) {
-        emit messageRequested(QStringLiteral("切换封面失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("切换封面失败：%1")).arg(error));
         return;
     }
     m_book->coverPath = path;
     refreshHeader();
     refreshCoverPanel();
     emit bookChanged(m_bookId);
-    emit messageRequested(QStringLiteral("已切换当前封面"));
+    emit messageRequested(L10n::ui(QStringLiteral("已切换当前封面")));
 }
 
 void BookDetailPage::removeCover(qint64 coverId)
@@ -2297,7 +2307,7 @@ void BookDetailPage::removeCover(qint64 coverId)
     if (!m_book->coverPath.isEmpty()
             && QDir::cleanPath(target->path).compare(QDir::cleanPath(m_book->coverPath),
                                                      Qt::CaseInsensitive) == 0) {
-        emit messageRequested(QStringLiteral("当前封面不能删除，先把其他封面设为当前封面"));
+        emit messageRequested(L10n::ui(QStringLiteral("当前封面不能删除，先把其他封面设为当前封面")));
         return;
     }
     QString root = m_settings ? m_settings->libraryRoot() : QString();
@@ -2307,13 +2317,13 @@ void BookDetailPage::removeCover(qint64 coverId)
     const QString path = target->path;
     QString error;
     if (!CoverDao(*m_database).remove(coverId, &error)) {
-        emit messageRequested(QStringLiteral("删除封面失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("删除封面失败：%1")).arg(error));
         return;
     }
     if (isUnderDir(path, coversDir))
         QFile::remove(path);
     refreshCoverPanel();
-    emit messageRequested(QStringLiteral("已删除封面"));
+    emit messageRequested(L10n::ui(QStringLiteral("已删除封面")));
 }
 
 // ---------------- 全本缩略图预览 ----------------
@@ -2385,14 +2395,14 @@ void BookDetailPage::refreshPreview()
     m_previewTotal = doc->pageCount();
     m_previewShown = 0;
     const QString bookPart = m_files.size() > 1
-            ? QStringLiteral("第 %1 集 · 共 %2 页").arg(episodeIdx + 1).arg(m_previewTotal)
-            : QStringLiteral("共 %1 页").arg(m_previewTotal);
+            ? L10n::ui(QStringLiteral("第 %1 集 · 共 %2 页")).arg(episodeIdx + 1).arg(m_previewTotal)
+            : L10n::ui(QStringLiteral("共 %1 页")).arg(m_previewTotal);
     if (m_previewTotal > kPreviewInitialPages) {
-        m_previewSummary->setText(QStringLiteral("%1 · 默认只展示前 %2 页，其余页面点下方按钮后分批加载")
+        m_previewSummary->setText(L10n::ui(QStringLiteral("%1 · 默认只展示前 %2 页，其余页面点下方按钮后分批加载"))
                                       .arg(bookPart).arg(kPreviewInitialPages));
         m_previewMoreBtn->hide();
     } else {
-        m_previewSummary->setText(QStringLiteral("%1 · 点击任意一页直接开始阅读").arg(bookPart));
+        m_previewSummary->setText(L10n::ui(QStringLiteral("%1 · 点击任意一页直接开始阅读")).arg(bookPart));
         m_previewMoreBtn->hide();
     }
     m_previewCard->show();
@@ -2412,7 +2422,7 @@ void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
     if (begin == 0 && !autoContinue) {
         m_previewMoreBtn->hide();
     } else {
-        m_previewMoreBtn->setText(QStringLiteral("正在加载第 %1–%2 页…").arg(begin + 1).arg(end));
+        m_previewMoreBtn->setText(L10n::ui(QStringLiteral("正在加载第 %1–%2 页…")).arg(begin + 1).arg(end));
         m_previewMoreBtn->setEnabled(false);
         m_previewMoreBtn->show();
     }
@@ -2460,7 +2470,7 @@ void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
             tile->setAttribute(Qt::WA_Hover, true);
             tile->setCursor(Qt::PointingHandCursor);
             tile->setFixedWidth(142);
-            tile->setToolTip(QStringLiteral("第 %1 页 · 点击开始阅读").arg(i + 1));
+            tile->setToolTip(L10n::ui(QStringLiteral("第 %1 页 · 点击开始阅读")).arg(i + 1));
             tile->installEventFilter(this);
             auto *tl = new QVBoxLayout(tile);
             tl->setContentsMargins(6, 6, 6, 6);
@@ -2472,12 +2482,12 @@ void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
             thumb->setAlignment(Qt::AlignCenter);
             thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
             if (img.isNull())
-                thumb->setText(QStringLiteral("无法读取"));
+                thumb->setText(L10n::ui(QStringLiteral("无法读取")));
             else
                 thumb->setPixmap(QPixmap::fromImage(img));
             tl->addWidget(thumb);
 
-            auto *pageLabel = makeLabel(QStringLiteral("第 %1 页").arg(i + 1),
+            auto *pageLabel = makeLabel(L10n::ui(QStringLiteral("第 %1 页")).arg(i + 1),
                                         QStringLiteral("PreviewPage"), tile);
             pageLabel->setAlignment(Qt::AlignCenter);
             pageLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
@@ -2493,7 +2503,7 @@ void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
             if (autoContinue) {
                 const int nextBegin = end;
                 const int nextEnd = qMin(m_previewTotal, nextBegin + kPreviewBatchSize);
-                m_previewMoreBtn->setText(QStringLiteral("正在加载第 %1–%2 页…")
+                m_previewMoreBtn->setText(L10n::ui(QStringLiteral("正在加载第 %1–%2 页…"))
                                               .arg(nextBegin + 1).arg(nextEnd));
                 m_previewMoreBtn->setEnabled(false);
                 m_previewMoreBtn->show();
@@ -2502,16 +2512,16 @@ void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
                         startPreviewBatch(nextBegin, true);
                 });
             } else {
-                m_previewMoreBtn->setText(QStringLiteral("显示其余 %1 页").arg(m_previewTotal - end));
+                m_previewMoreBtn->setText(L10n::ui(QStringLiteral("显示其余 %1 页")).arg(m_previewTotal - end));
                 m_previewMoreBtn->setEnabled(true);
                 m_previewMoreBtn->show();
             }
         } else {
             m_previewMoreBtn->hide();
             m_previewSummary->setText(m_files.size() > 1
-                    ? QStringLiteral("第 %1 集 · 共 %2 页 · 点击任意一页直接开始阅读")
+                    ? L10n::ui(QStringLiteral("第 %1 集 · 共 %2 页 · 点击任意一页直接开始阅读"))
                           .arg(episodeIdx + 1).arg(m_previewTotal)
-                    : QStringLiteral("共 %1 页 · 点击任意一页直接开始阅读").arg(m_previewTotal));
+                    : L10n::ui(QStringLiteral("共 %1 页 · 点击任意一页直接开始阅读")).arg(m_previewTotal));
         }
     });
     watcher->setFuture(QtConcurrent::run(&m_previewThumbPool, [files, zipEncoding, begin, end]() -> QVector<QImage> {
@@ -2556,7 +2566,7 @@ void BookDetailPage::setFavoriteLevel(int level)
     updated.favoriteLevel = target;
     QString error;
     if (!BookDao(*m_database).update(updated, &error)) {
-        emit messageRequested(QStringLiteral("保存评分失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("保存评分失败：%1")).arg(error));
         refreshStars();
         return;
     }
@@ -2564,17 +2574,53 @@ void BookDetailPage::setFavoriteLevel(int level)
     m_hoverStar = 0;
     refreshStars();
     emit bookChanged(m_bookId);
-    emit messageRequested(target > 0 ? QStringLiteral("已评分：%1 星").arg(target)
-                                      : QStringLiteral("已重置评分"));
+    emit messageRequested(target > 0 ? L10n::ui(QStringLiteral("已评分：%1 星")).arg(target)
+                                      : L10n::ui(QStringLiteral("已重置评分")));
+}
+
+void BookDetailPage::toggleFavoriteShortcut()
+{
+    if (!m_book || !m_database || !m_database->isOpen())
+        return;
+    const bool wasFavorite = m_book->favoriteLevel > 0;
+    const int target = wasFavorite ? 0 : 5;
+    Book updated = *m_book;
+    updated.favoriteLevel = target;
+    QString error;
+    if (!BookDao(*m_database).update(updated, &error)) {
+        emit messageRequested(L10n::ui(QStringLiteral("收藏失败：%1")).arg(error));
+        return;
+    }
+    m_book->favoriteLevel = target;
+    m_hoverStar = 0;
+    refreshStars();
+    emit bookChanged(m_bookId);
+    emit messageRequested(wasFavorite
+                          ? L10n::ui(QStringLiteral("已取消收藏：《%1》")).arg(m_book->title)
+                          : L10n::ui(QStringLiteral("已收藏：《%1》")).arg(m_book->title));
+}
+
+void BookDetailPage::addToReadingListShortcut()
+{
+    if (!m_book || !m_database || !m_database->isOpen())
+        return;
+    ReadingDao reading(*m_database);
+    m_inReadingList = reading.isInReadingList(m_bookId);
+    refreshReadingListButton();
+    if (m_inReadingList) {
+        emit messageRequested(L10n::ui(QStringLiteral("《%1》已经在待读清单里了")).arg(m_book->title));
+        return;
+    }
+    toggleReadingList();
 }
 
 void BookDetailPage::refreshReadingListButton()
 {
     if (!m_wantBtn)
         return;
-    m_wantBtn->setText(m_inReadingList ? QStringLiteral("移出待读") : QStringLiteral("加入待读"));
-    m_wantBtn->setToolTip(m_inReadingList ? QStringLiteral("从待读清单移除这本书")
-                                          : QStringLiteral("把这本书加入阅读页的待读清单"));
+    m_wantBtn->setText(m_inReadingList ? L10n::ui(QStringLiteral("移出待读")) : L10n::ui(QStringLiteral("加入待读")));
+    m_wantBtn->setToolTip(m_inReadingList ? L10n::ui(QStringLiteral("从待读清单移除这本书"))
+                                          : L10n::ui(QStringLiteral("把这本书加入阅读页的待读清单")));
 }
 
 void BookDetailPage::toggleReadingList()
@@ -2587,16 +2633,16 @@ void BookDetailPage::toggleReadingList()
     const bool ok = want ? reading.addToReadingList(m_bookId, &error)
                          : reading.removeFromReadingList(m_bookId, &error);
     if (!ok) {
-        emit messageRequested(QStringLiteral("%1失败：%2")
-                              .arg(want ? QStringLiteral("加入待读") : QStringLiteral("移出待读"), error));
+        emit messageRequested(L10n::ui(QStringLiteral("%1失败：%2"))
+                              .arg(want ? L10n::ui(QStringLiteral("加入待读")) : L10n::ui(QStringLiteral("移出待读")), error));
         return;
     }
     m_inReadingList = reading.isInReadingList(m_bookId);
     refreshReadingListButton();
     emit bookChanged(m_bookId);
     emit messageRequested(m_inReadingList
-                          ? QStringLiteral("已加入待读清单：《%1》").arg(m_book->title)
-                          : QStringLiteral("已移出待读清单：《%1》").arg(m_book->title));
+                          ? L10n::ui(QStringLiteral("已加入待读清单：《%1》")).arg(m_book->title)
+                          : L10n::ui(QStringLiteral("已移出待读清单：《%1》")).arg(m_book->title));
 }
 
 void BookDetailPage::togglePoolTag(const QString &name)
@@ -2621,7 +2667,7 @@ bool BookDetailPage::addTagByName(const QString &name, const QString &kind)
     if (clean.isEmpty())
         return false;
     if (isTagAttached(clean)) {
-        emit messageRequested(QStringLiteral("已经有这个标签了"));
+        emit messageRequested(L10n::ui(QStringLiteral("已经有这个标签了")));
         return false;
     }
 
@@ -2629,16 +2675,16 @@ bool BookDetailPage::addTagByName(const QString &name, const QString &kind)
     QString error;
     const qint64 tagId = org.ensureTag(clean, kind, &error);
     if (tagId <= 0) {
-        emit messageRequested(QStringLiteral("添加标签失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("添加标签失败：%1")).arg(error));
         return false;
     }
     if (!org.addTagToBook(m_bookId, tagId, &error)) {
-        emit messageRequested(QStringLiteral("添加标签失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("添加标签失败：%1")).arg(error));
         return false;
     }
     refreshTags();
     emit bookChanged(m_bookId);
-    emit messageRequested(QStringLiteral("已添加标签「%1」").arg(clean));
+    emit messageRequested(L10n::ui(QStringLiteral("已添加标签「%1」")).arg(clean));
     return true;
 }
 
@@ -2648,12 +2694,12 @@ void BookDetailPage::addCustomTag()
         return;
     const QString name = m_customEdit->text().trimmed();
     if (name.isEmpty()) {
-        emit messageRequested(QStringLiteral("请输入标签名"));
+        emit messageRequested(L10n::ui(QStringLiteral("请输入标签名")));
         m_customEdit->setFocus(Qt::OtherFocusReason);
         return;
     }
     if (isTagAttached(name)) {
-        emit messageRequested(QStringLiteral("已经有这个标签了"));
+        emit messageRequested(L10n::ui(QStringLiteral("已经有这个标签了")));
         m_customEdit->selectAll();
         m_customEdit->setFocus(Qt::OtherFocusReason);
         return;
@@ -2678,14 +2724,14 @@ void BookDetailPage::removeTag(qint64 tagId)
     QString error;
     if (!OrganizationDao(*m_database).removeTagFromBook(m_bookId, tagId, &error)) {
         if (!error.isEmpty()) {
-            emit messageRequested(QStringLiteral("移除标签失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("移除标签失败：%1")).arg(error));
             return;
         }
     }
     refreshTags();
     emit bookChanged(m_bookId);
-    emit messageRequested(tagName.isEmpty() ? QStringLiteral("已移除标签")
-                                            : QStringLiteral("已移除标签「%1」").arg(tagName));
+    emit messageRequested(tagName.isEmpty() ? L10n::ui(QStringLiteral("已移除标签"))
+                                            : L10n::ui(QStringLiteral("已移除标签「%1」")).arg(tagName));
 }
 
 void BookDetailPage::revealInFolder()
@@ -2694,11 +2740,11 @@ void BookDetailPage::revealInFolder()
     if (!m_files.isEmpty())
         path = QDir::cleanPath(m_files.first().path);
     if (path.isEmpty()) {
-        emit messageRequested(QStringLiteral("没有可显示的本地文件"));
+        emit messageRequested(L10n::ui(QStringLiteral("没有可显示的本地文件")));
         return;
     }
     if (!QFileInfo::exists(path)) {
-        emit messageRequested(QStringLiteral("文件不存在：%1").arg(QDir::toNativeSeparators(path)));
+        emit messageRequested(L10n::ui(QStringLiteral("文件不存在：%1")).arg(QDir::toNativeSeparators(path)));
         return;
     }
 #ifdef Q_OS_WIN
@@ -2746,7 +2792,7 @@ void BookDetailPage::refreshEpisodePanel()
         }
         const QFileInfo fi(file.path);
         const QString name = file.kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
-        return name.trimmed().isEmpty() ? QStringLiteral("第 %1 集").arg(index + 1) : name.trimmed();
+        return name.trimmed().isEmpty() ? L10n::ui(QStringLiteral("第 %1 集")).arg(index + 1) : name.trimmed();
     };
     auto pagesFor = [chapters](const BookFile &file) {
         for (const Chapter &c : chapters) {
@@ -2772,7 +2818,7 @@ void BookDetailPage::refreshEpisodePanel()
         if (!label)
             return;
         if (src.isNull()) {
-            label->setText(QStringLiteral("无封面"));
+            label->setText(L10n::ui(QStringLiteral("无封面")));
             label->setProperty("empty", true);
             return;
         }
@@ -2812,7 +2858,7 @@ void BookDetailPage::refreshEpisodePanel()
         QString error;
         if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
                 .moveEpisode(m_bookId, fid, delta, &error))
-            emit messageRequested(QStringLiteral("调整顺序失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("调整顺序失败：%1")).arg(error));
         m_files = FileDao(*m_database).listByBook(m_bookId);
         refreshPreview();
         refreshEpisodePanel();
@@ -2822,20 +2868,20 @@ void BookDetailPage::refreshEpisodePanel()
     auto doRename = [this](qint64 fid, const QString &raw, QLabel *titleLabel) {
         const QString newName = raw.trimmed();
         if (newName.isEmpty()) {
-            emit messageRequested(QStringLiteral("分集名称不能为空"));
+            emit messageRequested(L10n::ui(QStringLiteral("分集名称不能为空")));
             return false;
         }
         QString error;
         if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
                 .renameEpisode(m_bookId, fid, newName, &error)) {
-            emit messageRequested(QStringLiteral("改名失败：%1").arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("改名失败：%1")).arg(error));
             return false;
         }
         if (titleLabel)
             titleLabel->setText(newName);
         refreshEpisodePanel();
         emit bookChanged(m_bookId);
-        emit messageRequested(QStringLiteral("已把这一集改名为「%1」").arg(newName));
+        emit messageRequested(L10n::ui(QStringLiteral("已把这一集改名为「%1」")).arg(newName));
         return true;
     };
     auto makeBarBtn = [](const QString &text, const QString &tip, QWidget *parent) {
@@ -2873,9 +2919,9 @@ void BookDetailPage::refreshEpisodePanel()
         infoCol->setSpacing(2);
         auto *title = makeLabel(titleFor(sel, selectedIndex), QStringLiteral("EpisodeBarTitle"), bar);
         infoCol->addWidget(title);
-        auto *meta = makeLabel(QStringLiteral("第 %1 集 · %2 · %3 页")
+        auto *meta = makeLabel(L10n::ui(QStringLiteral("第 %1 集 · %2 · %3 页"))
                                    .arg(selectedIndex + 1)
-                                   .arg(sel.kind == FileKind::Folder ? QStringLiteral("文件夹") : QStringLiteral("CBZ"))
+                                   .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
                                    .arg(pagesFor(sel)),
                                QStringLiteral("EpisodeMeta"), bar);
         infoCol->addWidget(meta);
@@ -2889,12 +2935,12 @@ void BookDetailPage::refreshEpisodePanel()
         edit->setText(titleFor(sel, selectedIndex));
         edit->setFixedHeight(28);
         edit->setMaximumWidth(320);
-        auto *saveBtn = new QPushButton(QStringLiteral("保存"), editRow);
+        auto *saveBtn = new QPushButton(L10n::ui(QStringLiteral("保存")), editRow);
         saveBtn->setObjectName(QStringLiteral("PrimarySmallBtn"));
         saveBtn->setCursor(Qt::PointingHandCursor);
         saveBtn->setFocusPolicy(Qt::NoFocus);
         saveBtn->setFixedHeight(26);
-        auto *cancelBtn = makeBarBtn(QStringLiteral("取消"), QStringLiteral("取消改名"), editRow);
+        auto *cancelBtn = makeBarBtn(L10n::ui(QStringLiteral("取消")), L10n::ui(QStringLiteral("取消改名")), editRow);
         cancelBtn->setFixedHeight(26);
         el->addWidget(edit, 1);
         el->addWidget(saveBtn);
@@ -2903,15 +2949,15 @@ void BookDetailPage::refreshEpisodePanel()
         infoCol->addWidget(editRow);
         bl->addLayout(infoCol, 1);
 
-        auto *upBtn = makeBarBtn(QStringLiteral("↑ 上移"), QStringLiteral("与上一集交换顺序"), bar);
+        auto *upBtn = makeBarBtn(L10n::ui(QStringLiteral("↑ 上移")), L10n::ui(QStringLiteral("与上一集交换顺序")), bar);
         upBtn->setProperty("episodeBarRole", QStringLiteral("up"));
         upBtn->setEnabled(selectedIndex > 0);
-        auto *downBtn = makeBarBtn(QStringLiteral("↓ 下移"), QStringLiteral("与下一集交换顺序"), bar);
+        auto *downBtn = makeBarBtn(L10n::ui(QStringLiteral("↓ 下移")), L10n::ui(QStringLiteral("与下一集交换顺序")), bar);
         downBtn->setProperty("episodeBarRole", QStringLiteral("down"));
         downBtn->setEnabled(selectedIndex + 1 < m_files.size());
-        auto *renameBtn = makeBarBtn(QStringLiteral("改名"), QStringLiteral("修改这一集在列表中显示的名称"), bar);
+        auto *renameBtn = makeBarBtn(L10n::ui(QStringLiteral("改名")), L10n::ui(QStringLiteral("修改这一集在列表中显示的名称")), bar);
         renameBtn->setProperty("episodeBarRole", QStringLiteral("rename"));
-        auto *outBtn = makeBarBtn(QStringLiteral("移出"), QStringLiteral("移出为独立书籍；不会删除文件"), bar);
+        auto *outBtn = makeBarBtn(L10n::ui(QStringLiteral("移出")), L10n::ui(QStringLiteral("移出为独立书籍；不会删除文件")), bar);
         outBtn->setProperty("episodeBarRole", QStringLiteral("out"));
         connect(upBtn, &QPushButton::clicked, this, [doMove, currentSelectionFileId] {
             const qint64 id = currentSelectionFileId();
@@ -2964,7 +3010,7 @@ void BookDetailPage::refreshEpisodePanel()
 
     m_episodePanel->setUpdatesEnabled(false);
     m_episodePanel->show();
-    m_episodeSummary->setText(QStringLiteral("%1 集").arg(m_files.size()));
+    m_episodeSummary->setText(L10n::ui(QStringLiteral("%1 集")).arg(m_files.size()));
     clearLayoutItems(m_episodeRowsLayout);
 
     if (m_episodeViewMode == 0) {
@@ -2988,12 +3034,12 @@ void BookDetailPage::refreshEpisodePanel()
             pill->setFocusPolicy(Qt::NoFocus);
             pill->setFixedHeight(40);
             pill->setMinimumWidth(82);
-            pill->setToolTip(QStringLiteral("单击选中，双击从这一集开始阅读"));
+            pill->setToolTip(L10n::ui(QStringLiteral("单击选中，双击从这一集开始阅读")));
             pill->installEventFilter(this);
             auto *pl = new QVBoxLayout(pill);
             pl->setContentsMargins(10, 4, 8, 2);
             pl->setSpacing(0);
-            auto *main = new QLabel(QStringLiteral("第%1集").arg(i + 1), pill);
+            auto *main = new QLabel(L10n::ui(QStringLiteral("第%1集")).arg(i + 1), pill);
             main->setObjectName(QStringLiteral("EpisodePillMain"));
             main->setAlignment(Qt::AlignCenter);
             main->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -3035,7 +3081,7 @@ void BookDetailPage::refreshEpisodePanel()
             card->setProperty("episodeFileId", fid);
             card->setProperty("selected", selected);
             card->setCursor(Qt::PointingHandCursor);
-            card->setToolTip(QStringLiteral("单击选中，双击从这一集开始阅读"));
+            card->setToolTip(L10n::ui(QStringLiteral("单击选中，双击从这一集开始阅读")));
             card->installEventFilter(this);
             auto *cl = new QVBoxLayout(card);
             cl->setContentsMargins(12, 10, 12, 8);
@@ -3059,8 +3105,8 @@ void BookDetailPage::refreshEpisodePanel()
                                     QStringLiteral("EpisodeCardTitle"), card);
             title->setToolTip(rawTitle);
             info->addWidget(title);
-            const QString metaText = pagesFor(file) > 0 ? QStringLiteral("%1页").arg(pagesFor(file))
-                                                        : (file.kind == FileKind::Folder ? QStringLiteral("文件夹") : QStringLiteral("漫画"));
+            const QString metaText = pagesFor(file) > 0 ? L10n::ui(QStringLiteral("%1页")).arg(pagesFor(file))
+                                                        : (file.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : L10n::ui(QStringLiteral("漫画")));
             info->addWidget(makeLabel(metaText, QStringLiteral("EpisodeMeta"), card));
             auto *editRow = new QWidget(card);
             editRow->setObjectName(QStringLiteral("EpisodeHost"));
@@ -3071,10 +3117,10 @@ void BookDetailPage::refreshEpisodePanel()
             edit->setObjectName(QStringLiteral("EpisodeEdit"));
             edit->setFixedHeight(26);
             edit->setText(rawTitle);
-            auto *saveBtn = makeBarBtn(QStringLiteral("保存"), QStringLiteral("保存分集名称"), editRow);
+            auto *saveBtn = makeBarBtn(L10n::ui(QStringLiteral("保存")), L10n::ui(QStringLiteral("保存分集名称")), editRow);
             saveBtn->setObjectName(QStringLiteral("PrimarySmallBtn"));
             saveBtn->setFixedHeight(26);
-            auto *cancelBtn = makeBarBtn(QStringLiteral("取消"), QStringLiteral("取消改名"), editRow);
+            auto *cancelBtn = makeBarBtn(L10n::ui(QStringLiteral("取消")), L10n::ui(QStringLiteral("取消改名")), editRow);
             cancelBtn->setFixedHeight(26);
             el->addWidget(edit, 1);
             el->addWidget(saveBtn);
@@ -3087,15 +3133,15 @@ void BookDetailPage::refreshEpisodePanel()
             auto *acts = new QHBoxLayout;
             acts->setSpacing(2);
             acts->addStretch(1);
-            auto *upBtn = makeBarBtn(QStringLiteral("↑ 上移"), QStringLiteral("与上一集交换顺序"), card);
+            auto *upBtn = makeBarBtn(L10n::ui(QStringLiteral("↑ 上移")), L10n::ui(QStringLiteral("与上一集交换顺序")), card);
             upBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
             upBtn->setEnabled(i > 0);
-            auto *downBtn = makeBarBtn(QStringLiteral("↓ 下移"), QStringLiteral("与下一集交换顺序"), card);
+            auto *downBtn = makeBarBtn(L10n::ui(QStringLiteral("↓ 下移")), L10n::ui(QStringLiteral("与下一集交换顺序")), card);
             downBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
             downBtn->setEnabled(i + 1 < m_files.size());
-            auto *renameBtn = makeBarBtn(QStringLiteral("改名"), QStringLiteral("修改分集名称"), card);
+            auto *renameBtn = makeBarBtn(L10n::ui(QStringLiteral("改名")), L10n::ui(QStringLiteral("修改分集名称")), card);
             renameBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
-            auto *outBtn = makeBarBtn(QStringLiteral("移出"), QStringLiteral("移出为独立书籍；不会删除文件"), card);
+            auto *outBtn = makeBarBtn(L10n::ui(QStringLiteral("移出")), L10n::ui(QStringLiteral("移出为独立书籍；不会删除文件")), card);
             outBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
             for (QPushButton *b : {upBtn, downBtn, renameBtn, outBtn}) {
                 b->setFixedHeight(24);
@@ -3156,7 +3202,7 @@ void BookDetailPage::refreshEpisodePanel()
             card->setProperty("episodeFileId", fid);
             card->setProperty("selected", selected);
             card->setCursor(Qt::PointingHandCursor);
-            card->setToolTip(QStringLiteral("单击选中，双击从这一集开始阅读"));
+            card->setToolTip(L10n::ui(QStringLiteral("单击选中，双击从这一集开始阅读")));
             card->installEventFilter(this);
             card->setFixedWidth(166);
             auto *cl = new QVBoxLayout(card);
@@ -3182,7 +3228,7 @@ void BookDetailPage::refreshEpisodePanel()
                 Theme::setStyle(title, QStringLiteral("color:#fbfaf6;background:transparent;"));
             title->setToolTip(rawTitle);
             cl->addWidget(title);
-            auto *meta = makeLabel(pagesFor(file) > 0 ? QStringLiteral("%1 页").arg(pagesFor(file)) : QStringLiteral("漫画"),
+            auto *meta = makeLabel(pagesFor(file) > 0 ? L10n::ui(QStringLiteral("%1 页")).arg(pagesFor(file)) : L10n::ui(QStringLiteral("漫画")),
                                    QStringLiteral("EpisodeCoverMeta"), card);
             meta->setProperty("selected", selected);
             if (selected)
@@ -3261,9 +3307,9 @@ void BookDetailPage::refreshEpisodePanel()
             if (auto *title = bar->findChild<QLabel *>(QStringLiteral("EpisodeBarTitle")))
                 title->setText(titleFor(sel, selIdx));
             if (auto *meta = bar->findChild<QLabel *>(QStringLiteral("EpisodeMeta")))
-                meta->setText(QStringLiteral("第 %1 集 · %2 · %3 页")
+                meta->setText(L10n::ui(QStringLiteral("第 %1 集 · %2 · %3 页"))
                                   .arg(selIdx + 1)
-                                  .arg(sel.kind == FileKind::Folder ? QStringLiteral("文件夹") : QStringLiteral("CBZ"))
+                                  .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
                                   .arg(pagesFor(sel)));
             QWidget *editRow = nullptr;
             if (auto *edit = bar->findChild<QLineEdit *>(QStringLiteral("EpisodeEdit"))) {
@@ -3299,9 +3345,9 @@ void BookDetailPage::importEpisodeFile()
 {
     if (!m_database || !m_book || m_book->type != BookType::Comic)
         return;
-    const QStringList paths = QFileDialog::getOpenFileNames(this, QStringLiteral("选择漫画分集文件（可多选）"),
+    const QStringList paths = QFileDialog::getOpenFileNames(this, L10n::ui(QStringLiteral("选择漫画分集文件（可多选）")),
                                                             QDir::homePath(),
-                                                            QStringLiteral("漫画压缩包 (*.zip *.cbz)"));
+                                                            L10n::ui(QStringLiteral("漫画压缩包 (*.zip *.cbz)")));
     if (paths.isEmpty())
         return;
     QString root = m_settings ? m_settings->libraryRoot() : QString();
@@ -3326,7 +3372,7 @@ void BookDetailPage::importEpisodeFile()
         emit bookChanged(m_bookId);
     }
     emit messageRequested(msgs.size() == 1 ? msgs.first()
-                                           : QStringLiteral("已添加 %1 集%2").arg(okCount)
+                                           : L10n::ui(QStringLiteral("已添加 %1 集%2")).arg(okCount)
                                                  .arg(okCount < msgs.size() ? QStringLiteral("；") + msgs.join(QStringLiteral("；")) : QString()));
 }
 
@@ -3334,7 +3380,7 @@ void BookDetailPage::importEpisodeFolder()
 {
     if (!m_database || !m_book || m_book->type != BookType::Comic)
         return;
-    const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("选择漫画分集文件夹"),
+    const QString dir = QFileDialog::getExistingDirectory(this, L10n::ui(QStringLiteral("选择漫画分集文件夹")),
                                                           QDir::homePath());
     if (dir.isEmpty())
         return;
@@ -3363,7 +3409,7 @@ void BookDetailPage::detachEpisode(qint64 fileId)
     qint64 newBookId = 0;
     QString msg, error;
     if (!service.detachEpisode(m_bookId, fileId, &newBookId, &msg, &error)) {
-        emit messageRequested(QStringLiteral("移出分集失败：%1").arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("移出分集失败：%1")).arg(error));
         return;
     }
     m_files = FileDao(*m_database).listByBook(m_bookId);
@@ -3377,22 +3423,22 @@ void BookDetailPage::detachEpisode(qint64 fileId)
 void BookDetailPage::showExportMenu()
 {
     if (!m_book || m_files.isEmpty()) {
-        emit messageRequested(QStringLiteral("这本书没有可导出的文件记录"));
+        emit messageRequested(L10n::ui(QStringLiteral("这本书没有可导出的文件记录")));
         return;
     }
     QMenu menu(this);
     Theme::polishMenu(&menu);
-    QAction *directAct = menu.addAction(QStringLiteral("直接导出（原文件原样复制）…"));
+    QAction *directAct = menu.addAction(L10n::ui(QStringLiteral("直接导出（原文件原样复制）…")));
     QAction *defaultAct = menu.addAction(m_book->type == BookType::Novel
-                                             ? QStringLiteral("默认导出（UTF-8 文本 TXT）…")
-                                             : QStringLiteral("默认导出（CBZ 漫画包）…"));
+                                             ? L10n::ui(QStringLiteral("默认导出（UTF-8 文本 TXT）…"))
+                                             : L10n::ui(QStringLiteral("默认导出（CBZ 漫画包）…")));
     QAction *picked = menu.exec(m_exportBtn->mapToGlobal(QPoint(0, m_exportBtn->height() + 4)));
     if (!picked)
         return;
 
     QString title = m_book->title.trimmed();
     if (title.isEmpty())
-        title = QStringLiteral("未命名");
+        title = L10n::ui(QStringLiteral("未命名"));
     static const QString bad = QStringLiteral("\\/:*?\"<>|\r\n\t");
     for (QChar &c : title) {
         if (bad.contains(c) || c.unicode() < 0x20)
@@ -3402,7 +3448,7 @@ void BookDetailPage::showExportMenu()
     ExportService service;
     ExportService::Result res;
     if (picked == directAct) {
-        const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("选择直接导出的目标文件夹"),
+        const QString dir = QFileDialog::getExistingDirectory(this, L10n::ui(QStringLiteral("选择直接导出的目标文件夹")),
                                                               QDir::homePath());
         if (dir.isEmpty())
             return;
@@ -3410,8 +3456,8 @@ void BookDetailPage::showExportMenu()
     } else {
         const QString suffix = m_book->type == BookType::Novel ? QStringLiteral(".txt") : QStringLiteral(".cbz");
         const QString filter = m_book->type == BookType::Novel
-                ? QStringLiteral("文本文件 (*.txt)") : QStringLiteral("CBZ 漫画包 (*.cbz)");
-        QString path = QFileDialog::getSaveFileName(this, QStringLiteral("选择默认导出的保存位置"),
+                ? L10n::ui(QStringLiteral("文本文件 (*.txt)")) : L10n::ui(QStringLiteral("CBZ 漫画包 (*.cbz)"));
+        QString path = QFileDialog::getSaveFileName(this, L10n::ui(QStringLiteral("选择默认导出的保存位置")),
                                                     QDir::homePath() + QLatin1Char('/') + title + suffix, filter);
         if (path.isEmpty())
             return;

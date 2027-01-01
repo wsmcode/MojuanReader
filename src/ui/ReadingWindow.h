@@ -173,6 +173,8 @@ private:
     void commitJump();
     void restartAutoTimer();
     void setAutoTurnSeconds(int seconds);
+    // 第 21 步：快捷键反馈用轻量 OSD（主题墨色圆角气泡，1.8 秒后自动消失）
+    void showOsd(const QString &text, int ms = 1800);
 
     // ---- 绘制 ----
     void paintChrome(QPainter &p, const Palette &pal);
@@ -180,6 +182,7 @@ private:
     void paintEpisodeMenu(QPainter &p, const Palette &pal);
     void paintJumpOverlay(QPainter &p, const Palette &pal);
     void paintSlackCover(QPainter &p);
+    void paintOsd(QPainter &p) const;
     void paintClockBattery(QPainter &p, const Palette &pal);
     QString bottomInfoText() const;
     void paintComic(QPainter &p, const Palette &pal);
@@ -308,6 +311,8 @@ private:
     QTimer *m_chromeTimer = nullptr;   // 单次定时：到点自动隐藏浮层
     QTimer *m_clockTimer = nullptr;    // 刷新顶栏时间 / 电量
     QTimer *m_autoTimer = nullptr;     // 自动翻页
+    QString m_osdText;
+    QTimer *m_osdTimer = nullptr;
 
     // ---- 鼠标手势 ----
     bool m_draggingSlider = false;

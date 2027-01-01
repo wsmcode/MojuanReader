@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
+#include "L10n.h"
 
 namespace {
 
@@ -97,7 +98,7 @@ void CoverPlaceholder::paintEvent(QPaintEvent *event)
             p.setFont(f);
             p.setPen(Theme::muted());
             p.drawText(QRectF(0, body.bottom() + 5, width(), shortSide * 0.18),
-                       Qt::AlignHCenter | Qt::AlignTop, QStringLiteral("已隐藏"));
+                       Qt::AlignHCenter | Qt::AlignTop, L10n::ui(QStringLiteral("已隐藏")));
         }
         return;
     }

@@ -56,6 +56,12 @@ public:
     bool loadBook(qint64 bookId);
     qint64 bookId() const { return m_bookId; }
 
+    // 第 21 步快捷键：Alt+W 加入待读（已在清单里只提示，不移出）；Ctrl+D 收藏 / 取消收藏当前书籍
+    void addToReadingListShortcut();
+    void toggleFavoriteShortcut();
+    // 简介页 Esc：编辑态先退出编辑（返回 true），非编辑态交给外壳返回书架（返回 false）
+    bool handleEscapeKey();
+
 signals:
     void backRequested();
     void messageRequested(const QString &text);

@@ -14,6 +14,7 @@
 #include <QScreen>
 #include <QShowEvent>
 #include <QVBoxLayout>
+#include "L10n.h"
 
 namespace {
 
@@ -29,7 +30,7 @@ QPushButton *makeDialogButton(const QString &text, PaperDialog::ButtonKind kind,
     btn->setObjectName(kind == PaperDialog::Primary ? QStringLiteral("DialogPrimary")
                                                     : QStringLiteral("DialogSecondary"));
     btn->setCursor(Qt::PointingHandCursor);
-    btn->setFocusPolicy(Qt::NoFocus);
+    btn->setFocusPolicy(Qt::StrongFocus);
     btn->setFixedHeight(30);
     btn->setMinimumWidth(76);
     return btn;
@@ -69,7 +70,7 @@ PaperDialog::PaperDialog(QWidget *parent, const QString &title)
     closeBtn->setFixedSize(28, 28);
     closeBtn->setCursor(Qt::PointingHandCursor);
     closeBtn->setFocusPolicy(Qt::NoFocus);
-    closeBtn->setToolTip(QStringLiteral("关闭"));
+    closeBtn->setToolTip(L10n::ui(QStringLiteral("关闭")));
     titleLayout->addWidget(closeBtn);
     outer->addWidget(titleRow);
 
@@ -106,6 +107,8 @@ QString PaperDialog::styleSheet()
         }
         QPushButton#DialogPrimary:hover { background: #865127; border-color: #865127; }
         QPushButton#DialogPrimary:pressed { background: #77461f; border-color: #77461f; }
+        QPushButton#DialogPrimary:focus { border: 2px solid #3b2a18; }
+        QPushButton#DialogSecondary:focus { border: 2px solid #9a5f2f; background: #fffdf8; }
         QPushButton#DialogSecondary {
             border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
             border-radius: 7px; padding: 5px 18px; font-size: 12px;
@@ -251,7 +254,7 @@ QString PaperDialog::getText(QWidget *parent, const QString &title, const QStrin
     edit->selectAll();
     dialog.bodyLayout()->addWidget(edit);
 
-    dialog.addFooter(QStringLiteral("取消"), QStringLiteral("确定"));
+    dialog.addFooter(L10n::ui(QStringLiteral("取消")), L10n::ui(QStringLiteral("确定")));
     connect(edit, &QLineEdit::returnPressed, &dialog, &QDialog::accept);
     edit->setFocus();
 
@@ -279,7 +282,7 @@ QString PaperDialog::getPassword(QWidget *parent, const QString &title, const QS
 
     QLineEdit *confirmEdit = nullptr;
     if (confirmMode) {
-        auto *confirmLab = new QLabel(confirmLabel.isEmpty() ? QStringLiteral("再次输入以确认")
+        auto *confirmLab = new QLabel(confirmLabel.isEmpty() ? L10n::ui(QStringLiteral("再次输入以确认"))
                                                              : confirmLabel,
                                       &dialog);
         confirmLab->setObjectName(QStringLiteral("DialogHint"));
@@ -291,7 +294,7 @@ QString PaperDialog::getPassword(QWidget *parent, const QString &title, const QS
         dialog.bodyLayout()->addWidget(confirmEdit);
     }
 
-    dialog.addFooter(QStringLiteral("取消"), QStringLiteral("确定"));
+    dialog.addFooter(L10n::ui(QStringLiteral("取消")), L10n::ui(QStringLiteral("确定")));
     connect(edit, &QLineEdit::returnPressed, &dialog, [&dialog, confirmEdit] {
         if (confirmEdit && confirmEdit->text().isEmpty())
             confirmEdit->setFocus();
@@ -307,7 +310,7 @@ QString PaperDialog::getPassword(QWidget *parent, const QString &title, const QS
     while (dialog.exec() == QDialog::Accepted) {
         const QString p1 = edit->text();
         if (confirmEdit && p1 != confirmEdit->text()) {
-            information(&dialog, QStringLiteral("两次输入不一致"), QStringLiteral("请重新输入两次相同的密码。"));
+            information(&dialog, L10n::ui(QStringLiteral("两次输入不一致")), L10n::ui(QStringLiteral("请重新输入两次相同的密码。")));
             edit->clear();
             confirmEdit->clear();
             continue;
@@ -346,7 +349,7 @@ int PaperDialog::getChoice(QWidget *parent, const QString &title, const QString 
     list->setCurrentRow(0);
     dialog.bodyLayout()->addWidget(list);
 
-    dialog.addFooter(QStringLiteral("取消"), QStringLiteral("确定"));
+    dialog.addFooter(L10n::ui(QStringLiteral("取消")), L10n::ui(QStringLiteral("确定")));
     connect(list, &QListWidget::itemDoubleClicked, &dialog, [&dialog](QListWidgetItem *) {
         dialog.accept();
     });
@@ -375,8 +378,8 @@ bool PaperDialog::confirm(QWidget *parent, const QString &title, const QString &
         dialog.bodyLayout()->addWidget(infoLabel);
     }
 
-    dialog.addFooter(QStringLiteral("取消"),
-                     okText.isEmpty() ? QStringLiteral("确定") : okText, Primary);
+    dialog.addFooter(L10n::ui(QStringLiteral("取消")),
+                     okText.isEmpty() ? L10n::ui(QStringLiteral("确定")) : okText, Primary);
     return dialog.exec() == QDialog::Accepted;
 }
 
@@ -390,6 +393,6 @@ void PaperDialog::information(QWidget *parent, const QString &title, const QStri
     textLabel->setWordWrap(true);
     dialog.bodyLayout()->addWidget(textLabel);
 
-    dialog.addFooter(QString(), QStringLiteral("知道了"), Primary);
+    dialog.addFooter(QString(), L10n::ui(QStringLiteral("知道了")), Primary);
     dialog.exec();
 }

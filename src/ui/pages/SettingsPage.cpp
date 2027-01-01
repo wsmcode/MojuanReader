@@ -1,6 +1,7 @@
 #include "SettingsPage.h"
 
 #include "../FlowLayout.h"
+#include "../HelpDialogs.h"
 #include "../PaperDialog.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
@@ -35,6 +36,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include "../L10n.h"
 
 namespace {
 
@@ -95,7 +97,7 @@ QWidget *makeMenuSelect(QWidget *parent, const QList<QPair<QString, QString>> &o
     btn->setFocusPolicy(Qt::NoFocus);
     btn->setFixedHeight(28);
     btn->setMinimumWidth(120);
-    QString initial = QStringLiteral("请选择");
+    QString initial = L10n::ui(QStringLiteral("请选择"));
     for (const auto &op : options) {
         if (op.first == current)
             initial = op.second;
@@ -183,24 +185,25 @@ struct SettingsCategory {
 const QList<SettingsCategory> &categories()
 {
     static const QList<SettingsCategory> list = {
-        { "通用", "启动、窗口、语言与书库位置。",
-          { QStringLiteral("简介页打开方式"), QStringLiteral("启动时打开"),
-            QStringLiteral("窗口位置与大小记忆"), QStringLiteral("界面语言"),
-            QStringLiteral("书库位置") } },
-        { "外观与主题", "纸白 / 暖纸 / 夜墨三套主题、强调色与界面字号，修改后立即生效并自动记住。",
-          { QStringLiteral("主题模式"), QStringLiteral("强调色"), QStringLiteral("界面字体与字号") } },
+        { "通用", "启动、窗口、语言、新手引导与书库位置。",
+          { L10n::ui(QStringLiteral("简介页打开方式")), L10n::ui(QStringLiteral("启动时打开")),
+            L10n::ui(QStringLiteral("窗口位置与大小记忆")), L10n::ui(QStringLiteral("界面语言")),
+            L10n::ui(QStringLiteral("新手引导与快捷键")), L10n::ui(QStringLiteral("书库位置")) } },
+        { "外观与主题", "纸白 / 暖纸 / 夜墨三套主题、强调色、高对比度与界面字号，修改后立即生效并自动记住。",
+          { L10n::ui(QStringLiteral("主题模式")), L10n::ui(QStringLiteral("强调色")),
+            L10n::ui(QStringLiteral("高对比度模式")), L10n::ui(QStringLiteral("界面字体与字号")) } },
         { "阅读", "漫画与小说共用的阅读偏好，小说排版也在这里。",
-          { QStringLiteral("默认阅读模式（单页 / 双页 / 卷轴）"), QStringLiteral("漫画页间距"),
-            QStringLiteral("小说默认主题"), QStringLiteral("小说字号"), QStringLiteral("小说行距"),
-            QStringLiteral("预加载页数"), QStringLiteral("历史记录保留条数") } },
+          { L10n::ui(QStringLiteral("默认阅读模式（单页 / 双页 / 卷轴）")), L10n::ui(QStringLiteral("漫画页间距")),
+            L10n::ui(QStringLiteral("小说默认主题")), L10n::ui(QStringLiteral("小说字号")), L10n::ui(QStringLiteral("小说行距")),
+            L10n::ui(QStringLiteral("预加载页数")), L10n::ui(QStringLiteral("历史记录保留条数")) } },
         { "标签", "从漫画 / 小说各自的标签大池里挑出固定小池；大池支持自定义分组与标签、可一键恢复默认；简介页「添加」与后续按标签筛选都复用这套目录。", {} },
         { "书架与分类", "书架展示、分类与封面规则（目前展示现状，可调项后续接入）。",
-          { QStringLiteral("封面提取规则"), QStringLiteral("默认排序方式"), QStringLiteral("网格 / 列表默认视图") } },
+          { L10n::ui(QStringLiteral("封面提取规则")), L10n::ui(QStringLiteral("默认排序方式")), L10n::ui(QStringLiteral("网格 / 列表默认视图")) } },
         { "导入", "本地文件导入与格式相关的设置。",
-          { QStringLiteral("文件传输规则（移动 / 复制 / 链接）"), QStringLiteral("ZIP 默认编码"),
-            QStringLiteral("压缩包格式支持"), QStringLiteral("小说格式支持（TXT / EPUB，预留）") } },
+          { L10n::ui(QStringLiteral("文件传输规则（移动 / 复制 / 链接）")), L10n::ui(QStringLiteral("ZIP 默认编码")),
+            L10n::ui(QStringLiteral("压缩包格式支持")), L10n::ui(QStringLiteral("小说格式支持（TXT / EPUB，预留）")) } },
         { "隐私与高级", "隐私模式（隐藏封面与阅读历史）、应用密码（启动锁）、阅读窗口上限与重置。",
-          { QStringLiteral("同时打开的阅读窗口上限"), QStringLiteral("隐私模式"), QStringLiteral("应用密码"), QStringLiteral("重置应用设置") } },
+          { L10n::ui(QStringLiteral("同时打开的阅读窗口上限")), L10n::ui(QStringLiteral("隐私模式")), L10n::ui(QStringLiteral("应用密码")), L10n::ui(QStringLiteral("重置应用设置")) } },
     };
     return list;
 }
@@ -231,8 +234,8 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
     // ---------- 页头 ----------
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
-    titleCol->addWidget(makeLabel(QStringLiteral("设置"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("常用设置均已接入：通用 / 外观与主题 / 阅读 / 标签 / 书架 / 导入 / 隐私与高级"), QStringLiteral("PageSub"), canvas));
+    titleCol->addWidget(makeLabel(L10n::ui(QStringLiteral("设置")), QStringLiteral("PageTitle"), canvas));
+    titleCol->addWidget(makeLabel(L10n::ui(QStringLiteral("常用设置均已接入：通用 / 外观与主题 / 阅读 / 标签 / 书架 / 导入 / 隐私与高级")), QStringLiteral("PageSub"), canvas));
     lay->addLayout(titleCol);
 
     // ---------- 左分类 + 右详情 ----------
@@ -248,7 +251,7 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
 
     const QList<SettingsCategory> &cats = categories();
     for (int i = 0; i < cats.size(); ++i) {
-        auto *btn = new QPushButton(QString::fromUtf8(cats[i].name), navCard);
+        auto *btn = new QPushButton(L10n::ui(QString::fromUtf8(cats[i].name)), navCard);
         btn->setObjectName(QStringLiteral("SettingsNav"));
         btn->setCheckable(true);
         btn->setAutoExclusive(true);
@@ -325,14 +328,19 @@ void SettingsPage::healPreviewRegion()
     });
 }
 
+void SettingsPage::refreshCurrentCategory()
+{
+    showCategory(m_current);
+}
+
 void SettingsPage::showCategory(int index)
 {
     const QList<SettingsCategory> &cats = categories();
     if (index < 0 || index >= cats.size())
         return;
     m_current = index;
-    m_detailTitle->setText(QString::fromUtf8(cats[index].name));
-    m_detailSub->setText(QString::fromUtf8(cats[index].desc));
+    m_detailTitle->setText(L10n::ui(QString::fromUtf8(cats[index].name)));
+    m_detailSub->setText(L10n::ui(QString::fromUtf8(cats[index].desc)));
 
     // 清空旧行（先 hide 再 deleteLater，避免销毁前还停留在原来的位置闪一下）
     while (QLayoutItem *item = m_rowsLayout->takeAt(0)) {
@@ -414,14 +422,14 @@ void SettingsPage::showCategory(int index)
             const QString currentMode = m_settings ? m_settings->bookDetailMode()
                                                    : QStringLiteral("page");
             for (const ModeDef &def : modes) {
-                auto *chip = new QPushButton(QString::fromUtf8(def.label), chips);
+                auto *chip = new QPushButton(L10n::ui(QString::fromUtf8(def.label)), chips);
                 chip->setObjectName(QStringLiteral("Chip"));
                 chip->setCheckable(true);
                 chip->setChecked(currentMode == QLatin1String(def.value));
                 chip->setCursor(def.enabled ? Qt::PointingHandCursor : Qt::ArrowCursor);
                 chip->setFocusPolicy(Qt::NoFocus);
                 chip->setFixedHeight(28);
-                chip->setToolTip(QString::fromUtf8(def.tip));
+                chip->setToolTip(L10n::ui(QString::fromUtf8(def.tip)));
                 if (!def.enabled)
                     chip->setEnabled(false);
                 group->addButton(chip);
@@ -432,30 +440,70 @@ void SettingsPage::showCategory(int index)
                         m_settings->setBookDetailMode(value);
                 });
             }
-            addRow(QStringLiteral("简介页打开方式"),
-                   QStringLiteral("点击书籍卡片后，简介在哪里展示（先实现「当前页」，弹窗 / 侧栏后续补）"), chips);
+            addRow(L10n::ui(QStringLiteral("简介页打开方式")),
+                   L10n::ui(QStringLiteral("点击书籍卡片后，简介在哪里展示（先实现「当前页」，弹窗 / 侧栏后续补）")), chips);
         }
 
         // 启动时打开
         {
             const QString cur = m_settings ? m_settings->startupPage() : QStringLiteral("reading");
             auto *chips = makeChips(this,
-                { { QStringLiteral("reading"), QStringLiteral("阅读页") },
-                  { QStringLiteral("shelf"),   QStringLiteral("书架") },
-                  { QStringLiteral("last"),    QStringLiteral("上次停留") } },
+                { { QStringLiteral("reading"), L10n::ui(QStringLiteral("阅读页")) },
+                  { QStringLiteral("shelf"),   L10n::ui(QStringLiteral("书架")) },
+                  { QStringLiteral("last"),    L10n::ui(QStringLiteral("上次停留")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setStartupPage(v);
                 });
-            addRow(QStringLiteral("启动时打开"),
-                   QStringLiteral("下次启动先显示哪个页面；「上次停留」会回到最后停过的主页面（简介页不算）"), chips);
+            addRow(L10n::ui(QStringLiteral("启动时打开")),
+                   L10n::ui(QStringLiteral("下次启动先显示哪个页面；「上次停留」会回到最后停过的主页面（简介页不算）")), chips);
         }
 
-        addRow(QStringLiteral("窗口位置与大小记忆"),
-               QStringLiteral("关闭时自动保存窗口位置、大小与最大化状态，下次启动恢复"), nullptr,
-               QStringLiteral("已开启"));
-        addRow(QStringLiteral("界面语言"),
-               QStringLiteral("当前只提供简体中文"), nullptr, QStringLiteral("简体中文"));
+        addRow(L10n::ui(QStringLiteral("窗口位置与大小记忆")),
+               L10n::ui(QStringLiteral("关闭时自动保存窗口位置、大小与最大化状态，下次启动恢复")), nullptr,
+               L10n::ui(QStringLiteral("已开启")));
+        {
+            const QString curLang = m_settings ? m_settings->uiLanguage() : QStringLiteral("zh-Hans");
+            auto *chips = makeChips(this,
+                { { QStringLiteral("zh-Hans"), L10n::ui(QStringLiteral("简体中文")) },
+                  { QStringLiteral("zh-Hant"), L10n::ui(QStringLiteral("繁體中文")) } },
+                curLang, [this](const QString &v) {
+                    if (m_settings)
+                        m_settings->setUiLanguage(v);
+                });
+            addRow(L10n::ui(QStringLiteral("界面语言")),
+                   L10n::ui(QStringLiteral("切换后重启墨卷生效；界面文字在简体 / 繁体之间切换，书名、作者、标签等书籍内容保持原样")),
+                   chips);
+        }
+
+        // 新手引导与快捷键一览（首次启动会自动出现引导，这里可随时重看）
+        {
+            auto *box = new QWidget(this);
+            auto *bl = new QHBoxLayout(box);
+            bl->setContentsMargins(0, 0, 0, 0);
+            bl->setSpacing(8);
+            auto makeBtn = [box](const QString &text, const QString &obj) {
+                auto *b = new QPushButton(text, box);
+                b->setObjectName(obj);
+                b->setFixedHeight(28);
+                b->setCursor(Qt::PointingHandCursor);
+                b->setFocusPolicy(Qt::NoFocus);
+                return b;
+            };
+            auto *guideBtn = makeBtn(L10n::ui(QStringLiteral("查看新手引导")), QStringLiteral("GhostBtn"));
+            auto *shortcutBtn = makeBtn(L10n::ui(QStringLiteral("快捷键一览…")), QStringLiteral("GhostBtn"));
+            connect(guideBtn, &QPushButton::clicked, this, [this] {
+                HelpDialogs::showOnboarding(window(), m_settings);
+            });
+            connect(shortcutBtn, &QPushButton::clicked, this, [this] {
+                HelpDialogs::showShortcutHelp(window());
+            });
+            bl->addWidget(guideBtn);
+            bl->addWidget(shortcutBtn);
+            addRow(L10n::ui(QStringLiteral("新手引导与快捷键")),
+                   L10n::ui(QStringLiteral("重新查看四步上手向导，或随时打开全部快捷键一览（右上角菜单里也有入口）")),
+                   box);
+        }
 
         // 书库位置：显示当前生效位置，可更改（文件对话框自选目录）或恢复默认
         {
@@ -465,12 +513,12 @@ void SettingsPage::showCategory(int index)
             bl->setSpacing(8);
             auto *pathLab = new QLabel(box);
             pathLab->setObjectName(QStringLiteral("RowTitle"));
-            auto *changeBtn = new QPushButton(QStringLiteral("更改位置…"), box);
+            auto *changeBtn = new QPushButton(L10n::ui(QStringLiteral("更改位置…")), box);
             changeBtn->setObjectName(QStringLiteral("GhostBtn"));
             changeBtn->setFixedHeight(28);
             changeBtn->setCursor(Qt::PointingHandCursor);
             changeBtn->setFocusPolicy(Qt::NoFocus);
-            auto *resetBtn = new QPushButton(QStringLiteral("恢复默认"), box);
+            auto *resetBtn = new QPushButton(L10n::ui(QStringLiteral("恢复默认")), box);
             resetBtn->setObjectName(QStringLiteral("TextLinkBtn"));
             resetBtn->setFixedHeight(28);
             resetBtn->setCursor(Qt::PointingHandCursor);
@@ -485,7 +533,7 @@ void SettingsPage::showCategory(int index)
                 const QString full = QDir::toNativeSeparators(QDir::cleanPath(effective));
                 pathLab->setToolTip(full);
                 pathLab->setText(pathLab->fontMetrics().elidedText(
-                    (stored.isEmpty() ? QStringLiteral("默认 · ") : QString()) + full,
+                    (stored.isEmpty() ? L10n::ui(QStringLiteral("默认 · ")) : QString()) + full,
                     Qt::ElideMiddle, 230));
             };
             showPath();
@@ -497,7 +545,7 @@ void SettingsPage::showCategory(int index)
                 const QString current = stored.isEmpty() ? LibraryPaths::defaultRoot() : stored;
                 const QString dir = QFileDialog::getExistingDirectory(
                     this,
-                    QStringLiteral("选择书库位置（默认建议 %APPDATA%\\Mojuan\\MojuanReader，也可以选 F 盘等任意位置）"),
+                    L10n::ui(QStringLiteral("选择书库位置（默认建议 %APPDATA%\\Mojuan\\MojuanReader，也可以选 F 盘等任意位置）")),
                     QDir::toNativeSeparators(current), QFileDialog::ShowDirsOnly);
                 if (dir.isEmpty())
                     return;
@@ -505,15 +553,15 @@ void SettingsPage::showCategory(int index)
                 if (clean == QDir::cleanPath(current))
                     return;
                 if (!PaperDialog::confirm(
-                        this, QStringLiteral("更改书库位置"),
-                        QStringLiteral("书库位置将改为：\n%1").arg(QDir::toNativeSeparators(clean)),
-                        QStringLiteral("重启软件后生效；原书库里的书、进度不会被删除或移动（要迁移请自行把原目录复制到新位置）。"),
-                        QStringLiteral("保存")))
+                        this, L10n::ui(QStringLiteral("更改书库位置")),
+                        L10n::ui(QStringLiteral("书库位置将改为：\n%1")).arg(QDir::toNativeSeparators(clean)),
+                        L10n::ui(QStringLiteral("重启软件后生效；原书库里的书、进度不会被删除或移动（要迁移请自行把原目录复制到新位置）。")),
+                        L10n::ui(QStringLiteral("保存"))))
                     return;
                 m_settings->setLibraryRoot(clean);
                 showPath();
-                PaperDialog::information(this, QStringLiteral("已保存"),
-                                         QStringLiteral("书库位置已保存，重启软件后生效。"));
+                PaperDialog::information(this, L10n::ui(QStringLiteral("已保存")),
+                                         L10n::ui(QStringLiteral("书库位置已保存，重启软件后生效。")));
             });
             connect(resetBtn, &QPushButton::clicked, this, [this, showPath] {
                 if (!m_settings)
@@ -523,13 +571,13 @@ void SettingsPage::showCategory(int index)
                 m_settings->setLibraryRoot(QString());
                 showPath();
                 PaperDialog::information(
-                    this, QStringLiteral("已恢复默认"),
-                    QStringLiteral("已恢复默认书库位置：\n%1\n重启软件后生效。")
+                    this, L10n::ui(QStringLiteral("已恢复默认")),
+                    L10n::ui(QStringLiteral("已恢复默认书库位置：\n%1\n重启软件后生效。"))
                         .arg(QDir::toNativeSeparators(QDir::cleanPath(LibraryPaths::defaultRoot()))));
             });
 
-            addRow(QStringLiteral("书库位置"),
-                   QStringLiteral("书库（数据库 / 封面 / 导入的文件）保存位置，与软件目录分离；更改后重启生效，原位置文件不会自动搬走"),
+            addRow(L10n::ui(QStringLiteral("书库位置")),
+                   L10n::ui(QStringLiteral("书库（数据库 / 封面 / 导入的文件）保存位置，与软件目录分离；更改后重启生效，原位置文件不会自动搬走")),
                    box);
         }
         break;
@@ -543,9 +591,9 @@ void SettingsPage::showCategory(int index)
             else if (rawMode == QLatin1String("sepia") || rawMode == QLatin1String("warm"))
                 curMode = QStringLiteral("sepia");
             auto *chips = makeChips(this,
-                { { QStringLiteral("paper"), QStringLiteral("纸白") },
-                  { QStringLiteral("sepia"), QStringLiteral("暖纸") },
-                  { QStringLiteral("night"), QStringLiteral("夜墨") } },
+                { { QStringLiteral("paper"), L10n::ui(QStringLiteral("纸白")) },
+                  { QStringLiteral("sepia"), L10n::ui(QStringLiteral("暖纸")) },
+                  { QStringLiteral("night"), L10n::ui(QStringLiteral("夜墨")) } },
                 curMode, [this](const QString &v) {
                     if (m_settings) {
                         m_settings->setTheme(v);
@@ -556,8 +604,27 @@ void SettingsPage::showCategory(int index)
                         });
                     }
                 });
-            addRow(QStringLiteral("主题模式"),
-                   QStringLiteral("纸白：浅纸白底 + 墨色字；暖纸：米黄纸张观感；夜墨：深色底 + 浅暖文字。立即生效"),
+            addRow(L10n::ui(QStringLiteral("主题模式")),
+                   L10n::ui(QStringLiteral("纸白：浅纸白底 + 墨色字；暖纸：米黄纸张观感；夜墨：深色底 + 浅暖文字。立即生效")),
+                   chips);
+        }
+        {
+            const bool cur = m_settings && m_settings->highContrast();
+            auto *chips = makeChips(this,
+                { { QStringLiteral("off"), L10n::ui(QStringLiteral("关闭")) },
+                  { QStringLiteral("on"), L10n::ui(QStringLiteral("开启")) } },
+                cur ? QStringLiteral("on") : QStringLiteral("off"), [this](const QString &v) {
+                    if (!m_settings)
+                        return;
+                    m_settings->setHighContrast(v == QLatin1String("on"));
+                    // 颜色变了，重建当前分类让色块 / 文字立即按新配色重画
+                    QTimer::singleShot(0, this, [this] {
+                        if (m_current == 1)
+                            showCategory(1);
+                    });
+                });
+            addRow(L10n::ui(QStringLiteral("高对比度模式")),
+                   L10n::ui(QStringLiteral("纯白 / 纯黑高对比配色、加深边框与更醒目的焦点框，方便低视力或强光环境使用；可与纸白 / 暖纸 / 夜墨叠加")),
                    chips);
         }
         {
@@ -596,7 +663,7 @@ void SettingsPage::showCategory(int index)
                 QString friendly;
                 for (const AccentPreset &ap : presets) {
                     if (QString::fromLatin1(ap.hex).compare(curHex, Qt::CaseInsensitive) == 0)
-                        friendly = QString::fromUtf8(ap.name) + QStringLiteral(" ");
+                        friendly = L10n::ui(QString::fromUtf8(ap.name)) + QStringLiteral(" ");
                 }
                 nameLabel->setText(friendly + curHex.toLower());
             };
@@ -605,7 +672,7 @@ void SettingsPage::showCategory(int index)
                 sw->setFixedSize(28, 28);
                 sw->setCursor(Qt::PointingHandCursor);
                 sw->setFocusPolicy(Qt::NoFocus);
-                sw->setToolTip(QStringLiteral("%1 %2").arg(QString::fromUtf8(ap.name), QString::fromLatin1(ap.hex)));
+                sw->setToolTip(QStringLiteral("%1 %2").arg(L10n::ui(QString::fromUtf8(ap.name)), QString::fromLatin1(ap.hex)));
                 const QString hex = QString::fromLatin1(ap.hex);
                 connect(sw, &QPushButton::clicked, this, [this, hex, sync] {
                     if (!m_settings)
@@ -617,7 +684,7 @@ void SettingsPage::showCategory(int index)
                 swatchHexes->append(hex);
                 lay->addWidget(sw);
             }
-            auto *customBtn = new QPushButton(QStringLiteral("自定义…"), box);
+            auto *customBtn = new QPushButton(L10n::ui(QStringLiteral("自定义…")), box);
             customBtn->setObjectName(QStringLiteral("GhostBtn"));
             customBtn->setFixedHeight(28);
             customBtn->setCursor(Qt::PointingHandCursor);
@@ -627,8 +694,8 @@ void SettingsPage::showCategory(int index)
                     return;
                 const QString curHex = m_settings->accentColor().name(QColor::HexRgb);
                 bool ok = false;
-                QString txt = PaperDialog::getText(this, QStringLiteral("自定义强调色"),
-                                                   QStringLiteral("输入 6 位十六进制颜色（例如 #3f6f6a）"),
+                QString txt = PaperDialog::getText(this, L10n::ui(QStringLiteral("自定义强调色")),
+                                                   L10n::ui(QStringLiteral("输入 6 位十六进制颜色（例如 #3f6f6a）")),
                                                    &ok, curHex);
                 if (!ok)
                     return;
@@ -639,8 +706,8 @@ void SettingsPage::showCategory(int index)
                 const bool validHex = txt.size() == 7
                         && txt.at(1) != QLatin1Char('#') && c.isValid();
                 if (!validHex) {
-                    PaperDialog::information(this, QStringLiteral("颜色格式不正确"),
-                                             QStringLiteral("请输入类似 #3f6f6a 的 6 位十六进制颜色值。"));
+                    PaperDialog::information(this, L10n::ui(QStringLiteral("颜色格式不正确")),
+                                             L10n::ui(QStringLiteral("请输入类似 #3f6f6a 的 6 位十六进制颜色值。")));
                     return;
                 }
                 m_settings->setAccentColor(c);
@@ -649,8 +716,8 @@ void SettingsPage::showCategory(int index)
             lay->addWidget(customBtn);
             lay->addWidget(nameLabel);
             sync(current.name(QColor::HexRgb));
-            addRow(QStringLiteral("强调色"),
-                   QStringLiteral("用于主要按钮、选中态、进度与重点文字；可选预设或自定义十六进制颜色"),
+            addRow(L10n::ui(QStringLiteral("强调色")),
+                   L10n::ui(QStringLiteral("用于主要按钮、选中态、进度与重点文字；可选预设或自定义十六进制颜色")),
                    box);
         }
         {
@@ -662,8 +729,8 @@ void SettingsPage::showCategory(int index)
                     if (m_settings)
                         m_settings->setUiFontSize(v);
                 });
-            addRow(QStringLiteral("界面字体与字号"),
-                   QStringLiteral("默认 Microsoft YaHei UI 14 px；10 ~ 28 px 按比例实时缩放整个界面文字"),
+            addRow(L10n::ui(QStringLiteral("界面字体与字号")),
+                   L10n::ui(QStringLiteral("默认 Microsoft YaHei UI 14 px；10 ~ 28 px 按比例实时缩放整个界面文字")),
                    stepper);
         }
         break;
@@ -672,19 +739,19 @@ void SettingsPage::showCategory(int index)
         {
             const QString cur = m_settings ? m_settings->readingMode() : QStringLiteral("single");
             auto *chips = makeChips(this,
-                { { QStringLiteral("single"), QStringLiteral("单页") },
-                  { QStringLiteral("double"), QStringLiteral("双页") },
-                  { QStringLiteral("scroll"), QStringLiteral("卷轴") } },
+                { { QStringLiteral("single"), L10n::ui(QStringLiteral("单页")) },
+                  { QStringLiteral("double"), L10n::ui(QStringLiteral("双页")) },
+                  { QStringLiteral("scroll"), L10n::ui(QStringLiteral("卷轴")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setReadingMode(v);
                 });
-            addRow(QStringLiteral("默认阅读模式"),
-                   QStringLiteral("新打开的漫画默认用这个模式；每本漫画仍会记住自己上次选过的模式"), chips);
+            addRow(L10n::ui(QStringLiteral("默认阅读模式")),
+                   L10n::ui(QStringLiteral("新打开的漫画默认用这个模式；每本漫画仍会记住自己上次选过的模式")), chips);
         }
         {
             const QList<int> gaps = { 0, 8, 16, 24 };
-            const QStringList labels = { QStringLiteral("无"), QStringLiteral("8"), QStringLiteral("16"), QStringLiteral("24") };
+            const QStringList labels = { L10n::ui(QStringLiteral("无")), QStringLiteral("8"), QStringLiteral("16"), QStringLiteral("24") };
             const int curInt = m_settings ? m_settings->comicPageGap() : 0;
             const int idx = nearestPresetIndex(gaps, curInt);
             QList<QPair<QString, QString>> opts;
@@ -694,21 +761,21 @@ void SettingsPage::showCategory(int index)
                 if (m_settings)
                     m_settings->setComicPageGap(v.toInt());
             });
-            addRow(QStringLiteral("漫画页间距"),
-                   QStringLiteral("双页中间的缝隙 / 卷轴页与页之间的间距（像素）"), chips);
+            addRow(L10n::ui(QStringLiteral("漫画页间距")),
+                   L10n::ui(QStringLiteral("双页中间的缝隙 / 卷轴页与页之间的间距（像素）")), chips);
         }
         {
             const QString cur = m_settings ? m_settings->novelTheme() : QStringLiteral("paper");
             auto *chips = makeChips(this,
-                { { QStringLiteral("paper"), QStringLiteral("纸白") },
-                  { QStringLiteral("sepia"), QStringLiteral("暖黄") },
-                  { QStringLiteral("night"), QStringLiteral("墨黑") } },
+                { { QStringLiteral("paper"), L10n::ui(QStringLiteral("纸白")) },
+                  { QStringLiteral("sepia"), L10n::ui(QStringLiteral("暖黄")) },
+                  { QStringLiteral("night"), L10n::ui(QStringLiteral("墨黑")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setNovelTheme(v);
                 });
-            addRow(QStringLiteral("小说默认主题"),
-                   QStringLiteral("新打开的阅读窗口使用；在阅读窗口里改过会记住最近一次"), chips);
+            addRow(L10n::ui(QStringLiteral("小说默认主题")),
+                   L10n::ui(QStringLiteral("新打开的阅读窗口使用；在阅读窗口里改过会记住最近一次")), chips);
         }
         {
             const int cur = m_settings ? m_settings->novelFontSize() : 18;
@@ -718,8 +785,8 @@ void SettingsPage::showCategory(int index)
                     if (m_settings)
                         m_settings->setNovelFontSize(v);
                 });
-            addRow(QStringLiteral("小说字号"),
-                   QStringLiteral("12 ~ 36 px，每次 ±2；新打开的阅读窗口生效"), stepper);
+            addRow(L10n::ui(QStringLiteral("小说字号")),
+                   L10n::ui(QStringLiteral("12 ~ 36 px，每次 ±2；新打开的阅读窗口生效")), stepper);
         }
         {
             const double cur = m_settings ? m_settings->novelLineHeight() : 1.8;
@@ -730,42 +797,42 @@ void SettingsPage::showCategory(int index)
                     best = i;
             }
             auto *chips = makeChips(this,
-                { { QStringLiteral("1.4"), QStringLiteral("1.4 紧凑") },
-                  { QStringLiteral("1.8"), QStringLiteral("1.8 适中") },
-                  { QStringLiteral("2.2"), QStringLiteral("2.2 宽松") } },
+                { { QStringLiteral("1.4"), L10n::ui(QStringLiteral("1.4 紧凑")) },
+                  { QStringLiteral("1.8"), L10n::ui(QStringLiteral("1.8 适中")) },
+                  { QStringLiteral("2.2"), L10n::ui(QStringLiteral("2.2 宽松")) } },
                 QString::number(presets[best], 'f', 1), [this](const QString &v) {
                     if (m_settings)
                         m_settings->setNovelLineHeight(v.toDouble());
                 });
-            addRow(QStringLiteral("小说行距"),
-                   QStringLiteral("正文行与行之间的距离，新打开的阅读窗口生效"), chips);
+            addRow(L10n::ui(QStringLiteral("小说行距")),
+                   L10n::ui(QStringLiteral("正文行与行之间的距离，新打开的阅读窗口生效")), chips);
         }
         {
             const int cur = m_settings ? m_settings->preloadPages() : 3;
             auto *stepper = makeStepper(this, cur, 1, 20, 1,
-                [](int v) { return QStringLiteral("%1 页").arg(v); },
+                [](int v) { return L10n::ui(QStringLiteral("%1 页")).arg(v); },
                 [this](int v) {
                     if (m_settings)
                         m_settings->setPreloadPages(v);
                 });
-            addRow(QStringLiteral("预加载页数"),
-                   QStringLiteral("阅读窗口提前解码后面几页，越大翻页越稳但占内存"), stepper);
+            addRow(L10n::ui(QStringLiteral("预加载页数")),
+                   L10n::ui(QStringLiteral("阅读窗口提前解码后面几页，越大翻页越稳但占内存")), stepper);
         }
         {
             const QList<int> presets = { 200, 500, 1000, 5000 };
             const int curInt = m_settings ? m_settings->historyLimit() : 1000;
             const int idx = nearestPresetIndex(presets, curInt);
             auto *chips = makeChips(this,
-                { { QString::number(presets[0]), QStringLiteral("200 条") },
-                  { QString::number(presets[1]), QStringLiteral("500 条") },
-                  { QString::number(presets[2]), QStringLiteral("1000 条") },
-                  { QString::number(presets[3]), QStringLiteral("5000 条") } },
+                { { QString::number(presets[0]), L10n::ui(QStringLiteral("200 条")) },
+                  { QString::number(presets[1]), L10n::ui(QStringLiteral("500 条")) },
+                  { QString::number(presets[2]), L10n::ui(QStringLiteral("1000 条")) },
+                  { QString::number(presets[3]), L10n::ui(QStringLiteral("5000 条")) } },
                 QString::number(presets[idx]), [this](const QString &v) {
                     if (m_settings)
                         m_settings->setHistoryLimit(v.toInt());
                 });
-            addRow(QStringLiteral("历史记录保留条数"),
-                   QStringLiteral("超过后自动清理较早的阅读历史"), chips);
+            addRow(L10n::ui(QStringLiteral("历史记录保留条数")),
+                   L10n::ui(QStringLiteral("超过后自动清理较早的阅读历史")), chips);
         }
         break;
     }
@@ -773,56 +840,56 @@ void SettingsPage::showCategory(int index)
         {
             const QString cur = m_settings ? m_settings->coverExtractRule() : QStringLiteral("first");
             auto *chips = makeChips(this,
-                { { QStringLiteral("first"), QStringLiteral("首图") },
-                  { QStringLiteral("index"), QStringLiteral("指定位置") },
-                  { QStringLiteral("manual"), QStringLiteral("仅手动") } },
+                { { QStringLiteral("first"), L10n::ui(QStringLiteral("首图")) },
+                  { QStringLiteral("index"), L10n::ui(QStringLiteral("指定位置")) },
+                  { QStringLiteral("manual"), L10n::ui(QStringLiteral("仅手动")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setCoverExtractRule(v);
                 });
-            addRow(QStringLiteral("封面提取规则"),
-                   QStringLiteral("导入漫画时如何自动取封面：首图（第一页）/ 指定位置（第 N 张，超出页数取最后一页）/ 仅手动（导入后不改封面，到简介页手动换）"), chips);
+            addRow(L10n::ui(QStringLiteral("封面提取规则")),
+                   L10n::ui(QStringLiteral("导入漫画时如何自动取封面：首图（第一页）/ 指定位置（第 N 张，超出页数取最后一页）/ 仅手动（导入后不改封面，到简介页手动换）")), chips);
         }
         {
             const int cur = m_settings ? m_settings->coverExtractIndex() : 1;
             auto *stepper = makeStepper(this, cur, 1, 999, 1,
-                [](int v) { return QStringLiteral("第 %1 张").arg(v); },
+                [](int v) { return L10n::ui(QStringLiteral("第 %1 张")).arg(v); },
                 [this](int v) {
                     if (m_settings)
                         m_settings->setCoverExtractIndex(v);
                 });
-            addRow(QStringLiteral("封面指定位置"),
-                   QStringLiteral("仅当「封面提取规则」为「指定位置」时生效；按页序从第 1 张开始数"), stepper);
+            addRow(L10n::ui(QStringLiteral("封面指定位置")),
+                   L10n::ui(QStringLiteral("仅当「封面提取规则」为「指定位置」时生效；按页序从第 1 张开始数")), stepper);
         }
         {
             const QString cur = m_settings ? m_settings->shelfDefaultSort() : QStringLiteral("updated");
             auto *select = makeMenuSelect(this,
-                { { QStringLiteral("updated"), QStringLiteral("最近更新") },
-                  { QStringLiteral("created"), QStringLiteral("最近添加") },
-                  { QStringLiteral("title"), QStringLiteral("标题 A - Z") },
-                  { QStringLiteral("published"), QStringLiteral("出版时间") },
-                  { QStringLiteral("favorite"), QStringLiteral("收藏级别") },
-                  { QStringLiteral("lastread"), QStringLiteral("最近阅读") },
-                  { QStringLiteral("readcount"), QStringLiteral("阅读次数") },
-                  { QStringLiteral("filesize"), QStringLiteral("文件大小") } },
+                { { QStringLiteral("updated"), L10n::ui(QStringLiteral("最近更新")) },
+                  { QStringLiteral("created"), L10n::ui(QStringLiteral("最近添加")) },
+                  { QStringLiteral("title"), L10n::ui(QStringLiteral("标题 A - Z")) },
+                  { QStringLiteral("published"), L10n::ui(QStringLiteral("出版时间")) },
+                  { QStringLiteral("favorite"), L10n::ui(QStringLiteral("收藏级别")) },
+                  { QStringLiteral("lastread"), L10n::ui(QStringLiteral("最近阅读")) },
+                  { QStringLiteral("readcount"), L10n::ui(QStringLiteral("阅读次数")) },
+                  { QStringLiteral("filesize"), L10n::ui(QStringLiteral("文件大小")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setShelfDefaultSort(v);
                 });
-            addRow(QStringLiteral("默认排序方式"),
-                   QStringLiteral("书架页工具栏「排序」也会写回这里，下次启动沿用；当前会话立即生效"), select);
+            addRow(L10n::ui(QStringLiteral("默认排序方式")),
+                   L10n::ui(QStringLiteral("书架页工具栏「排序」也会写回这里，下次启动沿用；当前会话立即生效")), select);
         }
         {
             const QString cur = m_settings ? m_settings->shelfDefaultView() : QStringLiteral("grid");
             auto *chips = makeChips(this,
-                { { QStringLiteral("grid"), QStringLiteral("网格") },
-                  { QStringLiteral("list"), QStringLiteral("列表") } },
+                { { QStringLiteral("grid"), L10n::ui(QStringLiteral("网格")) },
+                  { QStringLiteral("list"), L10n::ui(QStringLiteral("列表")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setShelfDefaultView(v);
                 });
-            addRow(QStringLiteral("网格 / 列表默认视图"),
-                   QStringLiteral("书架页工具栏切换后自动记住，下次启动沿用"), chips);
+            addRow(L10n::ui(QStringLiteral("网格 / 列表默认视图")),
+                   L10n::ui(QStringLiteral("书架页工具栏切换后自动记住，下次启动沿用")), chips);
         }
         break;
     }
@@ -830,73 +897,73 @@ void SettingsPage::showCategory(int index)
         {
             const QString cur = m_settings ? m_settings->fileTransferRule() : QStringLiteral("copy");
             auto *chips = makeChips(this,
-                { { QStringLiteral("copy"), QStringLiteral("复制到书库") },
-                  { QStringLiteral("move"), QStringLiteral("移动进书库") },
-                  { QStringLiteral("link"), QStringLiteral("仅记录原路径") } },
+                { { QStringLiteral("copy"), L10n::ui(QStringLiteral("复制到书库")) },
+                  { QStringLiteral("move"), L10n::ui(QStringLiteral("移动进书库")) },
+                  { QStringLiteral("link"), L10n::ui(QStringLiteral("仅记录原路径")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setFileTransferRule(v);
                 });
-            addRow(QStringLiteral("文件传输规则"),
-                   QStringLiteral("导入漫画压缩包 / 文件夹 / TXT 时怎么处理源文件：复制最安全；移动会删源文件；仅记录不搬文件（RAR / CBR / 7Z 或含嵌套包的压缩包会把解压后的页面复制进书库，并保留原压缩包）"), chips);
+            addRow(L10n::ui(QStringLiteral("文件传输规则")),
+                   L10n::ui(QStringLiteral("导入漫画压缩包 / 文件夹 / TXT 时怎么处理源文件：复制最安全；移动会删源文件；仅记录不搬文件（RAR / CBR / 7Z 或含嵌套包的压缩包会把解压后的页面复制进书库，并保留原压缩包）")), chips);
         }
         {
             const QString cur = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
             auto *chips = makeChips(this,
-                { { QStringLiteral("auto"), QStringLiteral("自动") },
+                { { QStringLiteral("auto"), L10n::ui(QStringLiteral("自动")) },
                   { QStringLiteral("gbk"), QStringLiteral("GBK") },
                   { QStringLiteral("utf-8"), QStringLiteral("UTF-8") } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setZipEncoding(v);
                 });
-            addRow(QStringLiteral("ZIP 默认编码"),
-                   QStringLiteral("压缩包内文件名乱码时手动指定（ZIP / CBZ 及嵌套 ZIP 解压用）；对之后的新导入生效"), chips);
+            addRow(L10n::ui(QStringLiteral("ZIP 默认编码")),
+                   L10n::ui(QStringLiteral("压缩包内文件名乱码时手动指定（ZIP / CBZ 及嵌套 ZIP 解压用）；对之后的新导入生效")), chips);
         }
         {
             const QString cur = (!m_settings || m_settings->importAutoMetadata())
                     ? QStringLiteral("on") : QStringLiteral("off");
             auto *chips = makeChips(this,
-                { { QStringLiteral("on"), QStringLiteral("开启") },
-                  { QStringLiteral("off"), QStringLiteral("关闭") } },
+                { { QStringLiteral("on"), L10n::ui(QStringLiteral("开启")) },
+                  { QStringLiteral("off"), L10n::ui(QStringLiteral("关闭")) } },
                 cur, [this](const QString &v) {
                     if (m_settings)
                         m_settings->setImportAutoMetadata(v == QLatin1String("on"));
                 });
-            addRow(QStringLiteral("导入时按文件名自动补全元数据"),
-                   QStringLiteral("按 [作者] 书名 (年份)、书名 - 作者、作者：X 等常见文件名拆分标题 / 作者 / 出版年份，并去掉 [完结] / 卷号等噪声；只对之后新导入的书生效，已导入的可在书架「整理」里补全"), chips);
+            addRow(L10n::ui(QStringLiteral("导入时按文件名自动补全元数据")),
+                   L10n::ui(QStringLiteral("按 [作者] 书名 (年份)、书名 - 作者、作者：X 等常见文件名拆分标题 / 作者 / 出版年份，并去掉 [完结] / 卷号等噪声；只对之后新导入的书生效，已导入的可在书架「整理」里补全")), chips);
         }
-        addRow(QStringLiteral("压缩包格式支持"),
-               QStringLiteral("文件夹、ZIP / CBZ、RAR / CBR、7Z，支持展开嵌套压缩包（深度 3 层、最多 32 个）；7Z 用随软件内置的 7zr，RAR / CBR 用系统自带 tar，本机 7-Zip / WinRAR 作后备"),
+        addRow(L10n::ui(QStringLiteral("压缩包格式支持")),
+               L10n::ui(QStringLiteral("文件夹、ZIP / CBZ、RAR / CBR、7Z，支持展开嵌套压缩包（深度 3 层、最多 32 个）；7Z 用随软件内置的 7zr，RAR / CBR 用系统自带 tar，本机 7-Zip / WinRAR 作后备")),
                nullptr, ArchiveExtract::backendStatus());
-        addRow(QStringLiteral("小说格式支持"),
-               QStringLiteral("TXT 已支持（按章节标题自动分章）；EPUB 预留"),
-               nullptr, QStringLiteral("TXT · EPUB 预留"));
+        addRow(L10n::ui(QStringLiteral("小说格式支持")),
+               L10n::ui(QStringLiteral("TXT 已支持（按章节标题自动分章）；EPUB 预留")),
+               nullptr, L10n::ui(QStringLiteral("TXT · EPUB 预留")));
         break;
     }
     case 6: { // ---------- 隐私与高级 ----------
         {
             const int cur = m_settings ? m_settings->maxWindows() : 1;
             auto *stepper = makeStepper(this, cur, 1, 5, 1,
-                [](int v) { return QStringLiteral("%1 个").arg(v); },
+                [](int v) { return L10n::ui(QStringLiteral("%1 个")).arg(v); },
                 [this](int v) {
                     if (m_settings)
                         m_settings->setMaxWindows(v);
                 });
-            addRow(QStringLiteral("同时打开的阅读窗口上限"),
-                   QStringLiteral("超过上限时打开新书会先关掉最早开的阅读窗口（会记住阅读进度）"), stepper);
+            addRow(L10n::ui(QStringLiteral("同时打开的阅读窗口上限")),
+                   L10n::ui(QStringLiteral("超过上限时打开新书会先关掉最早开的阅读窗口（会记住阅读进度）")), stepper);
         }
         {
             const bool cur = m_settings && m_settings->privacyMode();
             auto *chips = makeChips(this,
-                { { QStringLiteral("off"), QStringLiteral("关闭") },
-                  { QStringLiteral("on"), QStringLiteral("开启") } },
+                { { QStringLiteral("off"), L10n::ui(QStringLiteral("关闭")) },
+                  { QStringLiteral("on"), L10n::ui(QStringLiteral("开启")) } },
                 cur ? QStringLiteral("on") : QStringLiteral("off"), [this](const QString &v) {
                     if (m_settings)
                         m_settings->setPrivacyMode(v == QLatin1String("on"));
                 });
-            addRow(QStringLiteral("隐私模式"),
-                   QStringLiteral("开启后书架 / 简介页 / 阅读页的封面改为带锁占位块，并隐藏阅读页的阅读历史；书库数据不变，可随时关闭"),
+            addRow(L10n::ui(QStringLiteral("隐私模式")),
+                   L10n::ui(QStringLiteral("开启后书架 / 简介页 / 阅读页的封面改为带锁占位块，并隐藏阅读页的阅读历史；书库数据不变，可随时关闭")),
                    chips);
         }
         {
@@ -905,7 +972,7 @@ void SettingsPage::showCategory(int index)
             auto *lay = new QHBoxLayout(box);
             lay->setContentsMargins(0, 0, 0, 0);
             lay->setSpacing(8);
-            auto *state = makeLabel(hasPw ? QStringLiteral("已设置") : QStringLiteral("未设置"),
+            auto *state = makeLabel(hasPw ? L10n::ui(QStringLiteral("已设置")) : L10n::ui(QStringLiteral("未设置")),
                                     QStringLiteral("Pill"), box);
             state->setAlignment(Qt::AlignCenter);
             state->setFixedHeight(22);
@@ -923,82 +990,82 @@ void SettingsPage::showCategory(int index)
                     return true;
                 bool ok = false;
                 const QString curPw = PaperDialog::getPassword(
-                    this, QStringLiteral("验证当前密码"),
-                    QStringLiteral("请输入当前应用密码以继续"), &ok, false);
+                    this, L10n::ui(QStringLiteral("验证当前密码")),
+                    L10n::ui(QStringLiteral("请输入当前应用密码以继续")), &ok, false);
                 if (!ok)
                     return false;
                 if (!m_settings->verifyAppPassword(curPw)) {
-                    PaperDialog::information(this, QStringLiteral("密码不正确"),
-                                             QStringLiteral("当前密码不正确，操作已取消。"));
+                    PaperDialog::information(this, L10n::ui(QStringLiteral("密码不正确")),
+                                             L10n::ui(QStringLiteral("当前密码不正确，操作已取消。")));
                     return false;
                 }
                 return true;
             };
             if (!hasPw) {
-                auto *setBtn = makePwBtn(QStringLiteral("设置密码…"), QStringLiteral("GhostBtn"));
+                auto *setBtn = makePwBtn(L10n::ui(QStringLiteral("设置密码…")), QStringLiteral("GhostBtn"));
                 connect(setBtn, &QPushButton::clicked, this, [this] {
                     if (!m_settings)
                         return;
                     bool ok = false;
                     const QString p1 = PaperDialog::getPassword(
-                        this, QStringLiteral("设置应用密码"),
-                        QStringLiteral("设置启动应用时需要输入的密码（至少 4 位）"), &ok, true);
+                        this, L10n::ui(QStringLiteral("设置应用密码")),
+                        L10n::ui(QStringLiteral("设置启动应用时需要输入的密码（至少 4 位）")), &ok, true);
                     if (!ok)
                         return;
                     if (p1.size() < 4) {
-                        PaperDialog::information(this, QStringLiteral("密码太短"),
-                                                 QStringLiteral("应用密码至少需要 4 个字符，请重新设置。"));
+                        PaperDialog::information(this, L10n::ui(QStringLiteral("密码太短")),
+                                                 L10n::ui(QStringLiteral("应用密码至少需要 4 个字符，请重新设置。")));
                         return;
                     }
                     m_settings->setAppPassword(p1);
                     showCategory(m_current);
-                    PaperDialog::information(this, QStringLiteral("已设置应用密码"),
-                                             QStringLiteral("应用密码已设置，下次启动墨卷时会先要求输入密码解锁。"));
+                    PaperDialog::information(this, L10n::ui(QStringLiteral("已设置应用密码")),
+                                             L10n::ui(QStringLiteral("应用密码已设置，下次启动墨卷时会先要求输入密码解锁。")));
                 });
                 lay->addWidget(setBtn);
             } else {
-                auto *changeBtn = makePwBtn(QStringLiteral("修改密码…"), QStringLiteral("GhostBtn"));
-                auto *clearBtn = makePwBtn(QStringLiteral("清除密码"), QStringLiteral("TextLinkBtn"));
+                auto *changeBtn = makePwBtn(L10n::ui(QStringLiteral("修改密码…")), QStringLiteral("GhostBtn"));
+                auto *clearBtn = makePwBtn(L10n::ui(QStringLiteral("清除密码")), QStringLiteral("TextLinkBtn"));
                 connect(changeBtn, &QPushButton::clicked, this, [this, verifyCurrent] {
                     if (!m_settings || !verifyCurrent())
                         return;
                     bool ok = false;
                     const QString p1 = PaperDialog::getPassword(
-                        this, QStringLiteral("设置新密码"),
-                        QStringLiteral("输入新的应用密码（至少 4 位）"), &ok, true);
+                        this, L10n::ui(QStringLiteral("设置新密码")),
+                        L10n::ui(QStringLiteral("输入新的应用密码（至少 4 位）")), &ok, true);
                     if (!ok)
                         return;
                     if (p1.size() < 4) {
-                        PaperDialog::information(this, QStringLiteral("密码太短"),
-                                                 QStringLiteral("应用密码至少需要 4 个字符，请重新设置。"));
+                        PaperDialog::information(this, L10n::ui(QStringLiteral("密码太短")),
+                                                 L10n::ui(QStringLiteral("应用密码至少需要 4 个字符，请重新设置。")));
                         return;
                     }
                     m_settings->setAppPassword(p1);
                     showCategory(m_current);
-                    PaperDialog::information(this, QStringLiteral("已修改密码"),
-                                             QStringLiteral("应用密码已更新，下次启动请使用新密码。"));
+                    PaperDialog::information(this, L10n::ui(QStringLiteral("已修改密码")),
+                                             L10n::ui(QStringLiteral("应用密码已更新，下次启动请使用新密码。")));
                 });
                 connect(clearBtn, &QPushButton::clicked, this, [this, verifyCurrent] {
                     if (!m_settings || !verifyCurrent())
                         return;
-                    if (!PaperDialog::confirm(this, QStringLiteral("清除应用密码"),
-                                              QStringLiteral("清除后启动墨卷将不再要求输入密码。"),
-                                              QString(), QStringLiteral("清除"), true))
+                    if (!PaperDialog::confirm(this, L10n::ui(QStringLiteral("清除应用密码")),
+                                              L10n::ui(QStringLiteral("清除后启动墨卷将不再要求输入密码。")),
+                                              QString(), L10n::ui(QStringLiteral("清除")), true))
                         return;
                     m_settings->clearAppPassword();
                     showCategory(m_current);
-                    PaperDialog::information(this, QStringLiteral("已清除"),
-                                             QStringLiteral("应用密码已清除。"));
+                    PaperDialog::information(this, L10n::ui(QStringLiteral("已清除")),
+                                             L10n::ui(QStringLiteral("应用密码已清除。")));
                 });
                 lay->addWidget(changeBtn);
                 lay->addWidget(clearBtn);
             }
-            addRow(QStringLiteral("应用密码"),
-                   QStringLiteral("启动锁：只保存随机盐与多轮哈希，不保存明文；忘记密码无法找回，只能清除应用数据"),
+            addRow(L10n::ui(QStringLiteral("应用密码")),
+                   L10n::ui(QStringLiteral("启动锁：只保存随机盐与多轮哈希，不保存明文；忘记密码无法找回，只能清除应用数据")),
                    box);
         }
         {
-            auto *resetBtn = new QPushButton(QStringLiteral("重置全部设置…"), this);
+            auto *resetBtn = new QPushButton(L10n::ui(QStringLiteral("重置全部设置…")), this);
             resetBtn->setObjectName(QStringLiteral("DangerBtn"));
             resetBtn->setFixedHeight(28);
             resetBtn->setCursor(Qt::PointingHandCursor);
@@ -1007,18 +1074,18 @@ void SettingsPage::showCategory(int index)
                 if (!m_settings)
                     return;
                 if (!PaperDialog::confirm(
-                        this, QStringLiteral("重置全部设置"),
-                        QStringLiteral("将把应用设置恢复默认：阅读偏好、导入选项、书库位置、窗口位置记忆、标签小池等都会清空；"),
-                        QStringLiteral("书库里的书、阅读进度与历史不受影响。\n\n确定重置吗？"),
-                        QStringLiteral("重置"), true))
+                        this, L10n::ui(QStringLiteral("重置全部设置")),
+                        L10n::ui(QStringLiteral("将把应用设置恢复默认：阅读偏好、导入选项、书库位置、窗口位置记忆、标签小池等都会清空；")),
+                        L10n::ui(QStringLiteral("书库里的书、阅读进度与历史不受影响。\n\n确定重置吗？")),
+                        L10n::ui(QStringLiteral("重置")), true))
                     return;
                 m_settings->resetAll();
                 showCategory(m_current);
-                PaperDialog::information(this, QStringLiteral("已重置"),
-                                         QStringLiteral("应用设置已恢复默认，重启后全部生效。"));
+                PaperDialog::information(this, L10n::ui(QStringLiteral("已重置")),
+                                         L10n::ui(QStringLiteral("应用设置已恢复默认，重启后全部生效。")));
             });
-            addRow(QStringLiteral("重置应用设置"),
-                   QStringLiteral("测试用：恢复全部偏好为默认值，不会删除书库里的书、进度和历史"), resetBtn);
+            addRow(L10n::ui(QStringLiteral("重置应用设置")),
+                   L10n::ui(QStringLiteral("测试用：恢复全部偏好为默认值，不会删除书库里的书、进度和历史")), resetBtn);
         }
         break;
     }
@@ -1050,8 +1117,8 @@ void SettingsPage::buildTagPoolSettings()
     auto *typeLeft = new QVBoxLayout;
     typeLeft->setContentsMargins(0, 0, 0, 0);
     typeLeft->setSpacing(3);
-    typeLeft->addWidget(makeLabel(QStringLiteral("配置哪一类标签的小池"), QStringLiteral("RowTitle"), typeRow));
-    typeLeft->addWidget(makeLabel(QStringLiteral("漫画和小说各自维护一套固定小池，互不影响"),
+    typeLeft->addWidget(makeLabel(L10n::ui(QStringLiteral("配置哪一类标签的小池")), QStringLiteral("RowTitle"), typeRow));
+    typeLeft->addWidget(makeLabel(L10n::ui(QStringLiteral("漫画和小说各自维护一套固定小池，互不影响")),
                                   QStringLiteral("RowMeta"), typeRow));
     trl->addLayout(typeLeft, 1);
 
@@ -1064,7 +1131,7 @@ void SettingsPage::buildTagPoolSettings()
     struct KindDef { const char *value; const char *label; };
     const KindDef kinds[] = { { "comic", "漫画标签" }, { "novel", "小说标签" } };
     for (const KindDef &def : kinds) {
-        auto *chip = new QPushButton(QString::fromUtf8(def.label), typeChips);
+        auto *chip = new QPushButton(L10n::ui(QString::fromUtf8(def.label)), typeChips);
         chip->setObjectName(QStringLiteral("Chip"));
         chip->setCheckable(true);
         chip->setChecked(m_tagPoolKind == QLatin1String(def.value));
@@ -1094,24 +1161,24 @@ void SettingsPage::buildTagPoolSettings()
 
     auto *sumHead = new QHBoxLayout;
     sumHead->setSpacing(8);
-    sumHead->addWidget(makeLabel(QStringLiteral("固定标签小池"), QStringLiteral("SectionTitle"), summary));
-    m_smallPoolCount = makeLabel(QStringLiteral("已选 0 个"), QStringLiteral("Pill"), summary);
+    sumHead->addWidget(makeLabel(L10n::ui(QStringLiteral("固定标签小池")), QStringLiteral("SectionTitle"), summary));
+    m_smallPoolCount = makeLabel(L10n::ui(QStringLiteral("已选 0 个")), QStringLiteral("Pill"), summary);
     m_smallPoolCount->setAlignment(Qt::AlignCenter);
     m_smallPoolCount->setFixedHeight(22);
     m_smallPoolCount->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     sumHead->addWidget(m_smallPoolCount);
     sumHead->addStretch(1);
-    auto *resetBtn = new QPushButton(QStringLiteral("恢复默认"), summary);
+    auto *resetBtn = new QPushButton(L10n::ui(QStringLiteral("恢复默认")), summary);
     resetBtn->setObjectName(QStringLiteral("GhostBtn"));
     resetBtn->setCursor(Qt::PointingHandCursor);
     resetBtn->setFocusPolicy(Qt::NoFocus);
     resetBtn->setFixedHeight(28);
-    resetBtn->setToolTip(QStringLiteral("恢复成内置的常用标签小池"));
+    resetBtn->setToolTip(L10n::ui(QStringLiteral("恢复成内置的常用标签小池")));
     connect(resetBtn, &QPushButton::clicked, this, &SettingsPage::resetSmallPoolToDefault);
     sumHead->addWidget(resetBtn);
     sl->addLayout(sumHead);
 
-    auto *sumHint = makeLabel(QStringLiteral("简介页默认只显示这本书已有的标签；点「添加」时弹出的常用小池就是这里勾选的这些。"),
+    auto *sumHint = makeLabel(L10n::ui(QStringLiteral("简介页默认只显示这本书已有的标签；点「添加」时弹出的常用小池就是这里勾选的这些。")),
                               QStringLiteral("RowMeta"), summary);
     sumHint->setWordWrap(true);
     sl->addWidget(sumHint);
@@ -1133,19 +1200,19 @@ void SettingsPage::buildTagPoolSettings()
     auto *bigTitleRow = new QHBoxLayout;
     bigTitleRow->setContentsMargins(0, 0, 0, 0);
     bigTitleRow->setSpacing(8);
-    bigTitleRow->addWidget(makeLabel(QStringLiteral("标签大池"), QStringLiteral("SectionTitle"), bigHead));
+    bigTitleRow->addWidget(makeLabel(L10n::ui(QStringLiteral("标签大池")), QStringLiteral("SectionTitle"), bigHead));
     bigTitleRow->addStretch(1);
-    auto *bigResetBtn = new QPushButton(QStringLiteral("恢复默认"), bigHead);
+    auto *bigResetBtn = new QPushButton(L10n::ui(QStringLiteral("恢复默认")), bigHead);
     bigResetBtn->setObjectName(QStringLiteral("GhostBtn"));
     bigResetBtn->setCursor(Qt::PointingHandCursor);
     bigResetBtn->setFocusPolicy(Qt::NoFocus);
     bigResetBtn->setFixedHeight(28);
-    bigResetBtn->setToolTip(QStringLiteral("清空当前类型大池里的自定义分组与自定义标签，只保留内置标签"));
+    bigResetBtn->setToolTip(L10n::ui(QStringLiteral("清空当前类型大池里的自定义分组与自定义标签，只保留内置标签")));
     connect(bigResetBtn, &QPushButton::clicked, this, &SettingsPage::resetBigPoolToDefault);
     bigTitleRow->addWidget(bigResetBtn);
     bhl->addLayout(bigTitleRow);
 
-    auto *bigHint = makeLabel(QStringLiteral("点选即可加入或移出固定小池；大池只用于配置与后续筛选，不会在简介页全部显示。自定义内容可用右上角「恢复默认」一键清空。"),
+    auto *bigHint = makeLabel(L10n::ui(QStringLiteral("点选即可加入或移出固定小池；大池只用于配置与后续筛选，不会在简介页全部显示。自定义内容可用右上角「恢复默认」一键清空。")),
                               QStringLiteral("RowMeta"), bigHead);
     bigHint->setWordWrap(true);
     bhl->addWidget(bigHint);
@@ -1182,7 +1249,7 @@ void SettingsPage::buildTagPoolSettings()
             chip->setFixedHeight(26);
             chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             const bool inPool = selected.contains(tagName);
-            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
+            chip->setToolTip(inPool ? L10n::ui(QStringLiteral("点击移出固定小池")) : L10n::ui(QStringLiteral("点击加入固定小池")));
             chip->installEventFilter(this);
             connect(chip, &QPushButton::clicked, this, [this, tagName, chip](bool checked) {
                 toggleSmallPoolTag(tagName, checked);
@@ -1215,7 +1282,7 @@ void SettingsPage::buildTagPoolSettings()
             chip->setFixedHeight(26);
             chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             const bool inPool = selected.contains(tagName);
-            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
+            chip->setToolTip(inPool ? L10n::ui(QStringLiteral("点击移出固定小池")) : L10n::ui(QStringLiteral("点击加入固定小池")));
             chip->installEventFilter(this);
             connect(chip, &QPushButton::clicked, this, [this, tagName, chip](bool checked) {
                 toggleSmallPoolTag(tagName, checked);
@@ -1229,7 +1296,7 @@ void SettingsPage::buildTagPoolSettings()
             removeBtn->setCursor(Qt::PointingHandCursor);
             removeBtn->setFocusPolicy(Qt::NoFocus);
             removeBtn->setFixedSize(18, 18);
-            removeBtn->setToolTip(QStringLiteral("从大池删除自定义标签「%1」").arg(tagName));
+            removeBtn->setToolTip(L10n::ui(QStringLiteral("从大池删除自定义标签「%1」")).arg(tagName));
             connect(removeBtn, &QToolButton::clicked, this, [this, groupTitle = group.title, tagName] {
                 removeCustomTag(groupTitle, tagName);
             });
@@ -1239,13 +1306,13 @@ void SettingsPage::buildTagPoolSettings()
             m_tagPoolButtons.insert(tagName, chip);
         }
 
-        auto *addTagBtn = new QPushButton(QStringLiteral("＋ 添加标签"), chipsHost);
+        auto *addTagBtn = new QPushButton(L10n::ui(QStringLiteral("＋ 添加标签")), chipsHost);
         addTagBtn->setObjectName(QStringLiteral("CustomTagBtn"));
         addTagBtn->setCursor(Qt::PointingHandCursor);
         addTagBtn->setFocusPolicy(Qt::NoFocus);
         addTagBtn->setFixedHeight(26);
         addTagBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        addTagBtn->setToolTip(QStringLiteral("往内置分组「%1」里追加一个自定义标签").arg(group.title));
+        addTagBtn->setToolTip(L10n::ui(QStringLiteral("往内置分组「%1」里追加一个自定义标签")).arg(group.title));
         connect(addTagBtn, &QPushButton::clicked, this, [this, groupTitle = group.title] {
             beginAddCustomTag(groupTitle);
         });
@@ -1259,15 +1326,15 @@ void SettingsPage::buildTagPoolSettings()
             arl->setSpacing(6);
             auto *edit = new QLineEdit(addRow);
             edit->setObjectName(QStringLiteral("Field"));
-            edit->setPlaceholderText(QStringLiteral("输入要追加到「%1」的自定义标签").arg(group.title));
+            edit->setPlaceholderText(L10n::ui(QStringLiteral("输入要追加到「%1」的自定义标签")).arg(group.title));
             edit->setMaxLength(20);
             edit->setFixedHeight(30);
-            auto *okBtn = new QPushButton(QStringLiteral("添加"), addRow);
+            auto *okBtn = new QPushButton(L10n::ui(QStringLiteral("添加")), addRow);
             okBtn->setObjectName(QStringLiteral("GhostBtn"));
             okBtn->setCursor(Qt::PointingHandCursor);
             okBtn->setFocusPolicy(Qt::NoFocus);
             okBtn->setFixedHeight(30);
-            auto *cancelBtn = new QPushButton(QStringLiteral("取消"), addRow);
+            auto *cancelBtn = new QPushButton(L10n::ui(QStringLiteral("取消")), addRow);
             cancelBtn->setObjectName(QStringLiteral("GhostBtn"));
             cancelBtn->setCursor(Qt::PointingHandCursor);
             cancelBtn->setFocusPolicy(Qt::NoFocus);
@@ -1298,9 +1365,9 @@ void SettingsPage::buildTagPoolSettings()
     auto *chl = new QVBoxLayout(customHead);
     chl->setContentsMargins(0, 14, 0, 4);
     chl->setSpacing(3);
-    chl->addWidget(makeLabel(QStringLiteral("自定义分组与标签"), QStringLiteral("SectionTitle"), customHead));
+    chl->addWidget(makeLabel(L10n::ui(QStringLiteral("自定义分组与标签")), QStringLiteral("SectionTitle"), customHead));
     auto *customHint = makeLabel(
-            QStringLiteral("新建自己的分组，再往组里添加标签；自定义标签同样可以加入固定小池，简介页点「添加」时就能看到。"),
+            L10n::ui(QStringLiteral("新建自己的分组，再往组里添加标签；自定义标签同样可以加入固定小池，简介页点「添加」时就能看到。")),
             QStringLiteral("RowMeta"), customHead);
     customHint->setWordWrap(true);
     chl->addWidget(customHint);
@@ -1311,7 +1378,7 @@ void SettingsPage::buildTagPoolSettings()
         auto *ewl = new QVBoxLayout(emptyWrap);
         ewl->setContentsMargins(0, 4, 0, 4);
         ewl->addWidget(makeLabel(
-                QStringLiteral("还没有自定义分组。在下面输入分组名新建一个，再给分组添加标签。"),
+                L10n::ui(QStringLiteral("还没有自定义分组。在下面输入分组名新建一个，再给分组添加标签。")),
                 QStringLiteral("SectionHint"), emptyWrap));
         m_rowsLayout->addWidget(emptyWrap);
     }
@@ -1352,7 +1419,7 @@ void SettingsPage::buildTagPoolSettings()
             chip->setFixedHeight(26);
             chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             const bool inPool = selected.contains(tagName);
-            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
+            chip->setToolTip(inPool ? L10n::ui(QStringLiteral("点击移出固定小池")) : L10n::ui(QStringLiteral("点击加入固定小池")));
             chip->installEventFilter(this);
             connect(chip, &QPushButton::clicked, this, [this, tagName, chip](bool checked) {
                 toggleSmallPoolTag(tagName, checked);
@@ -1366,7 +1433,7 @@ void SettingsPage::buildTagPoolSettings()
             removeBtn->setCursor(Qt::PointingHandCursor);
             removeBtn->setFocusPolicy(Qt::NoFocus);
             removeBtn->setFixedSize(18, 18);
-            removeBtn->setToolTip(QStringLiteral("从大池删除自定义标签「%1」").arg(tagName));
+            removeBtn->setToolTip(L10n::ui(QStringLiteral("从大池删除自定义标签「%1」")).arg(tagName));
             connect(removeBtn, &QToolButton::clicked, this, [this, groupTitle = group.title, tagName] {
                 removeCustomTag(groupTitle, tagName);
             });
@@ -1376,13 +1443,13 @@ void SettingsPage::buildTagPoolSettings()
             m_tagPoolButtons.insert(tagName, chip);
         }
 
-        auto *addTagBtn = new QPushButton(QStringLiteral("＋ 添加标签"), chipsHost);
+        auto *addTagBtn = new QPushButton(L10n::ui(QStringLiteral("＋ 添加标签")), chipsHost);
         addTagBtn->setObjectName(QStringLiteral("CustomTagBtn"));
         addTagBtn->setCursor(Qt::PointingHandCursor);
         addTagBtn->setFocusPolicy(Qt::NoFocus);
         addTagBtn->setFixedHeight(26);
         addTagBtn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        addTagBtn->setToolTip(QStringLiteral("往分组「%1」里添加一个自定义标签").arg(group.title));
+        addTagBtn->setToolTip(L10n::ui(QStringLiteral("往分组「%1」里添加一个自定义标签")).arg(group.title));
         connect(addTagBtn, &QPushButton::clicked, this, [this, groupTitle = group.title] {
             beginAddCustomTag(groupTitle);
         });
@@ -1396,15 +1463,15 @@ void SettingsPage::buildTagPoolSettings()
             arl->setSpacing(6);
             auto *edit = new QLineEdit(addRow);
             edit->setObjectName(QStringLiteral("Field"));
-            edit->setPlaceholderText(QStringLiteral("输入标签名，例如：想重看、朋友推荐"));
+            edit->setPlaceholderText(L10n::ui(QStringLiteral("输入标签名，例如：想重看、朋友推荐")));
             edit->setMaxLength(20);
             edit->setFixedHeight(30);
-            auto *okBtn = new QPushButton(QStringLiteral("添加"), addRow);
+            auto *okBtn = new QPushButton(L10n::ui(QStringLiteral("添加")), addRow);
             okBtn->setObjectName(QStringLiteral("GhostBtn"));
             okBtn->setCursor(Qt::PointingHandCursor);
             okBtn->setFocusPolicy(Qt::NoFocus);
             okBtn->setFixedHeight(30);
-            auto *cancelBtn = new QPushButton(QStringLiteral("取消"), addRow);
+            auto *cancelBtn = new QPushButton(L10n::ui(QStringLiteral("取消")), addRow);
             cancelBtn->setObjectName(QStringLiteral("GhostBtn"));
             cancelBtn->setCursor(Qt::PointingHandCursor);
             cancelBtn->setFocusPolicy(Qt::NoFocus);
@@ -1426,12 +1493,12 @@ void SettingsPage::buildTagPoolSettings()
 
         rowLay->addLayout(content, 1);
 
-        auto *deleteBtn = new QPushButton(QStringLiteral("删除分组"), row);
+        auto *deleteBtn = new QPushButton(L10n::ui(QStringLiteral("删除分组")), row);
         deleteBtn->setObjectName(QStringLiteral("GhostBtn"));
         deleteBtn->setCursor(Qt::PointingHandCursor);
         deleteBtn->setFocusPolicy(Qt::NoFocus);
         deleteBtn->setFixedHeight(26);
-        deleteBtn->setToolTip(QStringLiteral("删除自定义分组「%1」及组内全部自定义标签（不影响内置大池）").arg(group.title));
+        deleteBtn->setToolTip(L10n::ui(QStringLiteral("删除自定义分组「%1」及组内全部自定义标签（不影响内置大池）")).arg(group.title));
         connect(deleteBtn, &QPushButton::clicked, this, [this, title = group.title] {
             deleteCustomGroup(title);
         });
@@ -1445,16 +1512,16 @@ void SettingsPage::buildTagPoolSettings()
     auto *ngl = new QVBoxLayout(newGroupRow);
     ngl->setContentsMargins(0, 12, 0, 4);
     ngl->setSpacing(6);
-    ngl->addWidget(makeLabel(QStringLiteral("新建自定义分组"), QStringLiteral("FieldLabel"), newGroupRow));
+    ngl->addWidget(makeLabel(L10n::ui(QStringLiteral("新建自定义分组")), QStringLiteral("FieldLabel"), newGroupRow));
     auto *ngInputRow = new QHBoxLayout;
     ngInputRow->setContentsMargins(0, 0, 0, 0);
     ngInputRow->setSpacing(8);
     m_newGroupEdit = new QLineEdit(newGroupRow);
     m_newGroupEdit->setObjectName(QStringLiteral("Field"));
-    m_newGroupEdit->setPlaceholderText(QStringLiteral("输入分组名，例如：我的收藏、想重看"));
+    m_newGroupEdit->setPlaceholderText(L10n::ui(QStringLiteral("输入分组名，例如：我的收藏、想重看")));
     m_newGroupEdit->setMaxLength(12);
     m_newGroupEdit->setFixedHeight(32);
-    auto *createGroupBtn = new QPushButton(QStringLiteral("新建分组"), newGroupRow);
+    auto *createGroupBtn = new QPushButton(L10n::ui(QStringLiteral("新建分组")), newGroupRow);
     createGroupBtn->setObjectName(QStringLiteral("GhostBtn"));
     createGroupBtn->setCursor(Qt::PointingHandCursor);
     createGroupBtn->setFocusPolicy(Qt::NoFocus);
@@ -1525,13 +1592,13 @@ void SettingsPage::refreshSmallPoolUi()
 {
     const QStringList pool = currentSmallPool();
     if (m_smallPoolCount)
-        m_smallPoolCount->setText(QStringLiteral("已选 %1 个").arg(pool.size()));
+        m_smallPoolCount->setText(L10n::ui(QStringLiteral("已选 %1 个")).arg(pool.size()));
 
     if (m_smallPoolPreviewLayout && m_smallPoolPreviewHost) {
         clearLayoutItems(m_smallPoolPreviewLayout);
         if (pool.isEmpty()) {
             auto *empty = makeLabel(
-                    QStringLiteral("小池是空的：简介页点「添加」时只会看到自定义标签入口；从下面大池里选几个吧"),
+                    L10n::ui(QStringLiteral("小池是空的：简介页点「添加」时只会看到自定义标签入口；从下面大池里选几个吧")),
                     QStringLiteral("SectionHint"), m_smallPoolPreviewHost);
             m_smallPoolPreviewLayout->addWidget(empty);
         } else {
@@ -1542,7 +1609,7 @@ void SettingsPage::refreshSmallPoolUi()
                 chip->setFocusPolicy(Qt::NoFocus);
                 chip->setFixedHeight(26);
                 chip->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-                chip->setToolTip(QStringLiteral("点击移出固定小池"));
+                chip->setToolTip(L10n::ui(QStringLiteral("点击移出固定小池")));
                 connect(chip, &QPushButton::clicked, this, [this, tagName] { removeSmallPoolTag(tagName); });
                 m_smallPoolPreviewLayout->addWidget(chip);
             }
@@ -1555,7 +1622,7 @@ void SettingsPage::refreshSmallPoolUi()
         const bool inPool = pool.contains(it.key());
         if (QPushButton *chip = it.value()) {
             chip->setChecked(inPool);
-            chip->setToolTip(inPool ? QStringLiteral("点击移出固定小池") : QStringLiteral("点击加入固定小池"));
+            chip->setToolTip(inPool ? L10n::ui(QStringLiteral("点击移出固定小池")) : L10n::ui(QStringLiteral("点击加入固定小池")));
         }
     }
     healPreviewRegion();
@@ -1610,14 +1677,14 @@ void SettingsPage::createCustomGroup()
         return;
     const QString title = m_newGroupEdit->text().trimmed();
     if (title.isEmpty()) {
-        showTagMessage(QStringLiteral("请输入分组名"));
+        showTagMessage(L10n::ui(QStringLiteral("请输入分组名")));
         m_newGroupEdit->setFocus(Qt::OtherFocusReason);
         return;
     }
     const BookType type = currentBookType();
-    const QString typeName = type == BookType::Novel ? QStringLiteral("小说") : QStringLiteral("漫画");
+    const QString typeName = type == BookType::Novel ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"));
     if (TagCatalog::isBuiltinGroup(type, title)) {
-        showTagMessage(QStringLiteral("%1内置大池里已经有「%2」分组了，换个名字吧").arg(typeName, title));
+        showTagMessage(L10n::ui(QStringLiteral("%1内置大池里已经有「%2」分组了，换个名字吧")).arg(typeName, title));
         m_newGroupEdit->selectAll();
         m_newGroupEdit->setFocus(Qt::OtherFocusReason);
         return;
@@ -1625,7 +1692,7 @@ void SettingsPage::createCustomGroup()
     TagCatalog::Groups groups = currentCustomGroups();
     for (const TagCatalog::Group &group : groups) {
         if (group.title.compare(title, Qt::CaseInsensitive) == 0) {
-            showTagMessage(QStringLiteral("自定义分组「%1」已经存在").arg(title));
+            showTagMessage(L10n::ui(QStringLiteral("自定义分组「%1」已经存在")).arg(title));
             m_newGroupEdit->selectAll();
             m_newGroupEdit->setFocus(Qt::OtherFocusReason);
             return;
@@ -1677,7 +1744,7 @@ void SettingsPage::commitAddCustomTag(const QString &groupTitle)
         return;
     const QString tag = m_customTagEdit->text().trimmed();
     if (tag.isEmpty()) {
-        showTagMessage(QStringLiteral("请输入标签名"));
+        showTagMessage(L10n::ui(QStringLiteral("请输入标签名")));
         m_customTagEdit->setFocus(Qt::OtherFocusReason);
         return;
     }
@@ -1685,7 +1752,7 @@ void SettingsPage::commitAddCustomTag(const QString &groupTitle)
     TagCatalog::Groups groups = currentCustomGroups();
     const QStringList all = TagCatalog::allTagsFor(currentBookType(), groups);
     if (all.contains(tag, Qt::CaseInsensitive)) {
-        showTagMessage(QStringLiteral("大池里已经有标签「%1」了，换个名字吧").arg(tag));
+        showTagMessage(L10n::ui(QStringLiteral("大池里已经有标签「%1」了，换个名字吧")).arg(tag));
         m_customTagEdit->selectAll();
         m_customTagEdit->setFocus(Qt::OtherFocusReason);
         return;
@@ -1707,7 +1774,7 @@ void SettingsPage::commitAddCustomTag(const QString &groupTitle)
         target = groups.size() - 1;
     }
     if (target < 0) {
-        showTagMessage(QStringLiteral("分组「%1」不存在，可能已经被删除").arg(groupTitle));
+        showTagMessage(L10n::ui(QStringLiteral("分组「%1」不存在，可能已经被删除")).arg(groupTitle));
         return;
     }
 

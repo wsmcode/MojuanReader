@@ -38,6 +38,7 @@ inline QString g_mode = QStringLiteral("paper");
 inline QColor g_accent = QColor(0x9a, 0x5f, 0x2f);
 inline int g_fontSize = 14;
 inline bool g_privacy = false;
+inline bool g_highContrast = false;
 
 inline QColor mix(const QColor &a, const QColor &b, double t)
 {
@@ -90,9 +91,7 @@ inline Palette palette()
         p.accentDeep = mix(p.accent, QColor(255, 250, 242), 0.14);
         p.accentSoft = mix(p.card, p.accent, 0.22);
         p.glassTint = withAlpha(p.paper, 165);
-        return p;
-    }
-    if (isSepiaMode()) {
+    } else if (isSepiaMode()) {
         p.paper = QColor(0xf0, 0xe8, 0xd8);
         p.card = QColor(0xfb, 0xf4, 0xe6);
         p.ink = QColor(0x29, 0x21, 0x18);
@@ -105,28 +104,64 @@ inline Palette palette()
         p.accentDeep = mix(accentIn, QColor(20, 14, 8), 0.12);
         p.accentSoft = mix(p.card, accentIn, 0.14);
         p.glassTint = withAlpha(p.paper, 165);
-        return p;
-    }
-    // paper（默认纸白）：保持原有色值不变
-    p.paper = QColor(0xf1, 0xef, 0xe8);
-    p.card = QColor(0xfb, 0xfa, 0xf6);
-    p.ink = QColor(0x1c, 0x1a, 0x15);
-    p.inkSoft = QColor(0x4a, 0x45, 0x3b);
-    p.muted = QColor(0x8c, 0x85, 0x78);
-    p.hairline = QColor(0xe1, 0xdc, 0xd0);
-    p.hairlineSoft = QColor(0xe9, 0xe5, 0xda);
-    p.wash = QColor(0xec, 0xe8, 0xdd);
-    const QColor defaultAccent(0x9a, 0x5f, 0x2f);
-    if (accentIn.name() == defaultAccent.name()) {
-        p.accent = defaultAccent;
-        p.accentDeep = QColor(0x86, 0x51, 0x27);
-        p.accentSoft = QColor(0xf0, 0xe4, 0xd5);
     } else {
-        p.accent = accentIn;
-        p.accentDeep = mix(accentIn, QColor(18, 12, 8), 0.14);
-        p.accentSoft = mix(p.card, accentIn, 0.14);
+        // paper（默认纸白）：保持原有色值不变
+        p.paper = QColor(0xf1, 0xef, 0xe8);
+        p.card = QColor(0xfb, 0xfa, 0xf6);
+        p.ink = QColor(0x1c, 0x1a, 0x15);
+        p.inkSoft = QColor(0x4a, 0x45, 0x3b);
+        p.muted = QColor(0x8c, 0x85, 0x78);
+        p.hairline = QColor(0xe1, 0xdc, 0xd0);
+        p.hairlineSoft = QColor(0xe9, 0xe5, 0xda);
+        p.wash = QColor(0xec, 0xe8, 0xdd);
+        const QColor defaultAccent(0x9a, 0x5f, 0x2f);
+        if (accentIn.name() == defaultAccent.name()) {
+            p.accent = defaultAccent;
+            p.accentDeep = QColor(0x86, 0x51, 0x27);
+            p.accentSoft = QColor(0xf0, 0xe4, 0xd5);
+        } else {
+            p.accent = accentIn;
+            p.accentDeep = mix(accentIn, QColor(18, 12, 8), 0.14);
+            p.accentSoft = mix(p.card, accentIn, 0.14);
+        }
+        p.glassTint = withAlpha(p.paper, 165);
     }
-    p.glassTint = withAlpha(p.paper, 165);
+
+    // 高对比度（无障碍）：白底纯黑字 / 黑底纯白字，边框与次要文字一起加深，强调色保持足够对比度
+    if (g_highContrast) {
+        if (isDarkMode()) {
+            p.paper = QColor(0, 0, 0);
+            p.card = QColor(0x0b, 0x0b, 0x0b);
+            p.ink = QColor(255, 255, 255);
+            p.inkSoft = QColor(0xf3, 0xf3, 0xf3);
+            p.muted = QColor(0xcf, 0xcf, 0xcf);
+            p.hairline = QColor(0xa8, 0xa8, 0xa8);
+            p.hairlineSoft = QColor(0x6e, 0x6e, 0x6e);
+            p.wash = QColor(0x22, 0x22, 0x22);
+            p.accent = mix(accentIn, QColor(255, 214, 160), 0.22);
+            p.accentDeep = mix(p.accent, QColor(255, 255, 255), 0.22);
+            p.accentSoft = QColor(0x2f, 0x28, 0x1d);
+            p.glassTint = withAlpha(p.paper, 240);
+        } else {
+            const bool sep = isSepiaMode();
+            p.paper = sep ? QColor(0xff, 0xfd, 0xf6) : QColor(255, 255, 255);
+            p.card = QColor(255, 255, 255);
+            p.ink = QColor(0, 0, 0);
+            p.inkSoft = QColor(0x14, 0x14, 0x14);
+            p.muted = QColor(0x30, 0x30, 0x30);
+            p.hairline = QColor(0x5a, 0x5a, 0x5a);
+            p.hairlineSoft = QColor(0x84, 0x84, 0x84);
+            p.wash = QColor(0xe4, 0xe4, 0xe4);
+            QColor a = p.accent;
+            int h = 0, s = 0, v = 0;
+            a.getHsv(&h, &s, &v);
+            a.setHsv(h, qBound(160, s, 255), qBound(35, v, 122));
+            p.accent = a;
+            p.accentDeep = mix(p.accent, QColor(0, 0, 0), 0.25);
+            p.accentSoft = mix(p.card, p.accent, 0.16);
+            p.glassTint = withAlpha(p.paper, 242);
+        }
+    }
     return p;
 }
 
@@ -143,16 +178,19 @@ inline QColor accentDeep()  { return palette().accentDeep; }
 inline QColor accentSoft()  { return palette().accentSoft; }
 inline QColor glassTint()   { return palette().glassTint; }
 
-inline void configure(const QString &mode, const QColor &accentColor, int uiFontSize, bool privacy = false)
+inline void configure(const QString &mode, const QColor &accentColor, int uiFontSize,
+                      bool privacy = false, bool highContrast = false)
 {
     g_mode = mode.trimmed().isEmpty() ? QStringLiteral("paper") : mode.trimmed();
     g_accent = accentColor.isValid() ? accentColor : QColor(0x9a, 0x5f, 0x2f);
     g_fontSize = std::max(10, std::min(28, uiFontSize));
     g_privacy = privacy;
+    g_highContrast = highContrast;
 }
 
 inline void setPrivacy(bool on) { g_privacy = on; }
 inline bool privacyEnabled() { return g_privacy; }
+inline bool highContrastEnabled() { return g_highContrast; }
 
 enum class ColorRole { Text, Background, Border };
 
@@ -207,9 +245,37 @@ inline QColor transformColor(const QColor &orig, ColorRole role, const Palette &
     const bool defaultAccent = g_accent.name() == QLatin1String("#9a5f2f");
 
     if (isAccentFamily(orig)) {
-        if (!dark && !sepia && defaultAccent)
+        if (!dark && !sepia && defaultAccent && !g_highContrast)
             return orig;
         return mapAccentColor(orig, p);
+    }
+
+    if (g_highContrast) {
+        // 归一到 0..1（orig.channel 是 0..255，不归一的话深色文字会被误判成亮色而变白）
+        const double lum = (0.299 * orig.red() + 0.587 * orig.green() + 0.114 * orig.blue()) / 255.0;
+        QColor out;
+        if (dark) {
+            if (role == ColorRole::Text)
+                out = QColor(255, 255, 255);
+            else if (role == ColorRole::Border)
+                out = lum >= 0.45 ? QColor(0xb0, 0xb0, 0xb0) : QColor(0x8c, 0x8c, 0x8c);
+            else
+                out = lum >= 0.86 ? QColor(0, 0, 0)
+                                  : (lum >= 0.68 ? QColor(0x1f, 0x1f, 0x1f)
+                                                 : (lum >= 0.42 ? QColor(0x26, 0x26, 0x26) : QColor(0x0d, 0x0d, 0x0d)));
+        } else {
+            if (role == ColorRole::Text)
+                out = lum >= 0.78 ? QColor(255, 255, 255)
+                                  : (lum >= 0.42 ? QColor(0x26, 0x26, 0x26) : QColor(0, 0, 0));
+            else if (role == ColorRole::Border)
+                out = lum >= 0.72 ? QColor(0x5a, 0x5a, 0x5a) : QColor(0x14, 0x14, 0x14);
+            else
+                out = lum >= 0.93 ? QColor(255, 255, 255)
+                                  : (lum >= 0.74 ? QColor(0xef, 0xef, 0xef)
+                                                 : (lum >= 0.46 ? QColor(0xc8, 0xc8, 0xc8) : QColor(0, 0, 0)));
+        }
+        out.setAlpha(orig.alpha());
+        return out;
     }
 
     float h = 0, s = 0, v = 0;
@@ -307,6 +373,7 @@ inline QString processQss(const QString &raw)
                 const int gg = rm.captured(2).toInt();
                 const int bb = rm.captured(3).toInt();
                 const double alpha = rm.captured(4).toDouble();
+                double outAlpha = alpha;
                 QColor base(rr, gg, bb);
                 if (isDarkMode()) {
                     const int lum = (rr + gg + bb) / 3;
@@ -316,12 +383,19 @@ inline QString processQss(const QString &raw)
                     } else {
                         base = transformColor(base, role, p);
                     }
+                } else if (g_highContrast) {
+                    if (alpha < 0.70) {
+                        base = QColor(0, 0, 0);
+                        outAlpha = std::max(alpha, 0.18);
+                    } else {
+                        base = transformColor(base, role, p);
+                    }
                 } else if (isSepiaMode()) {
                     base = transformColor(base, role, p);
                 }
                 rv += QStringLiteral("rgba(%1,%2,%3,%4)")
                           .arg(base.red()).arg(base.green()).arg(base.blue())
-                          .arg(rm.captured(4));
+                          .arg(outAlpha);
                 rLast = rm.capturedEnd();
             }
             rv += val.mid(rLast);

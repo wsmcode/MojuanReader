@@ -12,8 +12,11 @@
 #include <optional>
 
 class Database;
+class QBoxLayout;
+class QFrame;
 class QLabel;
 class QPushButton;
+class QResizeEvent;
 class QVBoxLayout;
 class QWidget;
 
@@ -40,6 +43,9 @@ public:
     // 顶部工具栏「继续阅读」用：打开筛选范围内最近读过的书的简介；没有记录返回 false
     bool openMostRecent();
 
+    // 第 21 步快捷键 Alt+W：把筛选范围内最近读过的书加入待读清单
+    bool addMostRecentToReadingList();
+
 public slots:
     void reload();
     void reloadKeepingScroll();
@@ -50,6 +56,9 @@ signals:
     void messageRequested(const QString &text);
     void contentChanged();
     void shelfRequested();
+
+protected:
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     struct ContinueEntry
@@ -90,6 +99,8 @@ private:
     void buildListsRow(const QList<ReadingListEntry> &list, const QString &listError,
                        const QList<HistoryItem> &history, const QString &historyError);
     void buildStatsSection(const StatsData &stats, const QString &error);
+    // 第 21 步响应式：阅读统计底部「时段分布 + 月报」在窄窗口时从左右两栏切为上下堆叠
+    void updateStatsResponsive();
 
     QWidget *makeErrorCard(const QString &title, const QString &hint, QWidget *parent) const;
 
@@ -101,4 +112,6 @@ private:
     QList<QPushButton *> m_filterChips;
     QWidget *m_bodyHost = nullptr;
     QVBoxLayout *m_bodyLayout = nullptr;
+    QBoxLayout *m_statsBottomRow = nullptr;   // 指向当前统计页底部两栏布局（重建页面时失效置空）
+    bool m_statsStacked = false;
 };

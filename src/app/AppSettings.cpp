@@ -15,6 +15,9 @@ const QString kUiFontSize = QStringLiteral("appearance/fontSize");
 const QString kStartupPage = QStringLiteral("startup/page");
 const QString kLastPage = QStringLiteral("ui/lastPage");
 const QString kBookDetailMode = QStringLiteral("ui/bookDetailMode");
+const QString kUiLanguage = QStringLiteral("ui/language");
+const QString kOnboardingDone = QStringLiteral("ui/onboardingDone");
+const QString kHighContrast = QStringLiteral("accessibility/highContrast");
 const QString kShelfDefaultSort = QStringLiteral("shelf/defaultSort");
 const QString kShelfDefaultView = QStringLiteral("shelf/defaultView");
 const QString kShelfSidebarCollapsed = QStringLiteral("shelf/sidebarCollapsed");
@@ -232,6 +235,44 @@ void AppSettings::setBookDetailMode(const QString &mode)
         setRawIfChanged(kBookDetailMode, clean);
     else
         setRawIfChanged(kBookDetailMode, QStringLiteral("page"));
+}
+
+QString AppSettings::uiLanguage() const
+{
+    const QString v = m_settings->value(kUiLanguage, QStringLiteral("zh-Hans")).toString().trimmed();
+    if (v == QLatin1String("zh-Hant") || v == QLatin1String("traditional") || v == QLatin1String("trad"))
+        return QStringLiteral("zh-Hant");
+    return QStringLiteral("zh-Hans");
+}
+
+void AppSettings::setUiLanguage(const QString &language)
+{
+    const QString clean = language.trimmed();
+    const QString v = (clean == QLatin1String("zh-Hant") || clean == QLatin1String("traditional")
+                       || clean == QLatin1String("trad"))
+            ? QStringLiteral("zh-Hant")
+            : QStringLiteral("zh-Hans");
+    setRawIfChanged(kUiLanguage, v);
+}
+
+bool AppSettings::onboardingDone() const
+{
+    return m_settings->value(kOnboardingDone, false).toBool();
+}
+
+void AppSettings::setOnboardingDone(bool done)
+{
+    setRawIfChanged(kOnboardingDone, done);
+}
+
+bool AppSettings::highContrast() const
+{
+    return m_settings->value(kHighContrast, false).toBool();
+}
+
+void AppSettings::setHighContrast(bool enabled)
+{
+    setRawIfChanged(kHighContrast, enabled);
 }
 
 // ---- 界面：书架默认视图 / 默认排序 ----

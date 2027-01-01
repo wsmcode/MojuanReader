@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QToolButton>
 #include <QVariantAnimation>
+#include "L10n.h"
 
 namespace {
 // Windows 10/11 自带的 Segoe MDL2 Assets 字体图标
@@ -145,9 +146,9 @@ TitleBar::TitleBar(const QString &title, QWidget *parent)
     lay->addWidget(m_title);
     lay->addStretch(1);
 
-    m_minBtn = createButton(kGlyphMinimize, QStringLiteral("BtnMin"), QStringLiteral("最小化"));
-    m_maxBtn = createButton(kGlyphMaximize, QStringLiteral("BtnMax"), QStringLiteral("最大化"));
-    m_closeBtn = createButton(kGlyphClose, QStringLiteral("BtnClose"), QStringLiteral("关闭"));
+    m_minBtn = createButton(kGlyphMinimize, QStringLiteral("BtnMin"), L10n::ui(QStringLiteral("最小化")));
+    m_maxBtn = createButton(kGlyphMaximize, QStringLiteral("BtnMax"), L10n::ui(QStringLiteral("最大化")));
+    m_closeBtn = createButton(kGlyphClose, QStringLiteral("BtnClose"), L10n::ui(QStringLiteral("关闭")));
 
     lay->addWidget(m_minBtn);
     lay->addWidget(m_maxBtn);
@@ -171,7 +172,7 @@ QToolButton *TitleBar::createButton(const QString &glyph, const QString &objectN
 void TitleBar::setMaximized(bool maximized)
 {
     m_maxBtn->setText(maximized ? kGlyphRestore : kGlyphMaximize);
-    m_maxBtn->setToolTip(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+    m_maxBtn->setToolTip(maximized ? L10n::ui(QStringLiteral("还原")) : L10n::ui(QStringLiteral("最大化")));
 }
 
 void TitleBar::setBackdrop(const QImage &backdrop)
