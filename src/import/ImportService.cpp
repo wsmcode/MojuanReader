@@ -1737,3 +1737,95 @@ bool ImportService::detachEpisode(qint64 bookId, qint64 fileId, qint64 *newBookI
         *message = QStringLiteral("已把分集「%1」移出为独立书籍《%2》").arg(epTitle, newTitle);
     return true;
 }
+
+bool ImportService::renameEpisode(qint64 bookId, qint64 fileId, const QString &title, QString *error) const
+{
+    const QString clean = title.trimmed();
+    if (clean.isEmpty()) {
+        setErr(error, QStringLiteral("分集名称不能为空"));
+        return false;
+    }
+    QSqlDatabase db = m_db.db();
+    if (!db.transaction()) {
+        setErr(error, QStringLiteral("修改分集名称失败：%1").arg(db.lastError().text()));
+        return false;
+    }
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("UPDATE chapters SET title = ? WHERE book_id = ? AND file_id = ?"));
+    q.addBindValue(clean);
+    q.addBindValue(bookId);
+    q.addBindValue(fileId);
+    if (!q.exec() || q.numRowsAffected() < 1) {
+        db.rollback();
+        setErr(error, QStringLiteral("修改分集名称失败：找不到这一集"));
+        return false;
+    }
+    q.prepare(QStringLiteral("UPDATE books SET updated_at = ? WHERE id = ?"));
+    q.addBindValue(QDateTime::currentSecsSinceEpoch());
+    q.addBindValue(bookId);
+    q.exec();
+    if (!db.commit()) {
+        db.rollback();
+        setErr(error, QStringLiteral("保存分集名称失败：%1").arg(db.lastError().text()));
+        return false;
+    }
+    return true;
+}
+
+bool ImportService::moveEpisode(qint64 bookId, qint64 fileId, int delta, QString *error) const
+{
+    if (delta == 0)
+        return true;
+    QList<BookFile> files = FileDao(m_db).listByBook(bookId);
+    if (files.size() <= 1) {
+        setErr(error, QStringLiteral("只有一集，无需调整顺序"));
+        return false;
+    }
+    int from = -1;
+    for (int i = 0; i < files.size(); ++i) {
+        if (files.at(i).id == fileId) {
+            from = i;
+            break;
+        }
+    }
+    if (from < 0) {
+        setErr(error, QStringLiteral("找不到这一集"));
+        return false;
+    }
+    const int to = qBound(0, from + delta, files.size() - 1);
+    if (to == from)
+        return true;
+    files.swapItemsAt(from, to);
+    QSqlDatabase db = m_db.db();
+    if (!db.transaction()) {
+        setErr(error, QStringLiteral("调整分集顺序失败：%1").arg(db.lastError().text()));
+        return false;
+    }
+    QSqlQuery q(db);
+    for (int i = 0; i < files.size(); ++i) {
+        q.prepare(QStringLiteral("UPDATE book_files SET sort_order = ? WHERE id = ? AND book_id = ?"));
+        q.addBindValue(i);
+        q.addBindValue(files.at(i).id);
+        q.addBindValue(bookId);
+        if (!q.exec()) {
+            db.rollback();
+            setErr(error, QStringLiteral("调整分集顺序失败：%1").arg(q.lastError().text()));
+            return false;
+        }
+        q.prepare(QStringLiteral("UPDATE chapters SET index_no = ? WHERE book_id = ? AND file_id = ?"));
+        q.addBindValue(i + 1);
+        q.addBindValue(bookId);
+        q.addBindValue(files.at(i).id);
+        q.exec();
+    }
+    q.prepare(QStringLiteral("UPDATE books SET updated_at = ? WHERE id = ?"));
+    q.addBindValue(QDateTime::currentSecsSinceEpoch());
+    q.addBindValue(bookId);
+    q.exec();
+    if (!db.commit()) {
+        db.rollback();
+        setErr(error, QStringLiteral("保存分集顺序失败：%1").arg(db.lastError().text()));
+        return false;
+    }
+    return true;
+}

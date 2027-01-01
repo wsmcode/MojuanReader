@@ -22,6 +22,105 @@
 #include <QCursor>
 #include <QDesktopServices>
 #include <QDateTime>
+namespace {
+
+// 从标题里识别集号（第 3 话 / Ch03 / Vol.2 / 末尾数字），用于合并时按集号排序
+int parseEpisodeNumToken(const QString &raw)
+{
+    if (raw.isEmpty())
+        return 0;
+    bool ok = false;
+    const int n = raw.toInt(&ok);
+    if (ok)
+        return n;
+    static const QString digits = QStringLiteral("零一二三四五六七八九");
+    int total = 0;
+    int current = 0;
+    for (const QChar &ch : raw) {
+        const int d = digits.indexOf(ch);
+        if (d >= 0) {
+            current = d;
+            continue;
+        }
+        if (ch == QChar(u'十')) {
+            total += (current == 0 ? 1 : current) * 10;
+            current = 0;
+        } else if (ch == QChar(u'百')) {
+            total += (current == 0 ? 1 : current) * 100;
+            current = 0;
+        } else if (ch == QChar(u'千')) {
+            total += (current == 0 ? 1 : current) * 1000;
+            current = 0;
+        } else if (ch == QChar(u'两')) {
+            current = 2;
+        }
+    }
+    return total + current;
+}
+
+int episodeNumberInTitle(const QString &title)
+{
+    static const QRegularExpression ch(QStringLiteral("(?i)\\b(?:ch|chapter|chap|ep|episode|vol|volume|part|book|no)\\.?\\s*[-_ ]?\\s*(\\d{1,4})\\b"));
+    QRegularExpressionMatch m = ch.match(title);
+    if (m.hasMatch())
+        return m.captured(1).toInt();
+    static const QRegularExpression zh(QStringLiteral("第\\s*([0-9零一二三四五六七八九十百千两]+)\\s*[话話章回集卷部册冊篇]"));
+    m = zh.match(title);
+    if (m.hasMatch())
+        return parseEpisodeNumToken(m.captured(1));
+    static const QRegularExpression tail(QStringLiteral("(?:^|[\\s._\\-])(\\d{1,4})\\s*$"));
+    m = tail.match(title.trimmed());
+    if (m.hasMatch())
+        return m.captured(1).toInt();
+    return 0;
+}
+
+// 去掉标题里的集号与语言标签，得到系列名候选
+QString baseTitleWithoutEpisode(const QString &title)
+{
+    QString s = title.trimmed();
+    static const QRegularExpression patterns[] = {
+        QRegularExpression(QStringLiteral("(?i)(?:^|[\\s._\\-]+)(?:ch|chapter|chap|ep|episode|vol|volume|part|book|no)\\.?\\s*[-_ ]?\\s*\\d{1,4}(?:\\.\\d+)?(?:[-_][a-z]{2,3})?(?=$|[\\s._\\-])")),
+        QRegularExpression(QStringLiteral("[\\s._\\-]*第\\s*[0-9零一二三四五六七八九十百千两]+\\s*[话話章回集卷部册冊篇]")),
+        QRegularExpression(QStringLiteral("(?i)[\\s._\\-]+(?:v|ver)\\.?\\d{1,4}$")),
+    };
+    for (const QRegularExpression &re : patterns)
+        s.remove(re);
+    static const QRegularExpression lang(QStringLiteral("(?i)[\\s._\\-]+(?:eng|english|jpn|jp|japanese|chs|cht|zh|cn|raw|scan|scans|digital|webrip|cbz)$"));
+    while (lang.match(s).hasMatch())
+        s.remove(lang);
+    s.replace(QRegularExpression(QStringLiteral("[\\s._\\-]+$")), QString());
+    s.replace(QRegularExpression(QStringLiteral("^[\\s._\\-]+")), QString());
+    return s.trimmed();
+}
+
+// 多个分集自动生成系列名：取去掉集号后的最长公共前缀；无信息时退回“合集”
+QString deriveMergedTitle(const QList<Book> &books)
+{
+    QStringList cleaned;
+    for (const Book &b : books) {
+        const QString base = baseTitleWithoutEpisode(b.title);
+        if (!base.isEmpty())
+            cleaned << base;
+    }
+    if (cleaned.isEmpty())
+        return QStringLiteral("合集");
+    QString common = cleaned.first();
+    for (int i = 1; i < cleaned.size(); ++i) {
+        const QString &other = cleaned.at(i);
+        int n = 0;
+        while (n < common.size() && n < other.size() && common.at(n) == other.at(n))
+            ++n;
+        common.truncate(n);
+    }
+    common.replace(QRegularExpression(QStringLiteral("[\\s._\\-]+$")), QString());
+    if (common.trimmed().size() < 2)
+        common = cleaned.first();
+    return common.trimmed();
+}
+
+} // namespace
+
 #include <QDialog>
 #include <QDir>
 #include <QEasingCurve>
@@ -38,6 +137,7 @@
 #include <QHash>
 #include <QInputDialog>
 #include <QPropertyAnimation>
+#include <QRegularExpression>
 #include <QShowEvent>
 #include <QLabel>
 #include <QMenu>
@@ -2029,10 +2129,24 @@ void ShelfPage::mergeSelectedEpisodes()
         emit messageRequested(QStringLiteral("至少勾选两本漫画才能合并为分集"));
         return;
     }
-    // 按导入先后（id）排，先导入的作为主书籍，其余依次追加为分集（与多数阅读器“先加的第 1 集”一致）
-    std::sort(books.begin(), books.end(), [](const Book &a, const Book &b) {
-        return a.id < b.id;
-    });
+    const QString mergedTitle = deriveMergedTitle(books);
+    // 标题里有集号就按集号排（第 1 话 … 第 10 话）；没有集号信息时保留导入先后，合并后可在简介页用「上移 / 下移」调整
+    int numberedCount = 0;
+    for (const Book &b : books) {
+        if (episodeNumberInTitle(b.title) > 0)
+            ++numberedCount;
+    }
+    if (numberedCount == books.size()) {
+        std::sort(books.begin(), books.end(), [](const Book &a, const Book &b) {
+            const int na = episodeNumberInTitle(a.title);
+            const int nb = episodeNumberInTitle(b.title);
+            return na != nb ? na < nb : a.id < b.id;
+        });
+    } else {
+        std::sort(books.begin(), books.end(), [](const Book &a, const Book &b) {
+            return a.id < b.id;
+        });
+    }
     const Book target = books.first();
     const QList<BookFile> targetFiles = FileDao(*m_database).listByBook(target.id);
     const QList<Chapter> targetChapters = ChapterDao(*m_database).listByBook(target.id);
@@ -2128,10 +2242,15 @@ void ShelfPage::mergeSelectedEpisodes()
             return;
         }
     }
-    q.prepare(QStringLiteral("UPDATE books SET updated_at = ? WHERE id = ?"));
+    q.prepare(QStringLiteral("UPDATE books SET title = ?, updated_at = ? WHERE id = ?"));
+    q.addBindValue(mergedTitle);
     q.addBindValue(QDateTime::currentSecsSinceEpoch());
     q.addBindValue(target.id);
-    q.exec();
+    if (!q.exec()) {
+        db.rollback();
+        emit messageRequested(QStringLiteral("保存合并结果失败：%1").arg(q.lastError().text()));
+        return;
+    }
     if (!db.commit()) {
         db.rollback();
         emit messageRequested(QStringLiteral("保存合并结果失败：%1").arg(db.lastError().text()));
@@ -2147,8 +2266,8 @@ void ShelfPage::mergeSelectedEpisodes()
     }
     setBatchMode(false);
     reload();
-    emit messageRequested(QStringLiteral("已合并为《%1》的分集（共 %2 集）")
-                              .arg(target.title).arg(FileDao(*m_database).listByBook(target.id).size()));
+    emit messageRequested(QStringLiteral("已合并为《%1》的分集（共 %2 集），可在简介页改名或调整顺序")
+                              .arg(mergedTitle).arg(FileDao(*m_database).listByBook(target.id).size()));
 }
 
 void ShelfPage::convertSelectedTitles(bool toTraditional)

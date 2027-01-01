@@ -136,6 +136,10 @@ public:
     // 把某一集从当前漫画中移出为独立的漫画（保留文件、标题与自动封面，不丢内容）
     bool detachEpisode(qint64 bookId, qint64 fileId, qint64 *newBookIdOut = nullptr,
                        QString *message = nullptr, QString *error = nullptr) const;
+    // 修改某一集的显示名（阅读窗口底部与简介页分集列表都会更新）
+    bool renameEpisode(qint64 bookId, qint64 fileId, const QString &title, QString *error = nullptr) const;
+    // 调整分集顺序：delta = -1 上移一集，+1 下移一集
+    bool moveEpisode(qint64 bookId, qint64 fileId, int delta, QString *error = nullptr) const;
 
 private:
     ImportResult importOneCore(const QString &path) const;

@@ -564,6 +564,34 @@ QLabel#EpisodeTitle {
     background: transparent;
 }
 QLabel#EpisodeMeta { color: #8c8578; font-size: 11px; background: transparent; }
+QPushButton#EpisodeActionBtn {
+    border: none;
+    background: transparent;
+    color: #7a6e5e;
+    font-size: 12px;
+    padding: 3px 7px;
+    border-radius: 5px;
+}
+QPushButton#EpisodeActionBtn:hover { background: #ece5d8; color: #5c4a36; }
+QPushButton#EpisodeActionBtn:disabled { color: #c7bfb0; }
+QPushButton#PrimarySmallBtn {
+    border: none;
+    background: #9a5f2f;
+    color: #fbfaf6;
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 5px;
+}
+QPushButton#PrimarySmallBtn:hover { background: #865127; }
+QLineEdit#EpisodeEdit {
+    background: #fbfaf6;
+    border: 1px solid #cfc5b4;
+    border-radius: 6px;
+    padding: 2px 8px;
+    color: #241f18;
+    font-size: 13px;
+}
+QLineEdit#EpisodeEdit:focus { border: 1px solid #9a5f2f; }
 QPushButton#PrimaryBtn:disabled { background: #d8cdbf; color: #fbfaf6; }
 
 QToolButton#StarBtn {
