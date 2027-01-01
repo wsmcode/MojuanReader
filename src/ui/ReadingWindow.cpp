@@ -198,9 +198,6 @@ bool ReadingWindow::loadBook(qint64 bookId, QString *error)
     const std::optional<Book> book = BookDao(*m_database).findById(bookId);
     if (!book)
         return fail(QStringLiteral("找不到这本书（可能已被移出书库）"));
-    if (book->sourceMismatch)
-        return fail(QStringLiteral("《%1》已被标记为「文件与元数据不符」，已暂停阅读。请回到简介页重新选择文件，或点「仍使用这个文件」确认")
-                    .arg(book->title));
 
     const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
     std::optional<BookFile> readable;

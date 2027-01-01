@@ -606,7 +606,7 @@ SourceRelinkResult ImportService::relocateBookSource(qint64 bookId, qint64 fileI
     return applyRelink(bookId, *book, *target, clean, true);
 }
 
-SourceRelinkResult ImportService::acceptMismatchedSource(qint64 bookId) const
+SourceRelinkResult ImportService::ignoreMismatchedSource(qint64 bookId) const
 {
     SourceRelinkResult r;
     if (!m_db.isOpen()) {
@@ -618,29 +618,29 @@ SourceRelinkResult ImportService::acceptMismatchedSource(qint64 bookId) const
         r.error = QStringLiteral("找不到这本书（可能已被移出书库）");
         return r;
     }
-    if (!book->sourceMismatch || book->sourceMismatchPath.trimmed().isEmpty()) {
-        r.error = QStringLiteral("这本书当前没有被标记为文件与元数据不符");
+    if (book->sourceMismatch <= 0) {
+        r.error = QStringLiteral("这本书当前没有文件与元数据不符的标记");
         return r;
     }
-    const QList<BookFile> files = FileDao(m_db).listByBook(bookId);
-    if (files.isEmpty()) {
-        r.error = QStringLiteral("这本书没有文件记录，无法确认使用该文件");
+    if (book->sourceMismatch >= 2) {
+        r.mismatch = true;
+        r.mismatchLevel = 2;
+        r.error = QStringLiteral("书名对不上属于严重不符，这个标记不能忽略；请重新检测或重新选择位置");
         return r;
     }
-    const QString path = QDir::cleanPath(QFileInfo(book->sourceMismatchPath).absoluteFilePath());
-    r.path = path;
-    r.relocated = QDir::cleanPath(files.first().path) != path;
-    if (!QFileInfo::exists(path)) {
-        r.missing = true;
-        r.error = QStringLiteral("被标记的文件已经不在原来的候选位置，请重新选择存储位置");
+    QString error;
+    if (!BookDao(m_db).setSourceMismatch(bookId, 0, QString(), QString(), QString(), &error)) {
+        r.error = QStringLiteral("清除标记失败：%1").arg(error);
         return r;
     }
-    return applyRelink(bookId, *book, files.first(), path, r.relocated, true);
+    r.ok = true;
+    r.changed = true;
+    r.message = QStringLiteral("已忽略元数据不符标记（文件、元数据与阅读进度保持不变）");
+    return r;
 }
 
 SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, BookFile file,
-                                              const QString &path, bool locationChanged,
-                                              bool acceptMismatch) const
+                                              const QString &path, bool locationChanged) const
 {
     SourceRelinkResult r;
     r.path = path;
@@ -652,23 +652,20 @@ SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, B
         return r;
     }
 
-    // 同一个文件内容已经属于另一本书：拒绝重复关联，避免两本书共用一个文件后互相影响
+    // 同一份内容已经属于另一本书：只作为「元数据不符」标记（可忽略），不拒绝关联
+    QString duplicateTitle;
+    qint64 duplicateBookId = 0;
     const QList<BookFile> sameMd5 = FileDao(m_db).findByMd5(src.md5);
     for (const BookFile &other : sameMd5) {
         if (other.bookId == bookId)
             continue;
-        const std::optional<Book> otherBook = BookDao(m_db).findById(other.bookId);
-        r.error = otherBook
-                ? QStringLiteral("这个文件已经关联到书库里的《%1》（条目 #%2），不能重复关联")
-                      .arg(otherBook->title).arg(other.bookId)
-                : QStringLiteral("这个文件已经关联到书库里的另一本书（条目 #%1）").arg(other.bookId);
-        return r;
+        duplicateBookId = other.bookId;
+        if (const std::optional<Book> otherBook = BookDao(m_db).findById(other.bookId))
+            duplicateTitle = otherBook->title;
+        break;
     }
 
-    // 文件内容变了（MD5 与记录不同）时，先核对文件名解析出的标题是否对得上本书元数据：
-    // 对不上说明很可能是用户放错了文件 —— 不覆盖原记录，而是给这本书打上“文件不符”标记并暂停阅读。
-    // 同内容移动 / 改名（MD5 相同）不受影响；仅页数、画质变化但标题对得上也照常对接。
-    const bool contentChanged = !file.md5.isEmpty() && src.md5 != file.md5;
+    // 候选文件只提供文件名解析出的标题；与本书书名 / 原名都对不上属于严重不符（不可忽略）
     const QString stem = MetadataTools::rawStemFromPath(path, src.kind == FileKind::Folder);
     const MetadataTools::FilenameInfo parsedName = MetadataTools::parseFilenameStem(stem);
     const QString candidateTitle = parsedName.title.trimmed().isEmpty()
@@ -688,18 +685,34 @@ SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, B
     const bool titleMatches = !candNorm.isEmpty()
             && (candNorm == bookNorm || (!originalNorm.isEmpty() && candNorm == originalNorm));
 
-    if (contentChanged && !titleMatches && !acceptMismatch) {
-        BookDao(m_db).setSourceMismatch(bookId, true, path, candidateTitle, nullptr);
-        r.mismatch = true;
-        r.changed = true;
-        r.candidateTitle = candidateTitle;
-        r.error = QStringLiteral("候选文件《%1》与这本书的元数据《%2》对不上，已标记这本书并暂停阅读，原文件记录未改动")
-                .arg(candidateTitle, book.title);
-        r.message = r.error;
-        return r;
+    const QList<Chapter> oldChapters = ChapterDao(m_db).listByBook(bookId);
+    int oldUnitCount = 0;
+    if (!oldChapters.isEmpty())
+        oldUnitCount = book.type == BookType::Novel ? oldChapters.size() : oldChapters.first().wordCount;
+    const bool unitsChanged = oldUnitCount > 0 && src.unitCount != oldUnitCount;
+
+    // 分级：2 = 书名不符（不可忽略）；1 = 页数 / 章节数不同或与另一本书内容相同（可忽略）
+    int mismatchLevel = 0;
+    QStringList reasons;
+    if (!titleMatches) {
+        mismatchLevel = 2;
+        reasons << QStringLiteral("文件名标题《%1》与本书书名《%2》不一致").arg(candidateTitle, book.title);
+    }
+    if (unitsChanged) {
+        mismatchLevel = qMax(mismatchLevel, 1);
+        if (book.type == BookType::Comic) {
+            reasons << QStringLiteral("页数与记录不一致：原 %1 页，当前 %2 页").arg(oldUnitCount).arg(src.unitCount);
+        } else {
+            reasons << QStringLiteral("章节数与记录不一致：原 %1 章，当前 %2 章").arg(oldUnitCount).arg(src.unitCount);
+        }
+    }
+    if (duplicateBookId > 0) {
+        mismatchLevel = qMax(mismatchLevel, 1);
+        reasons << (duplicateTitle.isEmpty()
+                    ? QStringLiteral("同一文件内容已关联到另一本书（条目 #%1）").arg(duplicateBookId)
+                    : QStringLiteral("同一文件内容已关联到《%1》").arg(duplicateTitle));
     }
 
-    const QList<Chapter> oldChapters = ChapterDao(m_db).listByBook(bookId);
     QList<Chapter> newChapters;
     if (book.type == BookType::Comic) {
         Chapter c;
@@ -722,9 +735,6 @@ SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, B
         }
     }
 
-    int oldUnitCount = 0;
-    if (!oldChapters.isEmpty())
-        oldUnitCount = book.type == BookType::Novel ? oldChapters.size() : oldChapters.first().wordCount;
     bool chaptersChanged = oldChapters.size() != newChapters.size();
     if (!chaptersChanged) {
         for (int i = 0; i < newChapters.size(); ++i) {
@@ -820,20 +830,31 @@ SourceRelinkResult ImportService::applyRelink(qint64 bookId, const Book &book, B
         }
     }
 
-    BookDao(m_db).setSourceMismatch(bookId, false, QString(), QString(), nullptr);
+    const QString detail = reasons.join(QStringLiteral("；"));
+    BookDao(m_db).setSourceMismatch(bookId, mismatchLevel, path, candidateTitle, detail, nullptr);
     r.ok = true;
-    r.changed = changed;
+    r.changed = changed || mismatchLevel > 0 || book.sourceMismatch != mismatchLevel;
     r.unitCount = src.unitCount;
-    if (acceptMismatch && book.sourceMismatch)
-        r.message = QStringLiteral("已确认使用这个文件并清除不符标记，阅读已恢复（书名、封面和简介保持不变）");
-    else if (locationChanged && changed)
+    r.candidateTitle = candidateTitle;
+    r.mismatch = mismatchLevel > 0;
+    r.mismatchLevel = mismatchLevel;
+    r.mismatchDetail = detail;
+    if (mismatchLevel >= 2) {
+        r.message = QStringLiteral("文件已关联，但%1。已标记为「书名不符」（不可忽略，仅作提醒，不影响阅读）；"
+                                   "如果只是文件名不同，可改成与书名一致后点「重新检测」，或点「重新选择位置…」")
+                .arg(detail);
+    } else if (mismatchLevel == 1) {
+        r.message = QStringLiteral("文件已关联，但%1。已标记为「元数据不符」，可在简介页忽略标记（不影响阅读）")
+                .arg(detail);
+    } else if (locationChanged && changed) {
         r.message = QStringLiteral("已重新关联到新位置，并按当前文件更新了页数 / 章节（书名、封面和简介保持不变）");
-    else if (locationChanged)
+    } else if (locationChanged) {
         r.message = QStringLiteral("已重新关联到新位置，文件内容与书库记录一致");
-    else if (changed)
+    } else if (changed) {
         r.message = QStringLiteral("已在原位置重新检测到文件；内容与之前不同，已按当前文件更新页数 / 章节（书名、封面和简介保持不变）");
-    else
+    } else {
         r.message = QStringLiteral("文件仍在原位置，内容与书库记录一致");
+    }
     return r;
 }
 

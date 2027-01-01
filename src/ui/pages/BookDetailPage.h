@@ -72,7 +72,7 @@ private:
     void refreshMissingBanner();            // 文件丢失提示条：丢失原因、原存储位置与恢复按钮
     void recheckSourceFile();               // 「重新检测」：文件还在原位置（或换盘符后）时刷新记录
     void changeSourceLocation();            // 「更改存储位置…」：文件移动到新位置 / 改名后重新关联
-    void acceptMismatchedSource();          // 「仍使用这个文件」：确认候选文件没放错，清除不符标记并关联
+    void ignoreMismatchedSource();          // 「忽略标记」：仅元数据不符可忽略；书名不符不可忽略
     void refreshMetadataFromStore();        // F5：从书库重新读取本页元数据（保留滚动位置）
     void enterEditMode();
     void leaveEditMode();
@@ -142,7 +142,7 @@ private:
     QLabel *m_missingPath = nullptr;
     QLabel *m_missingHint = nullptr;
     QPushButton *m_recheckBtn = nullptr;
-    QPushButton *m_acceptMismatchBtn = nullptr;
+    QPushButton *m_ignoreMismatchBtn = nullptr;
     QPushButton *m_changeSourceBtn = nullptr;
     bool m_sourceMissing = false;
     bool m_sourceMismatch = false;

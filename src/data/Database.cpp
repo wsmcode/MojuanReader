@@ -271,6 +271,36 @@ bool Database::migrate(QString *error)
             return false;
         }
     }
+    // 迁移 4 -> 5：文件不符标记分级（1 可忽略的元数据不符 / 2 不可忽略的书名不符）与具体说明
+    if (version < 5) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV5();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v5 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 5"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(d.lastError().text()));
+            d.rollback();
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -493,5 +523,15 @@ QStringList Database::migrationV4()
         )SQL"),
         QStringLiteral("CREATE INDEX idx_book_aliases_book ON book_aliases(book_id)"),
         QStringLiteral("CREATE INDEX idx_book_aliases_alias ON book_aliases(alias)"),
+    };
+}
+
+QStringList Database::migrationV5()
+{
+    // v5：source_mismatch 从布尔改为分级（0 无 / 1 可忽略的元数据不符 / 2 不可忽略的书名不符）
+    // 旧版的 1 都是「书名对不上」，升级后统一改为 2（不可忽略）；新增说明列保存具体不符项
+    return {
+        QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch_detail TEXT NOT NULL DEFAULT ''"),
+        QStringLiteral("UPDATE books SET source_mismatch = 2 WHERE source_mismatch = 1"),
     };
 }

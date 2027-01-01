@@ -25,9 +25,10 @@ Book readBook(const QSqlRecord &rec)
     b.publishedOn = rec.value(QStringLiteral("published_on")).toString();
     b.sourceKey = rec.value(QStringLiteral("source_key")).toString();
     b.favoriteLevel = rec.value(QStringLiteral("favorite_level")).toInt();
-    b.sourceMismatch = rec.value(QStringLiteral("source_mismatch")).toInt() != 0;
+    b.sourceMismatch = rec.value(QStringLiteral("source_mismatch")).toInt();
     b.sourceMismatchPath = rec.value(QStringLiteral("source_mismatch_path")).toString();
     b.sourceMismatchNote = rec.value(QStringLiteral("source_mismatch_note")).toString();
+    b.sourceMismatchDetail = rec.value(QStringLiteral("source_mismatch_detail")).toString();
     b.createdAt = rec.value(QStringLiteral("created_at")).toLongLong();
     b.updatedAt = rec.value(QStringLiteral("updated_at")).toLongLong();
     return b;
@@ -179,7 +180,7 @@ bool BookDao::update(const Book &book, QString *error)
         "UPDATE books SET type = ?, title = ?, original_title = ?, author = ?, description = ?, "
         "                 cover_path = ?, published_on = ?, source_key = ?, favorite_level = ?, "
         "                 source_mismatch = ?, source_mismatch_path = ?, source_mismatch_note = ?, "
-        "                 updated_at = ? "
+        "                 source_mismatch_detail = ?, updated_at = ? "
         "WHERE id = ?"));
     q.addBindValue(toDbString(book.type));
     q.addBindValue(DaoUtil::text(book.title.trimmed()));
@@ -190,9 +191,10 @@ bool BookDao::update(const Book &book, QString *error)
     q.addBindValue(DaoUtil::text(book.publishedOn));
     q.addBindValue(book.sourceKey.isEmpty() ? QStringLiteral("local") : DaoUtil::text(book.sourceKey));
     q.addBindValue(book.favoriteLevel);
-    q.addBindValue(book.sourceMismatch ? 1 : 0);
+    q.addBindValue(qBound(0, book.sourceMismatch, 2));
     q.addBindValue(DaoUtil::text(book.sourceMismatchPath));
     q.addBindValue(DaoUtil::text(book.sourceMismatchNote));
+    q.addBindValue(DaoUtil::text(book.sourceMismatchDetail));
     q.addBindValue(DaoUtil::now());
     q.addBindValue(book.id);
     if (!q.exec()) {
@@ -203,20 +205,23 @@ bool BookDao::update(const Book &book, QString *error)
     return q.numRowsAffected() > 0;
 }
 
-bool BookDao::setSourceMismatch(qint64 id, bool mismatch, const QString &path,
-                                const QString &note, QString *error)
+bool BookDao::setSourceMismatch(qint64 id, int level, const QString &path,
+                                const QString &note, const QString &detail, QString *error)
 {
     if (id <= 0) {
         DaoUtil::setError(error, QStringLiteral("无效的条目 id"));
         return false;
     }
+    const int clamped = qBound(0, level, 2);
+    const bool marked = clamped > 0;
     QSqlQuery q(m_db.db());
     q.prepare(QStringLiteral(
-        "UPDATE books SET source_mismatch = ?, source_mismatch_path = ?, source_mismatch_note = ? "
-        "WHERE id = ?"));
-    q.addBindValue(mismatch ? 1 : 0);
-    q.addBindValue(DaoUtil::text(mismatch ? path : QString()));
-    q.addBindValue(DaoUtil::text(mismatch ? note : QString()));
+        "UPDATE books SET source_mismatch = ?, source_mismatch_path = ?, source_mismatch_note = ?, "
+        "                 source_mismatch_detail = ? WHERE id = ?"));
+    q.addBindValue(clamped);
+    q.addBindValue(DaoUtil::text(marked ? path : QString()));
+    q.addBindValue(DaoUtil::text(marked ? note : QString()));
+    q.addBindValue(DaoUtil::text(marked ? detail : QString()));
     q.addBindValue(id);
     if (!q.exec()) {
         DaoUtil::setError(error, q);

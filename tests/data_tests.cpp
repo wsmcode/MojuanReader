@@ -116,7 +116,7 @@ void DataTests::migrationCreatesSchema()
         "meta", "books", "book_files", "chapters", "reading_progress", "reading_history",
         "reading_list", "tags", "book_tags", "collections", "collection_books",
         "favorite_folders", "favorite_books", "categories", "book_categories",
-        "book_comic_modes",
+        "book_comic_modes", "book_aliases",
     };
     for (const QString &table : expected) {
         const int n = scalarInt(db, QStringLiteral(

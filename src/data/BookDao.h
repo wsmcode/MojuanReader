@@ -26,9 +26,10 @@ public:
     bool update(const Book &book, QString *error = nullptr);
     bool remove(qint64 id, QString *error = nullptr);
     std::optional<Book> findById(qint64 id, QString *error = nullptr) const;
-    // 文件与元数据不符标记：mismatch=true 时记录候选位置与候选标题；false 时清空
-    bool setSourceMismatch(qint64 id, bool mismatch, const QString &path = QString(),
-                           const QString &note = QString(), QString *error = nullptr);
+    // 文件与元数据不符标记：level 0 清空；1 元数据不符（可忽略）；2 书名不符（不可忽略）
+    bool setSourceMismatch(qint64 id, int level, const QString &path = QString(),
+                           const QString &note = QString(), const QString &detail = QString(),
+                           QString *error = nullptr);
     // 别名：按顺序返回；setAliases 去空去重后整体替换（用于搜索时书名 / 别名双向匹配）
     QStringList aliasesFor(qint64 bookId, QString *error = nullptr) const;
     bool setAliases(qint64 bookId, const QStringList &aliases, QString *error = nullptr);

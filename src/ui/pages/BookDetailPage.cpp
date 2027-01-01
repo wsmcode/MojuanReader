@@ -191,14 +191,14 @@ void BookDetailPage::buildUi()
     m_recheckBtn->setToolTip(QStringLiteral("移动硬盘 / U 盘重新接入后点这里，检查原存储位置并刷新文件记录"));
     connect(m_recheckBtn, &QPushButton::clicked, this, &BookDetailPage::recheckSourceFile);
     missingHead->addWidget(m_recheckBtn);
-    m_acceptMismatchBtn = new QPushButton(QStringLiteral("仍使用这个文件"), m_missingCard);
-    m_acceptMismatchBtn->setObjectName(QStringLiteral("GhostBtn"));
-    m_acceptMismatchBtn->setCursor(Qt::PointingHandCursor);
-    m_acceptMismatchBtn->setFocusPolicy(Qt::NoFocus);
-    m_acceptMismatchBtn->setFixedHeight(30);
-    m_acceptMismatchBtn->setToolTip(QStringLiteral("确认没有放错文件（例如手动改过书名或文件名不同），清除标记并恢复阅读"));
-    connect(m_acceptMismatchBtn, &QPushButton::clicked, this, &BookDetailPage::acceptMismatchedSource);
-    missingHead->addWidget(m_acceptMismatchBtn);
+    m_ignoreMismatchBtn = new QPushButton(QStringLiteral("忽略标记"), m_missingCard);
+    m_ignoreMismatchBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_ignoreMismatchBtn->setCursor(Qt::PointingHandCursor);
+    m_ignoreMismatchBtn->setFocusPolicy(Qt::NoFocus);
+    m_ignoreMismatchBtn->setFixedHeight(30);
+    m_ignoreMismatchBtn->setToolTip(QStringLiteral("确认这个文件没问题，忽略「元数据不符」提醒（仅页数 / 章节数或重复关联不符时可忽略）"));
+    connect(m_ignoreMismatchBtn, &QPushButton::clicked, this, &BookDetailPage::ignoreMismatchedSource);
+    missingHead->addWidget(m_ignoreMismatchBtn);
     m_changeSourceBtn = new QPushButton(QStringLiteral("更改存储位置…"), m_missingCard);
     m_changeSourceBtn->setObjectName(QStringLiteral("GhostBtn"));
     m_changeSourceBtn->setCursor(Qt::PointingHandCursor);
@@ -1052,12 +1052,19 @@ void BookDetailPage::refreshMissingBanner()
         }
     }
 
-    const bool mismatch = m_book && m_book->sourceMismatch;
-    const bool missing = !mismatch && !m_files.isEmpty() && !sourceFileAvailable();
+    const int mismatchLevel = m_book ? m_book->sourceMismatch : 0;
+    const bool mismatch = mismatchLevel > 0;
+    const bool missing = !m_files.isEmpty() && !sourceFileAvailable();
     m_sourceMismatch = mismatch;
     m_sourceMissing = missing;
     m_missingCard->setVisible(mismatch || missing);
-    const QString state = mismatch ? QStringLiteral("mismatch") : (missing ? QStringLiteral("missing") : QString());
+    QString state = QString();
+    if (missing)
+        state = QStringLiteral("missing");           // 文件本身不在（无法阅读）优先展示丢失
+    else if (mismatchLevel >= 2)
+        state = QStringLiteral("mismatch");
+    else if (mismatchLevel == 1)
+        state = QStringLiteral("mismatch-meta");
     if (m_missingCard->property("state").toString() != state) {
         m_missingCard->setProperty("state", state);
         m_missingCard->style()->unpolish(m_missingCard);
@@ -1065,31 +1072,7 @@ void BookDetailPage::refreshMissingBanner()
         m_missingCard->update();
     }
 
-    if (mismatch) {
-        const QString candPath = m_book->sourceMismatchPath.trimmed().isEmpty()
-                ? (m_files.isEmpty() ? QString() : m_files.first().path)
-                : m_book->sourceMismatchPath;
-        const QString native = candPath.trimmed().isEmpty()
-                ? QStringLiteral("（没有记录候选位置）")
-                : QDir::toNativeSeparators(candPath);
-        m_missingTitle->setText(QStringLiteral("文件与元数据不符 · 已标记"));
-        m_missingPath->setText(QStringLiteral("候选文件位置：%1").arg(native));
-        m_missingPath->setToolTip(native);
-        const QString candTitle = m_book->sourceMismatchNote.trimmed().isEmpty()
-                ? QStringLiteral("未知") : m_book->sourceMismatchNote.trimmed();
-        m_missingHint->setText(QStringLiteral(
-            "这个位置的文件是《%1》，和本书元数据《%2》对不上，已标记这本书并暂停阅读，防止放错文件。\n"
-            "请点「重新选择位置…」选择正确的文件；如果确认它就是这本书（例如手动改过书名或文件名不同），点「仍使用这个文件」。")
-            .arg(candTitle, m_book->title));
-        m_recheckBtn->hide();
-        m_acceptMismatchBtn->show();
-        m_changeSourceBtn->setText(QStringLiteral("重新选择位置…"));
-        const bool candExists = !candPath.trimmed().isEmpty() && QFileInfo::exists(candPath);
-        m_acceptMismatchBtn->setEnabled(candExists);
-        m_acceptMismatchBtn->setToolTip(candExists
-                ? QStringLiteral("确认没有放错文件（例如手动改过书名或文件名不同），清除标记并恢复阅读")
-                : QStringLiteral("候选文件已不在该位置，请点「重新选择位置…」重新选择"));
-    } else if (missing) {
+    if (missing) {
         const BookFile *bad = &m_files.first();
         int missingCount = 0;
         for (const BookFile &file : m_files) {
@@ -1111,22 +1094,54 @@ void BookDetailPage::refreshMissingBanner()
         m_missingHint->setText(QStringLiteral(
             "可能是移动硬盘 / U 盘没有接入，或者文件被移动、改名了。重新接入原存储位置后点「重新检测」；"
             "如果文件换了位置，点「更改存储位置…」指向它现在所在的地方。\n"
-            "重新关联只更新文件记录，不改书名、简介、封面和书签；如果原位置的文件和元数据对不上，会先标记这本书并暂停阅读，防止放错文件。"));
+            "重新关联只更新文件记录，不改书名、简介、封面和书签；如果原位置的文件和元数据对不上，会标记这本书提醒你，但不会拦截阅读。"));
         m_recheckBtn->show();
-        m_acceptMismatchBtn->hide();
+        m_ignoreMismatchBtn->hide();
         m_changeSourceBtn->setText(QStringLiteral("更改存储位置…"));
+    } else if (mismatch) {
+        const QString filePath = m_book->sourceMismatchPath.trimmed().isEmpty()
+                ? (m_files.isEmpty() ? QString() : m_files.first().path)
+                : m_book->sourceMismatchPath;
+        const QString native = filePath.trimmed().isEmpty()
+                ? QStringLiteral("（没有记录文件位置）")
+                : QDir::toNativeSeparators(filePath);
+        const QString detail = m_book->sourceMismatchDetail.trimmed().isEmpty()
+                ? QStringLiteral("文件与元数据不一致") : m_book->sourceMismatchDetail.trimmed();
+        m_missingPath->setText(QStringLiteral("文件位置：%1").arg(native));
+        m_missingPath->setToolTip(native);
+        if (mismatchLevel >= 2) {
+            m_missingTitle->setText(QStringLiteral("书名不符 · 已标记（不可忽略）"));
+            m_missingHint->setText(QStringLiteral(
+                "%1。\n标记只作提醒，不影响阅读；书名不符属于严重不符，这个标记不能忽略。"
+                "如果只是文件名不同，可把文件 / 文件夹改成与书名一致后点「重新检测」，或点「重新选择位置…」改选正确文件。")
+                .arg(detail));
+            m_recheckBtn->show();
+            m_ignoreMismatchBtn->hide();
+            m_changeSourceBtn->setText(QStringLiteral("重新选择位置…"));
+        } else {
+            m_missingTitle->setText(QStringLiteral("元数据不符 · 可忽略"));
+            m_missingHint->setText(QStringLiteral(
+                "%1。\n标记只作提醒，不影响阅读；确认这个文件没问题，可以点「忽略标记」去掉，或点「重新选择位置…」改选别的文件。")
+                .arg(detail));
+            m_recheckBtn->hide();
+            m_ignoreMismatchBtn->show();
+            m_ignoreMismatchBtn->setEnabled(true);
+            m_changeSourceBtn->setText(QStringLiteral("重新选择位置…"));
+        }
+    } else {
+        m_ignoreMismatchBtn->hide();
     }
 
-    const bool blocked = mismatch || missing;
+    // 只有文件丢失才禁用阅读 / 打开位置；文件不符标记只提醒，不拦截
     if (m_readBtn) {
-        m_readBtn->setEnabled(!blocked);
-        m_readBtn->setToolTip(mismatch ? QStringLiteral("文件与元数据不符，已暂停阅读，请先重新选择文件或确认使用该文件")
-                                       : (missing ? QStringLiteral("文件丢失，请先重新检测或更改存储位置") : QString()));
+        m_readBtn->setEnabled(!missing);
+        m_readBtn->setToolTip(missing ? QStringLiteral("文件丢失，请先重新检测或更改存储位置")
+                                      : (mismatch ? QStringLiteral("文件已标记与元数据不符，仅作提醒，仍可阅读") : QString()));
     }
     if (m_revealBtn) {
-        m_revealBtn->setEnabled(!blocked);
-        m_revealBtn->setToolTip(mismatch ? QStringLiteral("候选文件与元数据不符，已暂停打开")
-                                         : (missing ? QStringLiteral("文件丢失，原存储位置当前无法访问") : QString()));
+        m_revealBtn->setEnabled(!missing);
+        m_revealBtn->setToolTip(missing ? QStringLiteral("文件丢失，原存储位置当前无法访问")
+                                        : (mismatch ? QStringLiteral("文件已标记与元数据不符，仅作提醒，仍可打开文件夹") : QString()));
     }
 }
 
@@ -1218,7 +1233,7 @@ void BookDetailPage::changeSourceLocation()
     }
 }
 
-void BookDetailPage::acceptMismatchedSource()
+void BookDetailPage::ignoreMismatchedSource()
 {
     if (!m_database || !m_database->isOpen() || m_bookId <= 0)
         return;
@@ -1226,7 +1241,7 @@ void BookDetailPage::acceptMismatchedSource()
     if (root.isEmpty())
         root = LibraryPaths::defaultRoot();
     ImportService service(*m_database, root, ImportOptions());
-    const SourceRelinkResult r = service.acceptMismatchedSource(m_bookId);
+    const SourceRelinkResult r = service.ignoreMismatchedSource(m_bookId);
     if (const std::optional<Book> fresh = BookDao(*m_database).findById(m_bookId))
         m_book = *fresh;
     m_files = FileDao(*m_database).listByBook(m_bookId);
@@ -1234,11 +1249,8 @@ void BookDetailPage::acceptMismatchedSource()
     if (r.ok) {
         emit bookChanged(m_bookId);
         emit messageRequested(r.message);
-    } else if (r.mismatch) {
-        emit bookChanged(m_bookId);
-        emit messageRequested(r.error);
     } else {
-        emit messageRequested(QStringLiteral("无法使用这个文件：%1").arg(r.error));
+        emit messageRequested(QStringLiteral("无法忽略标记：%1").arg(r.error));
     }
 }
 

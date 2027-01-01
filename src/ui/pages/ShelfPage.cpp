@@ -1575,13 +1575,17 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
         makeMouseTransparent(title);
         titleRow->addWidget(title, 1);
 
-        if (book.sourceMismatch) {
-            auto *mismatchBadge = new QLabel(QStringLiteral("文件不符"), card);
-            mismatchBadge->setObjectName(QStringLiteral("MismatchBadge"));
+        if (book.sourceMismatch > 0) {
+            const bool severe = book.sourceMismatch >= 2;
+            auto *mismatchBadge = new QLabel(severe ? QStringLiteral("书名不符") : QStringLiteral("元数据不符"), card);
+            mismatchBadge->setObjectName(severe ? QStringLiteral("MismatchBadge")
+                                                : QStringLiteral("MismatchBadgeMild"));
             mismatchBadge->setAlignment(Qt::AlignCenter);
             mismatchBadge->setFixedHeight(20);
             mismatchBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-            mismatchBadge->setToolTip(QStringLiteral("重新检测时发现候选文件与元数据对不上，已标记并暂停阅读；点开简介页重新选择文件或确认使用"));
+            mismatchBadge->setToolTip(severe
+                    ? QStringLiteral("文件名解析出的标题与书名对不上，标记不可忽略（仅作提醒，不影响阅读）；可在简介页重新检测或重新选择位置")
+                    : QStringLiteral("页数 / 章节数或重复关联与记录不一致，可在简介页点「忽略标记」（仅作提醒，不影响阅读）"));
             makeMouseTransparent(mismatchBadge);
             titleRow->addWidget(mismatchBadge, 0, Qt::AlignVCenter);
         }
@@ -1658,13 +1662,17 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
         col->addStretch(1);
         row->addLayout(col, 1);
 
-        if (book.sourceMismatch) {
-            auto *mismatchBadge = new QLabel(QStringLiteral("文件不符"), card);
-            mismatchBadge->setObjectName(QStringLiteral("MismatchBadge"));
+        if (book.sourceMismatch > 0) {
+            const bool severe = book.sourceMismatch >= 2;
+            auto *mismatchBadge = new QLabel(severe ? QStringLiteral("书名不符") : QStringLiteral("元数据不符"), card);
+            mismatchBadge->setObjectName(severe ? QStringLiteral("MismatchBadge")
+                                                : QStringLiteral("MismatchBadgeMild"));
             mismatchBadge->setAlignment(Qt::AlignCenter);
             mismatchBadge->setFixedHeight(20);
             mismatchBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-            mismatchBadge->setToolTip(QStringLiteral("重新检测时发现候选文件与元数据对不上，已标记并暂停阅读；点开简介页重新选择文件或确认使用"));
+            mismatchBadge->setToolTip(severe
+                    ? QStringLiteral("文件名解析出的标题与书名对不上，标记不可忽略（仅作提醒，不影响阅读）；可在简介页重新检测或重新选择位置")
+                    : QStringLiteral("页数 / 章节数或重复关联与记录不一致，可在简介页点「忽略标记」（仅作提醒，不影响阅读）"));
             makeMouseTransparent(mismatchBadge);
             row->addWidget(mismatchBadge, 0, Qt::AlignVCenter);
         }
