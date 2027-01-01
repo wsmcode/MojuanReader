@@ -186,6 +186,11 @@ ReadingWindow::~ReadingWindow() = default;
 
 bool ReadingWindow::loadBook(qint64 bookId, QString *error)
 {
+    return loadBook(bookId, -1, error);
+}
+
+bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
+{
     auto fail = [this, error](const QString &msg) {
         m_error = msg;
         m_ready = false;
@@ -317,8 +322,22 @@ bool ReadingWindow::loadBook(qint64 bookId, QString *error)
     if (m_isComic) {
         const int pc = m_comic.pageCount();
         int page = 0;
-        if (saved && pc > 0)
+        if (startFileId > 0 && pc > 0) {
+            // 双击某一集进入：忽略上次进度，直接从这一集第一页开始
+            int targetEp = -1;
+            for (int ep = 0; ep < m_comic.episodeCount(); ++ep) {
+                if (m_comic.fileIdOfEpisode(ep) == startFileId) {
+                    targetEp = ep;
+                    break;
+                }
+            }
+            if (targetEp >= 0)
+                page = qBound(0, m_comic.firstPageOfEpisode(targetEp), pc - 1);
+            else if (saved)
+                page = qBound(0, saved->pageIndex, pc - 1);
+        } else if (saved && pc > 0) {
             page = qBound(0, saved->pageIndex, pc - 1);
+        }
         if (m_comicMode == ComicMode::Double && pc > 0)
             page = ReaderMath::spreadForPage(page, pc, true).first;
         m_pageIndex = page;
@@ -350,6 +369,19 @@ bool ReadingWindow::loadBook(qint64 bookId, QString *error)
     if (m_chromeTimer)
         m_chromeTimer->start();
     return true;
+}
+
+bool ReadingWindow::jumpToFile(qint64 fileId)
+{
+    if (!m_isComic || !m_ready || fileId <= 0)
+        return false;
+    for (int ep = 0; ep < m_comic.episodeCount(); ++ep) {
+        if (m_comic.fileIdOfEpisode(ep) == fileId) {
+            setComicPage(m_comic.firstPageOfEpisode(ep), true);
+            return true;
+        }
+    }
+    return false;
 }
 
 // =====================================================================

@@ -81,6 +81,10 @@ public:
 
     /** 载入一本书并恢复上次进度；失败返回 false 并写 error */
     bool loadBook(qint64 bookId, QString *error = nullptr);
+    /** 从指定分集（BookFile id）的第一页开始阅读；startFileId <= 0 时等价于恢复上次进度 */
+    bool loadBook(qint64 bookId, qint64 startFileId, QString *error = nullptr);
+    /** 已打开的阅读窗口跳到指定分集的第一页 */
+    bool jumpToFile(qint64 fileId);
     qint64 bookId() const { return m_bookId; }
     bool isReady() const { return m_ready; }
 

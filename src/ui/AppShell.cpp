@@ -198,6 +198,7 @@ AppShell::AppShell(Database *database, AppSettings *settings, const QString &lib
     connect(m_reading, &ReadingPage::readRequested, this, &AppShell::openReader);
     connect(m_shelf, &ShelfPage::readRequested, this, &AppShell::openReader);
     connect(m_detail, &BookDetailPage::readRequested, this, &AppShell::openReader);
+    connect(m_detail, &BookDetailPage::readEpisodeRequested, this, &AppShell::openReaderAt);
 
     // 页面滚动时都通知外壳刷新毛玻璃
     for (QScrollArea *page : { static_cast<QScrollArea *>(m_reading),
@@ -270,6 +271,11 @@ void AppShell::positionReaderWindow(ReadingWindow *reader)
 
 void AppShell::openReader(qint64 bookId)
 {
+    openReaderAt(bookId, -1);
+}
+
+void AppShell::openReaderAt(qint64 bookId, qint64 startFileId)
+{
     if (bookId <= 0)
         return;
     if (!m_database || !m_database->isOpen()) {
@@ -296,6 +302,8 @@ void AppShell::openReader(qint64 bookId)
     // 同一本书已经开着：直接提到最前面
     for (const QPointer<ReadingWindow> &existing : std::as_const(m_readers)) {
         if (existing && existing->bookId() == bookId) {
+            if (startFileId > 0)
+                existing->jumpToFile(startFileId);
             if (existing->isMinimized())
                 existing->showNormal();
             existing->raise();
@@ -317,7 +325,8 @@ void AppShell::openReader(qint64 bookId)
     reader->setAttribute(Qt::WA_DeleteOnClose, true);
     positionReaderWindow(reader);        // 必须在 loadBook 之前：按舞台尺寸算卷轴 / 小说滚动位置
     QString error;
-    if (!reader->loadBook(bookId, &error)) {
+    if (startFileId > 0 ? !reader->loadBook(bookId, startFileId, &error)
+                        : !reader->loadBook(bookId, &error)) {
         delete reader;
         showToast(QStringLiteral("无法打开阅读窗口：%1").arg(error), 6000);
         return;
@@ -1045,7 +1054,12 @@ void AppShell::onToolTriggered(const QString &id, const QPoint &globalPos)
         return;
     }
     if (id == QLatin1String("batch_edit")) {
-        m_shelf->setBatchMode(!m_shelf->batchMode());
+        m_shelf->setBatchMode(!(m_shelf->batchMode() && !m_shelf->episodeManageMode()));
+        syncShelfToolState();
+        return;
+    }
+    if (id == QLatin1String("episode_manage")) {
+        m_shelf->setEpisodeManageMode(!(m_shelf->batchMode() && m_shelf->episodeManageMode()));
         syncShelfToolState();
         return;
     }
@@ -1067,7 +1081,10 @@ void AppShell::syncShelfToolState()
     const bool isGrid = m_shelf->viewMode() == ShelfPage::ViewMode::Grid;
     m_topBar->setToolChecked(QStringLiteral("view_grid"), isGrid);
     m_topBar->setToolChecked(QStringLiteral("view_list"), !isGrid);
-    m_topBar->setToolChecked(QStringLiteral("batch_edit"), m_shelf->batchMode());
+    m_topBar->setToolChecked(QStringLiteral("batch_edit"),
+                             m_shelf->batchMode() && !m_shelf->episodeManageMode());
+    m_topBar->setToolChecked(QStringLiteral("episode_manage"),
+                             m_shelf->batchMode() && m_shelf->episodeManageMode());
 }
 
 void AppShell::showImportMenu(const QPoint &globalPos)

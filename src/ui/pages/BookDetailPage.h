@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QThreadPool>
 
+#include <functional>
 #include <optional>
 
 class AppSettings;
@@ -60,6 +61,7 @@ signals:
     void messageRequested(const QString &text);
     void bookChanged(qint64 bookId);   // 保存修改 / 评分 / 标签变化后发出
     void readRequested(qint64 bookId); // 点「开始阅读」：请求打开独立阅读窗口（第 11 步）
+    void readEpisodeRequested(qint64 bookId, qint64 fileId); // 双击某一集：从该集第一页打开阅读窗口
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -104,10 +106,10 @@ private:
     void importEpisodeFile();
     void importEpisodeFolder();
     void detachEpisode(qint64 fileId);
-    // 预览区：单本漫画全本缩略图（默认只加载前 5 页，其余页由用户点击后再后台加载）
+    // 预览区：单本漫画全本缩略图（默认只加载前 5 页，其余页由用户点击后再按小批后台加载）
     void refreshPreview();
     void clearPreview();
-    void loadPreviewPages(int from, int toExclusive);
+    void startPreviewBatch(int from, bool autoContinue);
     void showAllPreviewPages();
     void autofillMetadataFromFilename();   // 按原始文件名补全标题 / 作者 / 出版年份（只补空字段）
     void useRawFilename();                 // 编辑态：把标题输入框换成完整原始文件名，供手动改回
@@ -174,6 +176,7 @@ private:
     int m_episodeViewMode = 0;                // 0 = 紧凑胶囊（默认，图一），1 = 卡片网格（图二），2 = 封面横排（图三）
     qint64 m_selectedEpisodeFileId = -1;
     QHash<qint64, QPixmap> m_episodeThumbCache;
+    std::function<void()> m_applyEpisodeSelection;   // 原地刷新分集选中样式（不重建卡片，避免闪烁）
     bool m_inReadingList = false;
 
     // 简介卡片：只读视图 / 编辑视图
@@ -217,6 +220,7 @@ private:
     ComicSeries *m_previewDoc = nullptr;
     int m_previewTotal = 0;
     int m_previewShown = 0;
+    bool m_previewLoading = false;
     quint64 m_previewGeneration = 0;
     QThreadPool m_episodeThumbPool;
     QThreadPool m_previewThumbPool;

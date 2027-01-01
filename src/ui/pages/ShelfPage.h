@@ -85,11 +85,16 @@ public:
     // toggleScriptConversion：按一下自动判断当前列表以简/繁为主，直接切换成另一侧
     void convertVisibleTitles(bool toTraditional);
     void toggleScriptConversion();
-    // 批量编辑模式：进入后点击卡片改为勾选，可把选中的多本漫画合并为多分集漫画
+    // 批量编辑模式：进入后点击卡片改为勾选，用于书架分组（加入收藏夹 / 手动分类）
     bool batchMode() const { return m_batchMode; }
+    bool episodeManageMode() const { return m_batchMode && m_episodeMode; }
     void setBatchMode(bool enabled);
+    void setEpisodeManageMode(bool enabled);   // 分集管理：合并 / 拆分分集
     void convertSelectedTitles(bool toTraditional);
     void mergeSelectedEpisodes();
+    void splitSelectedEpisodes();
+    void addSelectedToFavoriteFolder();
+    void addSelectedToCategory();
 
 public slots:
     void reload();
@@ -135,6 +140,7 @@ private:
     void refreshBatchBar();
     void refreshCardsBatchState();
     void buildBatchBar(QWidget *parent);
+    void setActionMode(bool enabled, bool episodeMode);
 
     Database *m_database = nullptr;
     QString m_libraryRoot;
@@ -170,11 +176,14 @@ private:
     QList<QPushButton *> m_filterChips;
     QList<ShelfEntry> m_entries;
 
-    // 批量编辑（工具栏「批量编辑」按钮进入）
+    // 批量编辑 / 分集管理（工具栏两个独立入口，共用勾选态）
     bool m_batchMode = false;
+    bool m_episodeMode = false;   // true = 分集管理，false = 批量编辑（书架分组）
     QSet<qint64> m_batchSelected;
     QFrame *m_batchBar = nullptr;
     QLabel *m_batchCountLabel = nullptr;
-    QList<QPushButton *> m_batchSelectionButtons;   // 依赖“已勾选数量”的按钮
-    QList<QPushButton *> m_batchSelectButtons;      // 依赖“列表是否为空”的按钮
+    QLabel *m_batchHintLabel = nullptr;
+    QList<QPushButton *> m_batchEditButtons;      // 只在批量编辑模式显示（分组）
+    QList<QPushButton *> m_episodeManageButtons;  // 只在分集管理模式显示（合并 / 拆分）
+    QList<QPushButton *> m_batchSelectButtons;    // 依赖“列表是否为空”的按钮
 };

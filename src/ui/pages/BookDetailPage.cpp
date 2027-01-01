@@ -641,7 +641,6 @@ void BookDetailPage::buildUi()
     auto *epTitleCol = new QVBoxLayout;
     epTitleCol->setContentsMargins(0, 0, 0, 0);
     epTitleCol->setSpacing(2);
-    epTitleCol->addWidget(makeLabel(QStringLiteral("分集"), QStringLiteral("SectionTitle"), m_episodePanel));
     m_episodeSummary = makeLabel(QString(), QStringLiteral("SectionHint"), m_episodePanel);
     epTitleCol->addWidget(m_episodeSummary);
     epHead->addLayout(epTitleCol);
@@ -2340,11 +2339,13 @@ void BookDetailPage::removeCover(qint64 coverId)
 // ---------------- 全本缩略图预览 ----------------
 
 static constexpr int kPreviewInitialPages = 5;
+static constexpr int kPreviewBatchSize = 5;
 
 void BookDetailPage::clearPreview()
 {
     clearCoverPicker();
     ++m_previewGeneration;   // 让尚未结束的后台缩略图结果作废
+    m_previewLoading = false;
     if (m_previewDoc) {
         delete m_previewDoc;
         m_previewDoc = nullptr;
@@ -2353,8 +2354,10 @@ void BookDetailPage::clearPreview()
         clearLayoutItems(m_previewLayout);
     m_previewShown = 0;
     m_previewTotal = 0;
-    if (m_previewMoreBtn)
+    if (m_previewMoreBtn) {
         m_previewMoreBtn->hide();
+        m_previewMoreBtn->setEnabled(true);
+    }
 }
 
 void BookDetailPage::refreshPreview()
@@ -2392,84 +2395,110 @@ void BookDetailPage::refreshPreview()
             ? QStringLiteral("共 %1 集 · %2 页").arg(m_files.size()).arg(m_previewTotal)
             : QStringLiteral("共 %1 页").arg(m_previewTotal);
     if (m_previewTotal > kPreviewInitialPages) {
-        m_previewSummary->setText(QStringLiteral("%1 · 默认只展示前 %2 页，其余页面点下方按钮后再加载")
+        m_previewSummary->setText(QStringLiteral("%1 · 默认只展示前 %2 页，其余页面点下方按钮后分批加载")
                                       .arg(bookPart).arg(kPreviewInitialPages));
-        m_previewMoreBtn->setText(QStringLiteral("显示其余 %1 页").arg(m_previewTotal - kPreviewInitialPages));
-        m_previewMoreBtn->show();
+        m_previewMoreBtn->hide();
     } else {
         m_previewSummary->setText(QStringLiteral("%1 · 点击任意一页直接开始阅读").arg(bookPart));
         m_previewMoreBtn->hide();
     }
     m_previewCard->show();
-    loadPreviewPages(0, qMin(m_previewTotal, kPreviewInitialPages));
+    startPreviewBatch(0, false);
 }
 
-void BookDetailPage::loadPreviewPages(int from, int toExclusive)
+void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
 {
-    if (!m_previewDoc || !m_previewHost || !m_previewLayout)
+    if (!m_previewDoc || !m_previewHost || !m_previewLayout || m_previewLoading)
         return;
     const int begin = qBound(0, from, m_previewTotal);
-    const int end = qBound(begin, toExclusive, m_previewTotal);
+    const int end = qBound(begin, begin + kPreviewBatchSize, m_previewTotal);
     if (begin >= end)
         return;
+    m_previewLoading = true;
 
-    QVector<QPointer<QLabel>> thumbGuards;
-    thumbGuards.reserve(end - begin);
-    for (int index = begin; index < end; ++index) {
-        auto *tile = new QFrame(m_previewHost);
-        tile->setObjectName(QStringLiteral("PreviewTile"));
-        tile->setProperty("previewPage", index + 1);
-        tile->setAttribute(Qt::WA_Hover, true);
-        tile->setCursor(Qt::PointingHandCursor);
-        tile->setFixedWidth(142);
-        tile->setToolTip(QStringLiteral("第 %1 页 · 点击开始阅读").arg(index + 1));
-        tile->installEventFilter(this);
-        auto *tl = new QVBoxLayout(tile);
-        tl->setContentsMargins(6, 6, 6, 6);
-        tl->setSpacing(5);
-
-        auto *thumb = new QLabel(tile);
-        thumb->setObjectName(QStringLiteral("PreviewThumb"));
-        thumb->setFixedSize(128, 172);
-        thumb->setAlignment(Qt::AlignCenter);
-        thumb->setText(QStringLiteral("加载中…"));
-        thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        tl->addWidget(thumb);
-        thumbGuards.append(thumb);
-
-        auto *pageLabel = makeLabel(QStringLiteral("第 %1 页").arg(index + 1),
-                                    QStringLiteral("PreviewPage"), tile);
-        pageLabel->setAlignment(Qt::AlignCenter);
-        pageLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-        tl->addWidget(pageLabel);
-
-        m_previewLayout->addWidget(tile);
+    if (begin == 0 && !autoContinue) {
+        m_previewMoreBtn->hide();
+    } else {
+        m_previewMoreBtn->setText(QStringLiteral("正在加载第 %1–%2 页…").arg(begin + 1).arg(end));
+        m_previewMoreBtn->setEnabled(false);
+        m_previewMoreBtn->show();
     }
-    m_previewHost->updateGeometry();
-    m_previewShown = qMax(m_previewShown, end);
 
-    // 后台单线程打开一次并解码这一批页面，只把 128×172 缩略图传回界面，主线程不碰压缩包
+    // 后台单线程一次只解码一小批（5 页），完成后一次性追加这一批卡片；
+    // 不预先塞一批“加载中”占位再批量替换，避免整页重排和闪烁。
     const QList<BookFile> files = m_files;
     const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
     const quint64 generation = m_previewGeneration;
     auto *watcher = new QFutureWatcher<QVector<QImage>>(this);
     connect(watcher, &QFutureWatcher<QVector<QImage>>::finished, this,
-            [this, watcher, thumbGuards, generation] {
+            [this, watcher, generation, begin, end, autoContinue] {
         const QVector<QImage> images = watcher->result();
         watcher->deleteLater();
         if (generation != m_previewGeneration)
             return;
-        for (int i = 0; i < thumbGuards.size(); ++i) {
-            QLabel *label = thumbGuards.at(i);
-            if (!label)
-                continue;
-            const QImage img = i < images.size() ? images.at(i) : QImage();
-            if (img.isNull()) {
-                label->setText(QStringLiteral("无法读取"));
+        m_previewLoading = false;
+
+        m_previewHost->setUpdatesEnabled(false);
+        for (int i = begin; i < end; ++i) {
+            const QImage img = (i - begin) < images.size() ? images.at(i - begin) : QImage();
+            auto *tile = new QFrame(m_previewHost);
+            tile->setObjectName(QStringLiteral("PreviewTile"));
+            tile->setProperty("previewPage", i + 1);
+            tile->setAttribute(Qt::WA_Hover, true);
+            tile->setCursor(Qt::PointingHandCursor);
+            tile->setFixedWidth(142);
+            tile->setToolTip(QStringLiteral("第 %1 页 · 点击开始阅读").arg(i + 1));
+            tile->installEventFilter(this);
+            auto *tl = new QVBoxLayout(tile);
+            tl->setContentsMargins(6, 6, 6, 6);
+            tl->setSpacing(5);
+
+            auto *thumb = new QLabel(tile);
+            thumb->setObjectName(QStringLiteral("PreviewThumb"));
+            thumb->setFixedSize(128, 172);
+            thumb->setAlignment(Qt::AlignCenter);
+            thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            if (img.isNull())
+                thumb->setText(QStringLiteral("无法读取"));
+            else
+                thumb->setPixmap(QPixmap::fromImage(img));
+            tl->addWidget(thumb);
+
+            auto *pageLabel = makeLabel(QStringLiteral("第 %1 页").arg(i + 1),
+                                        QStringLiteral("PreviewPage"), tile);
+            pageLabel->setAlignment(Qt::AlignCenter);
+            pageLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            tl->addWidget(pageLabel);
+            m_previewLayout->addWidget(tile);
+        }
+        m_previewHost->updateGeometry();
+        m_previewHost->setUpdatesEnabled(true);
+        m_previewHost->update();
+        m_previewShown = end;
+
+        if (end < m_previewTotal) {
+            if (autoContinue) {
+                const int nextBegin = end;
+                const int nextEnd = qMin(m_previewTotal, nextBegin + kPreviewBatchSize);
+                m_previewMoreBtn->setText(QStringLiteral("正在加载第 %1–%2 页…")
+                                              .arg(nextBegin + 1).arg(nextEnd));
+                m_previewMoreBtn->setEnabled(false);
+                m_previewMoreBtn->show();
+                QTimer::singleShot(0, this, [this, nextBegin, generation] {
+                    if (generation == m_previewGeneration && !m_previewLoading)
+                        startPreviewBatch(nextBegin, true);
+                });
             } else {
-                label->setText(QString());
-                label->setPixmap(QPixmap::fromImage(img));
+                m_previewMoreBtn->setText(QStringLiteral("显示其余 %1 页").arg(m_previewTotal - end));
+                m_previewMoreBtn->setEnabled(true);
+                m_previewMoreBtn->show();
             }
+        } else {
+            m_previewMoreBtn->hide();
+            m_previewSummary->setText(m_files.size() > 1
+                    ? QStringLiteral("共 %1 集 · %2 页 · 点击任意一页直接开始阅读")
+                          .arg(m_files.size()).arg(m_previewTotal)
+                    : QStringLiteral("共 %1 页 · 点击任意一页直接开始阅读").arg(m_previewTotal));
         }
     });
     watcher->setFuture(QtConcurrent::run(&m_previewThumbPool, [files, zipEncoding, begin, end]() -> QVector<QImage> {
@@ -2497,13 +2526,9 @@ void BookDetailPage::loadPreviewPages(int from, int toExclusive)
 
 void BookDetailPage::showAllPreviewPages()
 {
-    if (!m_previewDoc || !m_previewMoreBtn)
+    if (!m_previewDoc || !m_previewMoreBtn || m_previewLoading)
         return;
-    m_previewMoreBtn->hide();
-    m_previewSummary->setText(m_files.size() > 1
-            ? QStringLiteral("共 %1 集 · %2 页 · 点击任意一页直接开始阅读").arg(m_files.size()).arg(m_previewTotal)
-            : QStringLiteral("共 %1 页 · 点击任意一页直接开始阅读").arg(m_previewTotal));
-    loadPreviewPages(m_previewShown, m_previewTotal);
+    startPreviewBatch(m_previewShown, true);
 }
 
 void BookDetailPage::setFavoriteLevel(int level)
@@ -2700,7 +2725,7 @@ void BookDetailPage::refreshEpisodePanel()
         m_episodeViewBtns.at(k)->setChecked(k == m_episodeViewMode);
 
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(m_bookId);
-    auto titleFor = [&](const BookFile &file, int index) {
+    auto titleFor = [chapters](const BookFile &file, int index) {
         for (const Chapter &c : chapters) {
             if (c.fileId == file.id && !c.title.trimmed().isEmpty()
                     && c.title != QStringLiteral("全一话"))
@@ -2710,7 +2735,7 @@ void BookDetailPage::refreshEpisodePanel()
         const QString name = file.kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
         return name.trimmed().isEmpty() ? QStringLiteral("第 %1 集").arg(index + 1) : name.trimmed();
     };
-    auto pagesFor = [&](const BookFile &file) {
+    auto pagesFor = [chapters](const BookFile &file) {
         for (const Chapter &c : chapters) {
             if (c.fileId == file.id && c.wordCount > 0)
                 return c.wordCount;
@@ -2814,6 +2839,18 @@ void BookDetailPage::refreshEpisodePanel()
         return b;
     };
 
+    auto currentSelectionIndex = [this]() -> int {
+        for (int i = 0; i < m_files.size(); ++i) {
+            if (m_files.at(i).id == m_selectedEpisodeFileId)
+                return i;
+        }
+        return m_files.isEmpty() ? -1 : 0;
+    };
+    auto currentSelectionFileId = [this, currentSelectionIndex]() -> qint64 {
+        const int idx = currentSelectionIndex();
+        return idx >= 0 ? m_files.at(idx).id : -1;
+    };
+
     // 图一 / 图三的选中集操作条：左侧显示当前选中集，右侧是上移/下移/改名/移出
     auto buildSelectedBar = [&](QWidget *parent) -> QWidget * {
         const BookFile &sel = m_files.at(selectedIndex);
@@ -2857,16 +2894,31 @@ void BookDetailPage::refreshEpisodePanel()
         infoCol->addWidget(editRow);
         bl->addLayout(infoCol, 1);
 
-        const qint64 fid = sel.id;
         auto *upBtn = makeBarBtn(QStringLiteral("↑ 上移"), QStringLiteral("与上一集交换顺序"), bar);
+        upBtn->setProperty("episodeBarRole", QStringLiteral("up"));
         upBtn->setEnabled(selectedIndex > 0);
         auto *downBtn = makeBarBtn(QStringLiteral("↓ 下移"), QStringLiteral("与下一集交换顺序"), bar);
+        downBtn->setProperty("episodeBarRole", QStringLiteral("down"));
         downBtn->setEnabled(selectedIndex + 1 < m_files.size());
         auto *renameBtn = makeBarBtn(QStringLiteral("改名"), QStringLiteral("修改这一集在列表中显示的名称"), bar);
+        renameBtn->setProperty("episodeBarRole", QStringLiteral("rename"));
         auto *outBtn = makeBarBtn(QStringLiteral("移出"), QStringLiteral("移出为独立书籍；不会删除文件"), bar);
-        connect(upBtn, &QPushButton::clicked, this, [doMove, fid] { doMove(fid, -1); });
-        connect(downBtn, &QPushButton::clicked, this, [doMove, fid] { doMove(fid, 1); });
-        connect(outBtn, &QPushButton::clicked, this, [doDetach, fid] { doDetach(fid); });
+        outBtn->setProperty("episodeBarRole", QStringLiteral("out"));
+        connect(upBtn, &QPushButton::clicked, this, [doMove, currentSelectionFileId] {
+            const qint64 id = currentSelectionFileId();
+            if (id > 0)
+                doMove(id, -1);
+        });
+        connect(downBtn, &QPushButton::clicked, this, [doMove, currentSelectionFileId] {
+            const qint64 id = currentSelectionFileId();
+            if (id > 0)
+                doMove(id, 1);
+        });
+        connect(outBtn, &QPushButton::clicked, this, [doDetach, currentSelectionFileId] {
+            const qint64 id = currentSelectionFileId();
+            if (id > 0)
+                doDetach(id);
+        });
         connect(renameBtn, &QPushButton::clicked, this, [title, meta, editRow, edit, renameBtn, upBtn, downBtn, outBtn] {
             title->hide();
             meta->hide();
@@ -2887,8 +2939,12 @@ void BookDetailPage::refreshEpisodePanel()
             downBtn->show();
             outBtn->show();
         };
-        connect(saveBtn, &QPushButton::clicked, this, [doRename, fid, edit, title] { doRename(fid, edit->text(), title); });
-        connect(edit, &QLineEdit::returnPressed, this, [doRename, fid, edit, title] { doRename(fid, edit->text(), title); });
+        connect(saveBtn, &QPushButton::clicked, this, [doRename, currentSelectionFileId, edit, title] {
+            doRename(currentSelectionFileId(), edit->text(), title);
+        });
+        connect(edit, &QLineEdit::returnPressed, this, [doRename, currentSelectionFileId, edit, title] {
+            doRename(currentSelectionFileId(), edit->text(), title);
+        });
         connect(cancelBtn, &QPushButton::clicked, this, finishEdit);
         bl->addWidget(upBtn);
         bl->addWidget(downBtn);
@@ -2911,8 +2967,10 @@ void BookDetailPage::refreshEpisodePanel()
         for (int i = 0; i < m_files.size(); ++i) {
             const BookFile &file = m_files.at(i);
             const bool selected = (i == selectedIndex);
+            const qint64 fid = file.id;
             auto *pill = new QPushButton(chipsHost);
             pill->setObjectName(QStringLiteral("EpisodePill"));
+            pill->setProperty("episodeFileId", fid);
             pill->setProperty("selected", selected);
             pill->setCheckable(true);
             pill->setChecked(selected);
@@ -2920,6 +2978,8 @@ void BookDetailPage::refreshEpisodePanel()
             pill->setFocusPolicy(Qt::NoFocus);
             pill->setFixedHeight(40);
             pill->setMinimumWidth(82);
+            pill->setToolTip(QStringLiteral("单击选中，双击从这一集开始阅读"));
+            pill->installEventFilter(this);
             auto *pl = new QVBoxLayout(pill);
             pl->setContentsMargins(10, 4, 8, 2);
             pl->setSpacing(0);
@@ -2937,10 +2997,12 @@ void BookDetailPage::refreshEpisodePanel()
                                         : QStringLiteral("color:#a39a8a;font-size:9px;background:transparent;"));
             pl->addWidget(main);
             pl->addWidget(sub, 0, Qt::AlignRight);
-            const qint64 fid = file.id;
             connect(pill, &QPushButton::clicked, this, [this, fid] {
+                if (m_selectedEpisodeFileId == fid)
+                    return;
                 m_selectedEpisodeFileId = fid;
-                refreshEpisodePanel();
+                if (m_applyEpisodeSelection)
+                    m_applyEpisodeSelection();
             });
             flow->addWidget(pill);
         }
@@ -2957,10 +3019,14 @@ void BookDetailPage::refreshEpisodePanel()
         for (int i = 0; i < m_files.size(); ++i) {
             const BookFile &file = m_files.at(i);
             const bool selected = (i == selectedIndex);
+            const qint64 fid = file.id;
             auto *card = new ClickableEpisodeCard(gridHost);
             card->setObjectName(QStringLiteral("EpisodeCard"));
+            card->setProperty("episodeFileId", fid);
             card->setProperty("selected", selected);
             card->setCursor(Qt::PointingHandCursor);
+            card->setToolTip(QStringLiteral("单击选中，双击从这一集开始阅读"));
+            card->installEventFilter(this);
             auto *cl = new QVBoxLayout(card);
             cl->setContentsMargins(12, 10, 12, 8);
             cl->setSpacing(8);
@@ -3011,7 +3077,6 @@ void BookDetailPage::refreshEpisodePanel()
             auto *acts = new QHBoxLayout;
             acts->setSpacing(2);
             acts->addStretch(1);
-            const qint64 fid = file.id;
             auto *upBtn = makeBarBtn(QStringLiteral("↑ 上移"), QStringLiteral("与上一集交换顺序"), card);
             upBtn->setObjectName(QStringLiteral("EpisodeCardBtn"));
             upBtn->setEnabled(i > 0);
@@ -3047,8 +3112,11 @@ void BookDetailPage::refreshEpisodePanel()
             });
             connect(cancelBtn, &QPushButton::clicked, this, finishEdit);
             card->clicked = [this, fid] {
+                if (m_selectedEpisodeFileId == fid)
+                    return;
                 m_selectedEpisodeFileId = fid;
-                refreshEpisodePanel();
+                if (m_applyEpisodeSelection)
+                    m_applyEpisodeSelection();
             };
             grid->addWidget(card, i / 4, i % 4);
         }
@@ -3072,10 +3140,14 @@ void BookDetailPage::refreshEpisodePanel()
         for (int i = 0; i < m_files.size(); ++i) {
             const BookFile &file = m_files.at(i);
             const bool selected = (i == selectedIndex);
+            const qint64 fid = file.id;
             auto *card = new ClickableEpisodeCard(host);
             card->setObjectName(QStringLiteral("EpisodeCoverCard"));
+            card->setProperty("episodeFileId", fid);
             card->setProperty("selected", selected);
             card->setCursor(Qt::PointingHandCursor);
+            card->setToolTip(QStringLiteral("单击选中，双击从这一集开始阅读"));
+            card->installEventFilter(this);
             card->setFixedWidth(166);
             auto *cl = new QVBoxLayout(card);
             cl->setContentsMargins(8, 8, 8, 10);
@@ -3106,10 +3178,12 @@ void BookDetailPage::refreshEpisodePanel()
             if (selected)
                 meta->setStyleSheet(QStringLiteral("color:#f1dfc9;background:transparent;"));
             cl->addWidget(meta);
-            const qint64 fid = file.id;
             card->clicked = [this, fid] {
+                if (m_selectedEpisodeFileId == fid)
+                    return;
                 m_selectedEpisodeFileId = fid;
-                refreshEpisodePanel();
+                if (m_applyEpisodeSelection)
+                    m_applyEpisodeSelection();
             };
             hl->addWidget(card);
         }
@@ -3118,6 +3192,94 @@ void BookDetailPage::refreshEpisodePanel()
         m_episodeRowsLayout->addWidget(scroll);
         m_episodeRowsLayout->addWidget(buildSelectedBar(m_episodeRowsHost));
     }
+
+    // 选中态刷新：只改现有控件属性 / 文字，不重建整个分集面板，单击不闪、双击也能稳定命中
+    m_applyEpisodeSelection = [this, currentSelectionIndex, titleFor, pagesFor]() {
+        const int selIdx = currentSelectionIndex();
+        if (selIdx < 0 || selIdx >= m_files.size())
+            return;
+        const BookFile &sel = m_files.at(selIdx);
+        const qint64 selId = sel.id;
+
+        const QList<QWidget *> epWidgets = m_episodePanel->findChildren<QWidget *>();
+        for (QWidget *w : epWidgets) {
+            const QVariant idVar = w->property("episodeFileId");
+            if (!idVar.isValid())
+                continue;
+            const bool isSelected = (idVar.toLongLong() == selId);
+            w->setProperty("selected", isSelected);
+            if (auto *pill = qobject_cast<QPushButton *>(w)) {
+                pill->setCheckable(true);
+                pill->setChecked(isSelected);
+                for (QLabel *lab : pill->findChildren<QLabel *>()) {
+                    if (lab->objectName() == QLatin1String("EpisodePillMain")) {
+                        lab->setStyleSheet(isSelected
+                                ? QStringLiteral("color:#fbfaf6;font-size:13px;font-weight:600;background:transparent;")
+                                : QStringLiteral("color:#6b5a48;font-size:13px;font-weight:600;background:transparent;"));
+                    } else if (lab->objectName() == QLatin1String("EpisodePillSub")) {
+                        lab->setStyleSheet(isSelected
+                                ? QStringLiteral("color:#f3e2cc;font-size:9px;background:transparent;")
+                                : QStringLiteral("color:#a39a8a;font-size:9px;background:transparent;"));
+                    }
+                }
+            } else {
+                for (QLabel *lab : w->findChildren<QLabel *>()) {
+                    const QString name = lab->objectName();
+                    if (name == QLatin1String("EpisodeCoverIndex")) {
+                        lab->setProperty("selected", isSelected);
+                        lab->setStyleSheet(isSelected ? QStringLiteral("color:#fbfaf6;background:transparent;")
+                                                      : QString());
+                    } else if (name == QLatin1String("EpisodeCoverTitle")) {
+                        lab->setProperty("selected", isSelected);
+                        lab->setStyleSheet(isSelected ? QStringLiteral("color:#fbfaf6;background:transparent;")
+                                                      : QString());
+                    } else if (name == QLatin1String("EpisodeCoverMeta")) {
+                        lab->setProperty("selected", isSelected);
+                        lab->setStyleSheet(isSelected ? QStringLiteral("color:#f1dfc9;background:transparent;")
+                                                      : QString());
+                    }
+                    lab->style()->unpolish(lab);
+                    lab->style()->polish(lab);
+                    lab->update();
+                }
+            }
+            w->style()->unpolish(w);
+            w->style()->polish(w);
+            w->update();
+        }
+
+        if (auto *bar = m_episodePanel->findChild<QFrame *>(QStringLiteral("EpisodeSelectedBar"))) {
+            if (auto *title = bar->findChild<QLabel *>(QStringLiteral("EpisodeBarTitle")))
+                title->setText(titleFor(sel, selIdx));
+            if (auto *meta = bar->findChild<QLabel *>(QStringLiteral("EpisodeMeta")))
+                meta->setText(QStringLiteral("第 %1 集 · %2 · %3 页")
+                                  .arg(selIdx + 1)
+                                  .arg(sel.kind == FileKind::Folder ? QStringLiteral("文件夹") : QStringLiteral("CBZ"))
+                                  .arg(pagesFor(sel)));
+            QWidget *editRow = nullptr;
+            if (auto *edit = bar->findChild<QLineEdit *>(QStringLiteral("EpisodeEdit"))) {
+                edit->setText(titleFor(sel, selIdx));
+                editRow = edit->parentWidget();
+            }
+            if (editRow)
+                editRow->hide();
+            if (auto *title = bar->findChild<QLabel *>(QStringLiteral("EpisodeBarTitle")))
+                title->show();
+            if (auto *meta = bar->findChild<QLabel *>(QStringLiteral("EpisodeMeta")))
+                meta->show();
+            for (QPushButton *btn : bar->findChildren<QPushButton *>(QStringLiteral("EpisodeBarBtn"))) {
+                const QString role = btn->property("episodeBarRole").toString();
+                if (role.isEmpty())
+                    continue;
+                btn->show();
+                if (role == QLatin1String("up"))
+                    btn->setEnabled(selIdx > 0);
+                else if (role == QLatin1String("down"))
+                    btn->setEnabled(selIdx + 1 < m_files.size());
+            }
+        }
+    };
+
     m_episodePanel->setUpdatesEnabled(true);
     m_episodePanel->updateGeometry();
 }
@@ -3261,6 +3423,13 @@ bool BookDetailPage::eventFilter(QObject *watched, QEvent *event)
                 m_hoverStar = 0;
                 refreshStars();
             }
+        }
+    } else if (watched && watched->property("episodeFileId").isValid()
+               && event->type() == QEvent::MouseButtonDblClick) {
+        auto *me = static_cast<QMouseEvent *>(event);
+        if (me->button() == Qt::LeftButton && m_bookId > 0) {
+            emit readEpisodeRequested(m_bookId, watched->property("episodeFileId").toLongLong());
+            return true;
         }
     } else if (watched && watched->objectName() == QLatin1String("PreviewTile")
                && event->type() == QEvent::MouseButtonRelease) {

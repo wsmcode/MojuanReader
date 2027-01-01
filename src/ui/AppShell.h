@@ -65,6 +65,7 @@ public:
 
     // 独立阅读窗口（第 11 步）：同书已开则提到前面；超过 maxWindows 先关掉最早打开的
     void openReader(qint64 bookId);
+    void openReaderAt(qint64 bookId, qint64 startFileId);   // 从指定分集开始阅读（双击分集）
     void closeAllReaders();
 
 signals:

@@ -14,6 +14,7 @@
 #include "data/ReadingDao.h"
 #include "import/MetadataTools.h"
 #include "import/ZipArchive.h"
+#include "import/ImportService.h"
 #include "app/AppSettings.h"
 
 #include <QApplication>
@@ -22,6 +23,9 @@
 #include <QCursor>
 #include <QDesktopServices>
 #include <QDateTime>
+#include <QDialog>
+#include <QListWidget>
+#include <QMenu>
 namespace {
 
 // 从标题里识别集号（第 3 话 / Ch03 / Vol.2 / 末尾数字），用于合并时按集号排序
@@ -689,9 +693,9 @@ void ShelfPage::buildBatchBar(QWidget *parent)
     m_batchCountLabel = new QLabel(QStringLiteral("已选 0 本"), m_batchBar);
     m_batchCountLabel->setStyleSheet(QStringLiteral("color: #865127; font-size: 12px; font-weight: 600;"));
     bl->addWidget(m_batchCountLabel);
-    auto *hint = new QLabel(QStringLiteral("点卡片勾选，可多选"), m_batchBar);
-    hint->setObjectName(QStringLiteral("SectionHint"));
-    bl->addWidget(hint);
+    m_batchHintLabel = new QLabel(QStringLiteral("点卡片勾选，可多选"), m_batchBar);
+    m_batchHintLabel->setObjectName(QStringLiteral("SectionHint"));
+    bl->addWidget(m_batchHintLabel);
     bl->addStretch(1);
 
     auto makeBtn = [this, bl](const QString &text, const QString &tip) {
@@ -711,30 +715,59 @@ void ShelfPage::buildBatchBar(QWidget *parent)
     connect(clearBtn, &QPushButton::clicked, this, &ShelfPage::clearBatchSelection);
     m_batchSelectButtons = { selectAllBtn, clearBtn };
 
+    // 批量编辑（书架分组）：把勾选的书批量加入收藏夹 / 手动分类
+    QPushButton *favBtn = makeBtn(QStringLiteral("加入收藏夹"), QStringLiteral("把勾选的书加入同一个收藏夹"));
+    connect(favBtn, &QPushButton::clicked, this, &ShelfPage::addSelectedToFavoriteFolder);
+    QPushButton *catBtn = makeBtn(QStringLiteral("加入分类"), QStringLiteral("把勾选的书加入同一个手动分类"));
+    connect(catBtn, &QPushButton::clicked, this, &ShelfPage::addSelectedToCategory);
+    m_batchEditButtons = { favBtn, catBtn };
+
+    // 分集管理：合并多本漫画为分集，或把一本多集漫画里的部分分集拆成独立书籍
     QPushButton *mergeBtn = makeBtn(QStringLiteral("合并为分集"), QStringLiteral("把勾选的漫画合并成一本多分集漫画"));
     connect(mergeBtn, &QPushButton::clicked, this, &ShelfPage::mergeSelectedEpisodes);
-    m_batchSelectionButtons = { mergeBtn };
+    QPushButton *splitBtn = makeBtn(QStringLiteral("拆分分集"), QStringLiteral("只勾一本多集漫画，把其中部分分集拆出为独立书籍"));
+    connect(splitBtn, &QPushButton::clicked, this, &ShelfPage::splitSelectedEpisodes);
+    m_episodeManageButtons = { mergeBtn, splitBtn };
 
-    QPushButton *doneBtn = makeBtn(QStringLiteral("完成"), QStringLiteral("退出批量编辑"));
+    QPushButton *doneBtn = makeBtn(QStringLiteral("完成"), QStringLiteral("退出当前管理"));
     doneBtn->setObjectName(QStringLiteral("PrimaryBtn"));
-    connect(doneBtn, &QPushButton::clicked, this, [this] { setBatchMode(false); });
+    connect(doneBtn, &QPushButton::clicked, this, [this] { setActionMode(false, false); });
 
     m_batchBar->hide();
     refreshBatchBar();
 }
 
-void ShelfPage::setBatchMode(bool enabled)
+void ShelfPage::setActionMode(bool enabled, bool episodeMode)
 {
-    if (m_batchMode == enabled)
-        return;
-    m_batchMode = enabled;
-    if (!enabled)
+    if (!enabled) {
+        if (!m_batchMode)
+            return;
+        m_batchMode = false;
+        m_episodeMode = false;
         m_batchSelected.clear();
+    } else {
+        if (m_batchMode && m_episodeMode == episodeMode)
+            return;
+        if (!m_batchMode || m_episodeMode != episodeMode)
+            m_batchSelected.clear();
+        m_batchMode = true;
+        m_episodeMode = episodeMode;
+    }
     if (m_batchBar)
-        m_batchBar->setVisible(enabled);
+        m_batchBar->setVisible(m_batchMode);
     refreshBatchBar();
     refreshCardsBatchState();
-    emit batchModeChanged(enabled);
+    emit batchModeChanged(m_batchMode);
+}
+
+void ShelfPage::setBatchMode(bool enabled)
+{
+    setActionMode(enabled, false);
+}
+
+void ShelfPage::setEpisodeManageMode(bool enabled)
+{
+    setActionMode(enabled, true);
 }
 
 void ShelfPage::toggleBatchSelection(qint64 bookId)
@@ -772,13 +805,25 @@ void ShelfPage::refreshBatchBar()
 {
     if (!m_batchBar || !m_batchCountLabel)
         return;
-    m_batchCountLabel->setText(QStringLiteral("已选 %1 本").arg(m_batchSelected.size()));
+    m_batchCountLabel->setText((m_episodeMode ? QStringLiteral("分集管理 · 已选 %1 本")
+                                              : QStringLiteral("批量编辑 · 已选 %1 本"))
+                                   .arg(m_batchSelected.size()));
+    if (m_batchHintLabel) {
+        m_batchHintLabel->setText(m_episodeMode
+                ? QStringLiteral("勾选多本漫画可合并；只勾一本多集漫画可拆分")
+                : QStringLiteral("勾选要统一整理的书，可批量加入收藏夹或分类"));
+    }
     const bool hasSelection = !m_batchSelected.isEmpty();
-    for (QPushButton *btn : m_batchSelectionButtons)
+    for (QPushButton *btn : m_batchEditButtons)
+        btn->setVisible(!m_episodeMode);
+    for (QPushButton *btn : m_episodeManageButtons)
+        btn->setVisible(m_episodeMode);
+    for (QPushButton *btn : m_batchEditButtons)
+        btn->setEnabled(hasSelection);
+    for (QPushButton *btn : m_episodeManageButtons)
         btn->setEnabled(hasSelection);
     for (QPushButton *btn : m_batchSelectButtons)
         btn->setEnabled(!m_entries.isEmpty());
-    m_batchBar->adjustSize();
 }
 
 void ShelfPage::refreshCardsBatchState()
@@ -2279,6 +2324,245 @@ void ShelfPage::mergeSelectedEpisodes()
     reload();
     emit messageRequested(QStringLiteral("已合并为《%1》的分集（共 %2 集），可在简介页改名或调整顺序")
                               .arg(mergedTitle).arg(FileDao(*m_database).listByBook(target.id).size()));
+}
+
+void ShelfPage::addSelectedToFavoriteFolder()
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    if (m_batchSelected.isEmpty()) {
+        emit messageRequested(QStringLiteral("先点卡片勾选要分组的书"));
+        return;
+    }
+    OrganizationDao org(*m_database);
+    const QList<FavoriteFolder> folders = org.listFavoriteFolders();
+    QMenu menu(this);
+    Theme::polishMenu(&menu);
+    QHash<QAction *, qint64> folderActions;
+    std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
+        for (const FavoriteFolder &f : folders) {
+            if (f.parentId != parentId)
+                continue;
+            QAction *act = menu.addAction(QString(depth * 2, QChar(0x3000)) + f.name);
+            folderActions.insert(act, f.id);
+            addTree(f.id, depth + 1);
+        }
+    };
+    addTree(0, 0);
+    if (!folders.isEmpty())
+        menu.addSeparator();
+    QAction *newAct = menu.addAction(QStringLiteral("新建收藏夹…"));
+    QAction *chosen = menu.exec(QCursor::pos());
+    if (!chosen)
+        return;
+
+    qint64 folderId = 0;
+    QString folderName;
+    QString error;
+    if (chosen == newAct) {
+        bool ok = false;
+        const QString name = promptText(this, QStringLiteral("新建收藏夹"), QStringLiteral("收藏夹名称："), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        folderId = org.createFavoriteFolder(name.trimmed(), 0, 0, &error);
+        if (folderId <= 0) {
+            emit messageRequested(QStringLiteral("新建收藏夹失败：%1").arg(error));
+            return;
+        }
+        folderName = name.trimmed();
+    } else {
+        folderId = folderActions.value(chosen);
+        for (const FavoriteFolder &f : folders) {
+            if (f.id == folderId) {
+                folderName = f.name;
+                break;
+            }
+        }
+    }
+    if (folderId <= 0)
+        return;
+    int added = 0;
+    for (qint64 bookId : m_batchSelected) {
+        if (org.addBookToFavoriteFolder(folderId, bookId, &error))
+            ++added;
+    }
+    emit messageRequested(QStringLiteral("已把 %1 本加入收藏夹「%2」").arg(added).arg(folderName));
+    reloadKeepingScroll();
+}
+
+void ShelfPage::addSelectedToCategory()
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    if (m_batchSelected.isEmpty()) {
+        emit messageRequested(QStringLiteral("先点卡片勾选要分组的书"));
+        return;
+    }
+    OrganizationDao org(*m_database);
+    const QList<Category> categories = org.listCategories();
+    QMenu menu(this);
+    Theme::polishMenu(&menu);
+    QHash<QAction *, qint64> categoryActions;
+    std::function<void(qint64, int)> addTree = [&](qint64 parentId, int depth) {
+        for (const Category &c : categories) {
+            if (c.parentId != parentId)
+                continue;
+            QAction *act = menu.addAction(QString(depth * 2, QChar(0x3000)) + c.name);
+            categoryActions.insert(act, c.id);
+            addTree(c.id, depth + 1);
+        }
+    };
+    addTree(0, 0);
+    if (!categories.isEmpty())
+        menu.addSeparator();
+    QAction *newAct = menu.addAction(QStringLiteral("新建分类…"));
+    QAction *chosen = menu.exec(QCursor::pos());
+    if (!chosen)
+        return;
+
+    qint64 categoryId = 0;
+    QString categoryName;
+    QString error;
+    if (chosen == newAct) {
+        bool ok = false;
+        const QString name = promptText(this, QStringLiteral("新建分类"), QStringLiteral("分类名称："), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        categoryId = org.createCategory(name.trimmed(), 0, 0, &error);
+        if (categoryId <= 0) {
+            emit messageRequested(QStringLiteral("新建分类失败：%1").arg(error));
+            return;
+        }
+        categoryName = name.trimmed();
+    } else {
+        categoryId = categoryActions.value(chosen);
+        for (const Category &c : categories) {
+            if (c.id == categoryId) {
+                categoryName = c.name;
+                break;
+            }
+        }
+    }
+    if (categoryId <= 0)
+        return;
+    int added = 0;
+    for (qint64 bookId : m_batchSelected) {
+        if (org.addBookToCategory(categoryId, bookId, &error))
+            ++added;
+    }
+    emit messageRequested(QStringLiteral("已把 %1 本加入分类「%2」").arg(added).arg(categoryName));
+    reloadKeepingScroll();
+}
+
+void ShelfPage::splitSelectedEpisodes()
+{
+    if (!m_database || !m_database->isOpen())
+        return;
+    if (m_batchSelected.size() != 1) {
+        emit messageRequested(QStringLiteral("拆分分集时只勾选一本多集漫画"));
+        return;
+    }
+    const qint64 bookId = *m_batchSelected.constBegin();
+    const std::optional<Book> found = BookDao(*m_database).findById(bookId);
+    if (!found || found->type != BookType::Comic) {
+        emit messageRequested(QStringLiteral("只有多集漫画可以拆分分集"));
+        return;
+    }
+    const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
+    if (files.size() <= 1) {
+        emit messageRequested(QStringLiteral("这本漫画只有一个分集，无需拆分"));
+        return;
+    }
+    const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(bookId);
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("拆分分集"));
+    dialog.setStyleSheet(paperDialogStyle() +
+                         QStringLiteral(R"QSS(
+        QListWidget { border: 1px solid #e1dcd0; border-radius: 6px; background: #fffdf8; padding: 4px; font-size: 12px; color: #1c1a15; }
+        QListWidget::item { padding: 6px 4px; border-radius: 4px; }
+        QListWidget::item:hover { background: #f3ece0; }
+        )QSS"));
+    auto *dl = new QVBoxLayout(&dialog);
+    dl->setContentsMargins(18, 16, 18, 16);
+    dl->setSpacing(10);
+    auto *head = new QLabel(QStringLiteral("从《%1》中拆出分集").arg(found->title), &dialog);
+    head->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600;"));
+    dl->addWidget(head);
+    auto *hint = new QLabel(QStringLiteral("勾选要拆出的分集，拆出后成为独立书籍；原文件不会删除。至少留下一集。"), &dialog);
+    hint->setWordWrap(true);
+    dl->addWidget(hint);
+
+    auto *list = new QListWidget(&dialog);
+    list->setMinimumWidth(380);
+    list->setMaximumHeight(300);
+    for (int i = 0; i < files.size(); ++i) {
+        const BookFile &f = files.at(i);
+        QString title;
+        for (const Chapter &c : chapters) {
+            if (c.fileId == f.id && !c.title.trimmed().isEmpty()
+                    && c.title != QStringLiteral("全一话")) {
+                title = c.title.trimmed();
+                break;
+            }
+        }
+        if (title.isEmpty()) {
+            const QFileInfo fi(f.path);
+            title = f.kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
+        }
+        if (title.trimmed().isEmpty())
+            title = QStringLiteral("第 %1 集").arg(i + 1);
+        auto *item = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(title), list);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Unchecked);
+        item->setData(Qt::UserRole, f.id);
+    }
+    dl->addWidget(list, 1);
+
+    auto *btnRow = new QHBoxLayout;
+    btnRow->addStretch(1);
+    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto *okBtn = new QPushButton(QStringLiteral("拆出所选"), &dialog);
+    btnRow->addWidget(cancelBtn);
+    btnRow->addWidget(okBtn);
+    dl->addLayout(btnRow);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    connect(okBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    QList<qint64> chosenIds;
+    for (int i = 0; i < list->count(); ++i) {
+        if (list->item(i)->checkState() == Qt::Checked)
+            chosenIds.append(list->item(i)->data(Qt::UserRole).toLongLong());
+    }
+    if (chosenIds.isEmpty()) {
+        emit messageRequested(QStringLiteral("还没有勾选要拆出的分集"));
+        return;
+    }
+    if (chosenIds.size() >= files.size()) {
+        emit messageRequested(QStringLiteral("至少要留下一集，不能把所有分集都拆出去"));
+        return;
+    }
+    ImportOptions opts;
+    if (m_settings)
+        opts.zipEncoding = m_settings->zipEncoding();
+    ImportService service(*m_database, m_libraryRoot, opts);
+    int detached = 0;
+    QString lastError;
+    for (qint64 fid : chosenIds) {
+        QString msg, error;
+        if (service.detachEpisode(bookId, fid, nullptr, &msg, &error))
+            ++detached;
+        else
+            lastError = error;
+    }
+    setBatchMode(false);
+    reload();
+    if (detached > 0)
+        emit messageRequested(QStringLiteral("已把 %1 集拆出为独立书籍").arg(detached));
+    else
+        emit messageRequested(QStringLiteral("拆分分集失败：%1").arg(lastError));
 }
 
 void ShelfPage::convertSelectedTitles(bool toTraditional)

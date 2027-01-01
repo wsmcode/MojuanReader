@@ -38,6 +38,7 @@ QList<ToolDef> toolsForPage(int page)
             { Glyphs::Filter,   QStringLiteral("筛选"),     QStringLiteral("filter"), false },
             { Glyphs::Language, QStringLiteral("简繁"),     QStringLiteral("convert_script"), false },
             { Glyphs::Edit,     QStringLiteral("批量编辑"), QStringLiteral("batch_edit"), false },
+            { Glyphs::List,     QStringLiteral("分集管理"), QStringLiteral("episode_manage"), false },
         };
     }
     if (page == 3) {   // 简介页（当前页模式）：只留“返回书架”
