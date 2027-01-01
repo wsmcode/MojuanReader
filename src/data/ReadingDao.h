@@ -5,6 +5,7 @@
 #include <QList>
 #include <QSet>
 #include <QString>
+#include <QVector>
 
 #include <optional>
 
@@ -51,6 +52,16 @@ public:
                         QString *error = nullptr) const;
     QList<DailyReadingStat> durationByDayFor(qint64 since, std::optional<BookType> type,
                                              QString *error = nullptr) const;
+    // 带结束时间的按天聚合（[since, until)；until <= 0 表示不设上界），月报 / 热力图用
+    QList<DailyReadingStat> durationByDayRangeFor(qint64 since, qint64 until,
+                                                  std::optional<BookType> type,
+                                                  QString *error = nullptr) const;
+    // 按本地小时的阅读时长分布：返回 24 个槽位（0 点 ~ 23 点），按 duration_seconds 汇总
+    QVector<qint64> durationByHourFor(qint64 since, qint64 until, std::optional<BookType> type,
+                                      QString *error = nullptr) const;
+    // 指定时间范围内阅读时长最高的书（月报“常读作品”用）
+    QList<ReadingBookStat> topBooksFor(qint64 since, qint64 until, std::optional<BookType> type,
+                                       int limit = 5, QString *error = nullptr) const;
     int pruneHistory(int keep, QString *error = nullptr);
 
     // ---- 待读清单 ----

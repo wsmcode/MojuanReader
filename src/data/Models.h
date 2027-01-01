@@ -187,6 +187,16 @@ struct DailyReadingStat
     int sessions = 0;
 };
 
+/** 按书籍聚合的阅读时长（月报常读作品 / 排行用） */
+struct ReadingBookStat
+{
+    qint64 bookId = 0;
+    QString title;
+    BookType type = BookType::Comic;
+    qint64 seconds = 0;
+    int sessions = 0;
+};
+
 /** 待读清单的一行 */
 struct ReadingListItem
 {

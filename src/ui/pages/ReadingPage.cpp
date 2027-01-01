@@ -1,6 +1,7 @@
 #include "ReadingPage.h"
 
 #include "../CoverPlaceholder.h"
+#include "../ReadingStatsWidgets.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
 #include "../TopBar.h"
@@ -9,6 +10,7 @@
 #include "data/Database.h"
 #include "data/ReadingDao.h"
 
+#include <QApplication>
 #include <QDate>
 #include <QDateTime>
 #include <QEnterEvent>
@@ -20,10 +22,13 @@
 #include <QLayout>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QSize>
 #include <QTimer>
 #include <QToolButton>
@@ -38,6 +43,8 @@ constexpr int kMaxContinueCards = 6;
 constexpr int kMaxListRows = 6;
 constexpr int kMaxHistoryRows = 6;
 constexpr int kChartDays = 14;
+constexpr int kHeatmapWeeks = 53;
+constexpr int kMonthTopBooks = 4;
 
 QLabel *makeLabel(const QString &text, const QString &objectName, QWidget *parent)
 {
@@ -116,6 +123,11 @@ QString formatHistoryTime(qint64 secs)
     if (date.year() == today.year())
         return dt.toString(QStringLiteral("M 月 d 日 HH:mm"));
     return dt.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+}
+
+QString monthTitleText(const QDate &month)
+{
+    return QStringLiteral("%1 年 %2 月").arg(month.year()).arg(month.month());
 }
 
 QString continueMeta(const Book &book, const ReadingProgress &p)
@@ -243,12 +255,314 @@ private:
     bool m_hovered = false;
 };
 
+/** 待读行左侧的拖动柄：两列三排小点，纯装饰，不拦截鼠标点击 */
+class DragGrip : public QWidget
+{
+public:
+    explicit DragGrip(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setFixedSize(10, 24);
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        Q_UNUSED(event)
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        QColor c = Theme::muted();
+        c.setAlpha(Theme::isDarkMode() ? 185 : 150);
+        p.setBrush(c);
+        const int cx[2] = { 2, 7 };
+        const int cy[3] = { 7, 12, 17 };
+        for (int r = 0; r < 3; ++r) {
+            for (int col = 0; col < 2; ++col)
+                p.drawEllipse(QPointF(cx[col], cy[r]), 1.35, 1.35);
+        }
+    }
+};
+
+class ReorderableRows;
+
+/** 待读清单里可按住拖动的行：轻点打开阅读，拖动超过阈值进入排序 */
+class DragRow : public QFrame
+{
+    Q_OBJECT
+public:
+    explicit DragRow(qint64 bookId, QWidget *parent = nullptr)
+        : QFrame(parent)
+        , m_bookId(bookId)
+    {
+        setAttribute(Qt::WA_Hover, true);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    qint64 bookId() const { return m_bookId; }
+    void setReorderList(ReorderableRows *list) { m_list = list; }
+    void setDragging(bool on)
+    {
+        m_draggingVisual = on;
+        update();
+    }
+
+signals:
+    void clicked(qint64 bookId);
+
+protected:
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+
+private:
+    qint64 m_bookId = 0;
+    ReorderableRows *m_list = nullptr;
+    bool m_hovered = false;
+    bool m_pressed = false;
+    bool m_dragging = false;
+    bool m_draggingVisual = false;
+    QPoint m_pressGlobal;
+};
+
+/** 待读清单容器：拖动时按鼠标位置实时交换行，松手后把新顺序交给页面保存 */
+class ReorderableRows : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit ReorderableRows(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        m_layout = new QVBoxLayout(this);
+        m_layout->setContentsMargins(0, 0, 0, 0);
+        m_layout->setSpacing(6);
+        setAttribute(Qt::WA_StyledBackground, false);
+    }
+
+    void addRow(DragRow *row)
+    {
+        row->setReorderList(this);
+        m_rows.append(row);
+        m_layout->addWidget(row);
+    }
+
+    void beginDrag(DragRow *row, const QPoint &globalPos);
+    void dragMove(DragRow *row, const QPoint &globalPos);
+    void endDrag(DragRow *row);
+
+signals:
+    void orderChanged(const QList<qint64> &bookIds);
+
+private:
+    void reorderTo(const QPoint &globalPos);
+    void autoScroll();
+
+    QVBoxLayout *m_layout = nullptr;
+    QList<DragRow *> m_rows;
+    DragRow *m_dragRow = nullptr;
+    QList<qint64> m_startIds;
+    QPoint m_lastGlobalPos;
+    QTimer *m_scrollTimer = nullptr;
+};
+
+void DragRow::enterEvent(QEnterEvent *event)
+{
+    m_hovered = true;
+    update();
+    QFrame::enterEvent(event);
+}
+
+void DragRow::leaveEvent(QEvent *event)
+{
+    m_hovered = false;
+    update();
+    QFrame::leaveEvent(event);
+}
+
+void DragRow::paintEvent(QPaintEvent *event)
+{
+    QFrame::paintEvent(event);
+    if (!m_hovered && !m_draggingVisual)
+        return;
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    if (m_draggingVisual) {
+        p.setPen(QPen(Theme::accent(), 1.3));
+        p.setBrush(Theme::mix(Theme::card(), Theme::accentSoft(), 0.55));
+        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 7, 7);
+    } else {
+        p.setPen(Qt::NoPen);
+        QColor wash = Theme::accent();
+        wash.setAlpha(Theme::isDarkMode() ? 28 : 16);
+        p.setBrush(wash);
+        p.drawRoundedRect(rect(), 7, 7);
+    }
+}
+
+void DragRow::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_pressed = true;
+        m_dragging = false;
+        m_pressGlobal = event->globalPosition().toPoint();
+        event->accept();
+        return;
+    }
+    QFrame::mousePressEvent(event);
+}
+
+void DragRow::mouseMoveEvent(QMouseEvent *event)
+{
+    if (!m_pressed || !m_list)
+        return;
+    const QPoint gp = event->globalPosition().toPoint();
+    if (!m_dragging) {
+        if ((gp - m_pressGlobal).manhattanLength() < QApplication::startDragDistance())
+            return;
+        m_dragging = true;
+        setCursor(Qt::ClosedHandCursor);
+        setDragging(true);
+        grabMouse();
+        m_list->beginDrag(this, gp);
+    }
+    m_list->dragMove(this, gp);
+    event->accept();
+}
+
+void DragRow::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton) {
+        QFrame::mouseReleaseEvent(event);
+        return;
+    }
+    if (m_dragging) {
+        if (m_list) {
+            m_list->dragMove(this, event->globalPosition().toPoint());
+            m_list->endDrag(this);
+        }
+        releaseMouse();
+        m_dragging = false;
+        m_pressed = false;
+        setDragging(false);
+        setCursor(Qt::PointingHandCursor);
+        event->accept();
+        return;
+    }
+    const bool wasPressed = m_pressed;
+    m_pressed = false;
+    if (wasPressed && rect().contains(event->position().toPoint()))
+        emit clicked(m_bookId);
+    event->accept();
+}
+
+void ReorderableRows::beginDrag(DragRow *row, const QPoint &globalPos)
+{
+    m_dragRow = row;
+    m_lastGlobalPos = globalPos;
+    m_startIds.clear();
+    for (DragRow *r : m_rows)
+        m_startIds.append(r->bookId());
+    row->raise();
+    if (!m_scrollTimer) {
+        m_scrollTimer = new QTimer(this);
+        m_scrollTimer->setInterval(30);
+        connect(m_scrollTimer, &QTimer::timeout, this, &ReorderableRows::autoScroll);
+    }
+    m_scrollTimer->start();
+}
+
+void ReorderableRows::dragMove(DragRow *row, const QPoint &globalPos)
+{
+    if (!m_dragRow || row != m_dragRow)
+        return;
+    m_lastGlobalPos = globalPos;
+    reorderTo(globalPos);
+}
+
+void ReorderableRows::endDrag(DragRow *row)
+{
+    if (!m_dragRow || row != m_dragRow)
+        return;
+    if (m_scrollTimer)
+        m_scrollTimer->stop();
+    m_dragRow = nullptr;
+    QList<qint64> ids;
+    ids.reserve(m_rows.size());
+    for (DragRow *r : m_rows)
+        ids.append(r->bookId());
+    if (ids != m_startIds)
+        emit orderChanged(ids);
+    m_startIds.clear();
+}
+
+void ReorderableRows::reorderTo(const QPoint &globalPos)
+{
+    if (!m_dragRow)
+        return;
+    int target = 0;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        DragRow *r = m_rows.at(i);
+        if (r == m_dragRow)
+            continue;
+        const QPoint center = r->mapToGlobal(QPoint(r->width() / 2, r->height() / 2));
+        if (globalPos.y() > center.y())
+            ++target;
+    }
+    const int old = m_rows.indexOf(m_dragRow);
+    if (old < 0 || target == old)
+        return;
+    m_layout->removeWidget(m_dragRow);
+    m_rows.removeAt(old);
+    target = qBound(0, target, m_rows.size());
+    m_rows.insert(target, m_dragRow);
+    m_layout->insertWidget(target, m_dragRow);
+    m_dragRow->raise();
+    m_layout->activate();
+}
+
+void ReorderableRows::autoScroll()
+{
+    if (!m_dragRow)
+        return;
+    QScrollArea *scroll = nullptr;
+    QWidget *w = parentWidget();
+    while (w && !scroll) {
+        scroll = qobject_cast<QScrollArea *>(w);
+        w = w->parentWidget();
+    }
+    if (!scroll)
+        return;
+    const QPoint vpTopLeft = scroll->viewport()->mapToGlobal(QPoint(0, 0));
+    const QRect vpRect(vpTopLeft, scroll->viewport()->size());
+    const int margin = 44;
+    int dy = 0;
+    if (m_lastGlobalPos.y() < vpRect.top() + margin)
+        dy = -14;
+    else if (m_lastGlobalPos.y() > vpRect.bottom() - margin)
+        dy = 14;
+    if (dy == 0)
+        return;
+    QScrollBar *bar = scroll->verticalScrollBar();
+    const int oldValue = bar->value();
+    bar->setValue(oldValue + dy);
+    if (bar->value() != oldValue) {
+        m_layout->activate();
+        reorderTo(m_lastGlobalPos);
+    }
+}
+
 } // namespace
 
 ReadingPage::ReadingPage(Database *database, QWidget *parent)
     : QScrollArea(parent)
     , m_database(database)
 {
+    const QDate today = QDate::currentDate();
+    m_reportMonth = QDate(today.year(), today.month(), 1);
     setObjectName(QStringLiteral("PageScroll"));
     setFrameShape(QFrame::NoFrame);
     setWidgetResizable(true);
@@ -487,10 +801,44 @@ void ReadingPage::reload()
             todaySeconds = secs;
     }
 
+    StatsData stats;
+    stats.daily14 = series;
+    stats.todaySeconds = todaySeconds;
+    stats.last7Seconds = last7Seconds;
+    stats.totalSeconds = qMax<qint64>(0, totalSeconds);
+    stats.sessionCount = qMax(0, sessionCount);
+
+    // 热力图：按周一对齐，往前 52 周 + 本周，共 53 列
+    const QDate currentMonday = today.addDays(-(today.dayOfWeek() - 1));
+    stats.heatStart = currentMonday.addDays(-(kHeatmapWeeks - 1) * 7);
+    stats.heatEnd = today;
+    const qint64 heatSince = QDateTime(stats.heatStart, QTime(0, 0)).toSecsSinceEpoch();
+    const qint64 heatUntil = QDateTime(today.addDays(1), QTime(0, 0)).toSecsSinceEpoch();
+    const QList<DailyReadingStat> heatRaw = reading.durationByDayRangeFor(
+                heatSince, heatUntil, m_typeFilter, &statError);
+    for (const DailyReadingStat &stat : heatRaw) {
+        const QDate day = QDate::fromString(stat.day, QStringLiteral("yyyy-MM-dd"));
+        if (day.isValid())
+            stats.heatmap.insert(day, stat.seconds);
+    }
+
+    // 24 小时时段分布：统计全部历史（按当前类型筛选）
+    stats.hours = reading.durationByHourFor(0, 0, m_typeFilter, &statError);
+
+    // 月报：默认当月，可向前翻看历史月份；不能翻到未来月份
+    const QDate currentMonth(today.year(), today.month(), 1);
+    if (!m_reportMonth.isValid() || m_reportMonth > currentMonth)
+        m_reportMonth = currentMonth;
+    stats.monthStart = m_reportMonth;
+    const QDate nextMonth = m_reportMonth.addMonths(1);
+    const qint64 monthSince = QDateTime(m_reportMonth, QTime(0, 0)).toSecsSinceEpoch();
+    const qint64 monthUntil = QDateTime(nextMonth, QTime(0, 0)).toSecsSinceEpoch();
+    stats.monthDaily = reading.durationByDayRangeFor(monthSince, monthUntil, m_typeFilter, &statError);
+    stats.monthTop = reading.topBooksFor(monthSince, monthUntil, m_typeFilter, kMonthTopBooks, &statError);
+
     buildContinueSection(continueEntries, continueError);
     buildListsRow(readingList, listError, history, historyError);
-    buildStatsSection(series, todaySeconds, last7Seconds, qMax<qint64>(0, totalSeconds),
-                      qMax(0, sessionCount), statError);
+    buildStatsSection(stats, statError);
 
     m_bodyLayout->activate();
     viewport()->update();
@@ -630,7 +978,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
     wantHead->addWidget(makeLabel(QStringLiteral("待读清单"), QStringLiteral("SectionTitle"), wantCard));
     wantHead->addWidget(makeLabel(QStringLiteral("共 %1 本").arg(list.size()), QStringLiteral("SectionHint"), wantCard));
     wantHead->addStretch(1);
-    wantHead->addWidget(makeLabel(QStringLiteral("简介页或顶部「添加待读」可加入 · 点 × 移出"),
+    wantHead->addWidget(makeLabel(QStringLiteral("按住拖动排序 · 点 × 移出"),
                                   QStringLiteral("SectionHint"), wantCard));
     wantLay->addLayout(wantHead);
 
@@ -651,16 +999,18 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
         wantLay->addWidget(emptyHint);
         wantLay->addStretch(1);
     } else {
-        const int shown = qMin(kMaxListRows, list.size());
+        const int shown = m_listExpanded ? list.size() : qMin(kMaxListRows, list.size());
+        auto *rowsHost = new ReorderableRows(wantCard);
         for (int i = 0; i < shown; ++i) {
             const ReadingListEntry &entry = list.at(i);
-            auto *row = new ClickableCard(entry.book.id, wantCard);
+            auto *row = new DragRow(entry.book.id, rowsHost);
             row->setObjectName(QStringLiteral("ReadingRow"));
             row->setFixedHeight(60);
-            row->setToolTip(QStringLiteral("查看《%1》的简介").arg(entry.book.title));
+            row->setToolTip(QStringLiteral("点击继续阅读 · 按住拖动调整顺序"));
             auto *rl = new QHBoxLayout(row);
-            rl->setContentsMargins(8, 4, 6, 4);
-            rl->setSpacing(10);
+            rl->setContentsMargins(4, 4, 6, 4);
+            rl->setSpacing(8);
+            rl->addWidget(new DragGrip(row), 0, Qt::AlignVCenter);
             rl->addWidget(makeBookCover(entry.book, row, QSize(36, 48)), 0, Qt::AlignVCenter);
 
             auto *col = new QVBoxLayout;
@@ -704,12 +1054,63 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
             });
             rl->addWidget(removeBtn, 0, Qt::AlignVCenter);
 
-            connect(row, &ClickableCard::clicked, this, &ReadingPage::readRequested);
-            wantLay->addWidget(row);
+            connect(row, &DragRow::clicked, this, &ReadingPage::readRequested);
+            rowsHost->addRow(row);
         }
-        if (list.size() > shown) {
-            wantLay->addWidget(makeLabel(QStringLiteral("还有 %1 本待读未显示").arg(list.size() - shown),
-                                         QStringLiteral("SectionHint"), wantCard));
+
+        // 未展开时，隐藏的尾部保持原顺序接在可见行后面；筛选了漫画/小说时，
+        // 另一种类型的书在全局顺序里的位置不动，只替换可见书所在的槽位。
+        QList<qint64> hiddenTail;
+        for (int i = shown; i < list.size(); ++i)
+            hiddenTail.append(list.at(i).book.id);
+        connect(rowsHost, &ReorderableRows::orderChanged, this,
+                [this, hiddenTail](const QList<qint64> &visibleIds) {
+            if (!m_database || !m_database->isOpen())
+                return;
+            QList<qint64> newVisible = visibleIds;
+            newVisible.append(hiddenTail);
+            QSet<qint64> visibleSet;
+            for (qint64 id : newVisible)
+                visibleSet.insert(id);
+            ReadingDao dao(*m_database);
+            const QList<ReadingListItem> current = dao.readingList();
+            QList<qint64> merged;
+            int k = 0;
+            for (const ReadingListItem &item : current) {
+                if (visibleSet.contains(item.bookId)) {
+                    if (k < newVisible.size())
+                        merged.append(newVisible.at(k++));
+                } else {
+                    merged.append(item.bookId);
+                }
+            }
+            while (k < newVisible.size())
+                merged.append(newVisible.at(k++));
+            QString error;
+            if (!dao.reorderReadingList(merged, &error)) {
+                emit messageRequested(QStringLiteral("待读排序保存失败：%1").arg(error));
+                reloadKeepingScroll();
+                return;
+            }
+            reloadKeepingScroll();
+            emit messageRequested(QStringLiteral("待读顺序已更新"));
+        });
+        wantLay->addWidget(rowsHost);
+
+        if (list.size() > kMaxListRows) {
+            auto *toggleBtn = new QPushButton(
+                    m_listExpanded ? QStringLiteral("收起待读清单")
+                                   : QStringLiteral("展开全部（还有 %1 本）").arg(list.size() - kMaxListRows),
+                    wantCard);
+            toggleBtn->setObjectName(QStringLiteral("GhostBtn"));
+            toggleBtn->setCursor(Qt::PointingHandCursor);
+            toggleBtn->setFocusPolicy(Qt::NoFocus);
+            toggleBtn->setFixedHeight(28);
+            connect(toggleBtn, &QPushButton::clicked, this, [this] {
+                m_listExpanded = !m_listExpanded;
+                reloadKeepingScroll();
+            });
+            wantLay->addWidget(toggleBtn, 0, Qt::AlignHCenter);
         }
         wantLay->addStretch(1);
     }
@@ -826,9 +1227,7 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
     m_bodyLayout->addLayout(twoCol);
 }
 
-void ReadingPage::buildStatsSection(const QList<DailyReadingStat> &daily, qint64 todaySeconds,
-                                    qint64 last7Seconds, qint64 totalSeconds, int sessionCount,
-                                    const QString &error)
+void ReadingPage::buildStatsSection(const StatsData &stats, const QString &error)
 {
     auto *statCard = new QFrame(m_bodyHost);
     statCard->setObjectName(QStringLiteral("Card"));
@@ -859,10 +1258,10 @@ void ReadingPage::buildStatsSection(const QList<DailyReadingStat> &daily, qint64
     tiles->setSpacing(10);
     struct TileDef { QString caption; QString value; };
     const QList<TileDef> tileDefs = {
-        { QStringLiteral("今日阅读"), formatDurationShort(todaySeconds) },
-        { QStringLiteral("近 7 天"), formatDurationShort(last7Seconds) },
-        { QStringLiteral("累计阅读"), formatDurationShort(totalSeconds) },
-        { QStringLiteral("阅读次数"), QStringLiteral("%1 次").arg(sessionCount) },
+        { QStringLiteral("今日阅读"), formatDurationShort(stats.todaySeconds) },
+        { QStringLiteral("近 7 天"), formatDurationShort(stats.last7Seconds) },
+        { QStringLiteral("累计阅读"), formatDurationShort(stats.totalSeconds) },
+        { QStringLiteral("阅读次数"), QStringLiteral("%1 次").arg(stats.sessionCount) },
     };
     for (const TileDef &def : tileDefs) {
         auto *tile = new QFrame(statCard);
@@ -878,7 +1277,7 @@ void ReadingPage::buildStatsSection(const QList<DailyReadingStat> &daily, qint64
 
     // ---------- 近 14 天柱状图 ----------
     qint64 maxSeconds = 0;
-    for (const DailyReadingStat &stat : daily)
+    for (const DailyReadingStat &stat : stats.daily14)
         maxSeconds = qMax(maxSeconds, stat.seconds);
 
     const QString todayKey = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd"));
@@ -886,7 +1285,7 @@ void ReadingPage::buildStatsSection(const QList<DailyReadingStat> &daily, qint64
     auto *chartLay = new QHBoxLayout(chartHost);
     chartLay->setContentsMargins(0, 4, 0, 0);
     chartLay->setSpacing(6);
-    for (const DailyReadingStat &stat : daily) {
+    for (const DailyReadingStat &stat : stats.daily14) {
         auto *colWidget = new QWidget(chartHost);
         colWidget->setFixedHeight(80);
         auto *col = new QVBoxLayout(colWidget);
@@ -914,11 +1313,215 @@ void ReadingPage::buildStatsSection(const QList<DailyReadingStat> &daily, qint64
     }
     statLay->addWidget(chartHost);
 
-    if (sessionCount <= 0) {
+    if (stats.sessionCount <= 0) {
         statLay->addWidget(makeLabel(QStringLiteral("还没有阅读记录；开始阅读后这里会自动累计时长并按天显示。"),
                                      QStringLiteral("SectionHint"), statCard));
     }
     m_bodyLayout->addWidget(statCard);
+
+    // ---------- 阅读热力图（近 12 个月） ----------
+    auto *heatCard = new QFrame(m_bodyHost);
+    heatCard->setObjectName(QStringLiteral("Card"));
+    auto *heatLay = new QVBoxLayout(heatCard);
+    heatLay->setContentsMargins(20, 16, 20, 14);
+    heatLay->setSpacing(8);
+
+    auto *heatHead = new QHBoxLayout;
+    heatHead->setSpacing(8);
+    heatHead->addWidget(makeLabel(QStringLiteral("阅读热力图"), QStringLiteral("SectionTitle"), heatCard));
+    heatHead->addWidget(makeLabel(QStringLiteral("近 12 个月 · %1").arg(scopeText),
+                                  QStringLiteral("SectionHint"), heatCard));
+    heatHead->addStretch(1);
+    heatHead->addWidget(makeLabel(QStringLiteral("按每天阅读时长着色 · 悬停查看"),
+                                  QStringLiteral("SectionHint"), heatCard));
+    heatLay->addLayout(heatHead);
+
+    auto *heat = new HeatmapWidget(heatCard);
+    heat->setData(stats.heatStart, stats.heatEnd, stats.heatmap);
+    heatLay->addWidget(heat);
+    m_bodyLayout->addWidget(heatCard);
+
+    // ---------- 底部两栏：左 24 小时时段分布 / 右 月报 ----------
+    auto *bottomRow = new QHBoxLayout;
+    bottomRow->setSpacing(16);
+
+    auto *hourCard = new QFrame(m_bodyHost);
+    hourCard->setObjectName(QStringLiteral("Card"));
+    auto *hourLay = new QVBoxLayout(hourCard);
+    hourLay->setContentsMargins(20, 18, 20, 18);
+    hourLay->setSpacing(10);
+
+    auto *hourHead = new QHBoxLayout;
+    hourHead->setSpacing(8);
+    hourHead->addWidget(makeLabel(QStringLiteral("阅读时段分布"), QStringLiteral("SectionTitle"), hourCard));
+    hourHead->addWidget(makeLabel(QStringLiteral("全部记录 · 按小时汇总"),
+                                  QStringLiteral("SectionHint"), hourCard));
+    hourHead->addStretch(1);
+    hourLay->addLayout(hourHead);
+
+    auto *hourWidget = new HourDistributionWidget(hourCard);
+    hourWidget->setData(stats.hours);
+    hourLay->addWidget(hourWidget);
+
+    if (hourWidget->totalSeconds() > 0 && hourWidget->peakHour() >= 0) {
+        const int peak = hourWidget->peakHour();
+        const int pct = int(qRound(hourWidget->peakHourSeconds() * 100.0
+                                   / double(hourWidget->totalSeconds())));
+        hourLay->addWidget(makeLabel(
+                QStringLiteral("最常在 %1:00–%2:00 阅读 · 占全部时长的 %3%")
+                    .arg(peak, 2, 10, QLatin1Char('0'))
+                    .arg((peak + 1) % 24, 2, 10, QLatin1Char('0'))
+                    .arg(pct),
+                QStringLiteral("SectionHint"), hourCard));
+    } else {
+        hourLay->addWidget(makeLabel(QStringLiteral("还没有阅读时段数据；开始阅读后这里会显示你最常读书的时间。"),
+                                     QStringLiteral("SectionHint"), hourCard));
+    }
+    hourLay->addStretch(1);
+    bottomRow->addWidget(hourCard, 1);
+
+    // ---------- 月报 ----------
+    auto *monthCard = new QFrame(m_bodyHost);
+    monthCard->setObjectName(QStringLiteral("Card"));
+    auto *monthLay = new QVBoxLayout(monthCard);
+    monthLay->setContentsMargins(20, 18, 20, 18);
+    monthLay->setSpacing(10);
+
+    qint64 monthSeconds = 0;
+    int monthSessions = 0;
+    int activeDays = 0;
+    int longestStreak = 0;
+    int currentStreak = 0;
+    QHash<QString, DailyReadingStat> monthByDay;
+    for (const DailyReadingStat &stat : stats.monthDaily)
+        monthByDay.insert(stat.day, stat);
+    const QDate monthEnd = stats.monthStart.addMonths(1).addDays(-1);
+    for (QDate day = stats.monthStart; day <= monthEnd; day = day.addDays(1)) {
+        const auto it = monthByDay.constFind(day.toString(QStringLiteral("yyyy-MM-dd")));
+        const qint64 secs = it != monthByDay.constEnd() ? qMax<qint64>(0, it->seconds) : 0;
+        const int sess = it != monthByDay.constEnd() ? qMax(0, it->sessions) : 0;
+        monthSeconds += secs;
+        monthSessions += sess;
+        if (sess > 0 || secs > 0) {
+            ++activeDays;
+            ++currentStreak;
+            longestStreak = qMax(longestStreak, currentStreak);
+        } else {
+            currentStreak = 0;
+        }
+    }
+    const qint64 avgPerDay = activeDays > 0 ? monthSeconds / activeDays : 0;
+
+    auto *monthHead = new QHBoxLayout;
+    monthHead->setSpacing(6);
+    monthHead->addWidget(makeLabel(QStringLiteral("月报"), QStringLiteral("SectionTitle"), monthCard));
+    monthHead->addWidget(makeLabel(monthTitleText(stats.monthStart), QStringLiteral("SectionHint"), monthCard));
+    monthHead->addStretch(1);
+
+    const QDate today = QDate::currentDate();
+    const QDate currentMonth(today.year(), today.month(), 1);
+    auto *prevBtn = new QToolButton(monthCard);
+    prevBtn->setObjectName(QStringLiteral("MonthNavBtn"));
+    prevBtn->setText(QStringLiteral("‹"));
+    prevBtn->setToolTip(QStringLiteral("上个月"));
+    prevBtn->setFixedSize(26, 26);
+    prevBtn->setCursor(Qt::PointingHandCursor);
+    prevBtn->setFocusPolicy(Qt::NoFocus);
+    connect(prevBtn, &QToolButton::clicked, this, [this] {
+        m_reportMonth = m_reportMonth.addMonths(-1);
+        reloadKeepingScroll();
+    });
+    monthHead->addWidget(prevBtn);
+
+    auto *nextBtn = new QToolButton(monthCard);
+    nextBtn->setObjectName(QStringLiteral("MonthNavBtn"));
+    nextBtn->setText(QStringLiteral("›"));
+    nextBtn->setToolTip(QStringLiteral("下个月"));
+    nextBtn->setFixedSize(26, 26);
+    nextBtn->setCursor(Qt::PointingHandCursor);
+    nextBtn->setFocusPolicy(Qt::NoFocus);
+    nextBtn->setEnabled(stats.monthStart < currentMonth);
+    connect(nextBtn, &QToolButton::clicked, this, [this] {
+        m_reportMonth = m_reportMonth.addMonths(1);
+        reloadKeepingScroll();
+    });
+    monthHead->addWidget(nextBtn);
+    monthLay->addLayout(monthHead);
+
+    auto *heroRow = new QHBoxLayout;
+    heroRow->setSpacing(14);
+    auto *heroCol = new QVBoxLayout;
+    heroCol->setSpacing(2);
+    heroCol->addWidget(makeLabel(formatDurationShort(monthSeconds),
+                                 QStringLiteral("MonthHeroValue"), monthCard));
+    heroCol->addWidget(makeLabel(QStringLiteral("本月阅读时长"),
+                                 QStringLiteral("MonthHeroLabel"), monthCard));
+    heroRow->addLayout(heroCol);
+
+    auto *monthDetailCol = new QVBoxLayout;
+    monthDetailCol->setSpacing(4);
+    monthDetailCol->addStretch(1);
+    monthDetailCol->addWidget(makeLabel(
+            monthSessions > 0
+                ? QStringLiteral("阅读 %1 天 · %2 次").arg(activeDays).arg(monthSessions)
+                : QStringLiteral("这个月还没有阅读记录"),
+            QStringLiteral("RowTitle"), monthCard));
+    monthDetailCol->addWidget(makeLabel(
+            monthSessions > 0
+                ? QStringLiteral("日均 %1 · 最长连续 %2 天")
+                      .arg(formatDurationShort(avgPerDay)).arg(longestStreak)
+                : QStringLiteral("读一点就会记在这里，也可以翻看之前的月份"),
+            QStringLiteral("SectionHint"), monthCard));
+    monthDetailCol->addStretch(1);
+    heroRow->addLayout(monthDetailCol, 1);
+    monthLay->addLayout(heroRow);
+
+    if (!stats.monthTop.isEmpty()) {
+        monthLay->addWidget(makeLabel(QStringLiteral("本月常读"), QStringLiteral("GroupLabel"), monthCard));
+        const qint64 topSeconds = qMax<qint64>(1, stats.monthTop.first().seconds);
+        for (int i = 0; i < stats.monthTop.size(); ++i) {
+            const ReadingBookStat &bookStat = stats.monthTop.at(i);
+            auto *row = new ClickableCard(bookStat.bookId, monthCard);
+            row->setObjectName(QStringLiteral("ReadingRow"));
+            row->setFixedHeight(42);
+            row->setToolTip(QStringLiteral("继续阅读《%1》").arg(bookStat.title));
+            auto *rl = new QVBoxLayout(row);
+            rl->setContentsMargins(4, 3, 4, 3);
+            rl->setSpacing(4);
+            auto *topLine = new QHBoxLayout;
+            topLine->setSpacing(8);
+            auto *rank = makeLabel(QString::number(i + 1), QStringLiteral("MonthRank"), row);
+            rank->setFixedWidth(14);
+            makeMouseTransparent(rank);
+            topLine->addWidget(rank, 0, Qt::AlignVCenter);
+            auto *title = new ElidedLabel(bookStat.title, row);
+            title->setObjectName(QStringLiteral("RowTitle"));
+            title->setToolTip(bookStat.title);
+            makeMouseTransparent(title);
+            topLine->addWidget(title, 1);
+            auto *dur = makeLabel(formatDurationShort(bookStat.seconds),
+                                  QStringLiteral("RowMeta"), row);
+            makeMouseTransparent(dur);
+            topLine->addWidget(dur, 0, Qt::AlignVCenter);
+            rl->addLayout(topLine);
+            auto *bar = new QProgressBar(row);
+            bar->setObjectName(QStringLiteral("Progress"));
+            bar->setRange(0, 100);
+            bar->setValue(qBound(0, int(qRound(bookStat.seconds * 100.0 / double(topSeconds))), 100));
+            bar->setTextVisible(false);
+            bar->setFixedHeight(4);
+            bar->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            rl->addWidget(bar);
+            connect(row, &ClickableCard::clicked, this, &ReadingPage::readRequested);
+            monthLay->addWidget(row);
+        }
+    } else if (monthSessions > 0) {
+        monthLay->addWidget(makeLabel(QStringLiteral("这个月还没有按书记录的阅读时长"),
+                                     QStringLiteral("SectionHint"), monthCard));
+    }
+
+    bottomRow->addWidget(monthCard, 1);
+    m_bodyLayout->addLayout(bottomRow);
 }
 
 #include "ReadingPage.moc"

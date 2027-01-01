@@ -2,9 +2,12 @@
 
 #include "data/Models.h"
 
+#include <QDate>
+#include <QHash>
 #include <QList>
 #include <QScrollArea>
 #include <QString>
+#include <QVector>
 
 #include <optional>
 
@@ -19,9 +22,9 @@ class QWidget;
  *  - 顶部类型筛选（全部 / 漫画 / 小说）：对继续阅读、待读清单、阅读历史、阅读统计同时生效
  *  - 继续阅读：来自 reading_progress + books，最近读过的在前，最多 6 张卡片；
  *             点击卡片先打开简介页（阅读窗口在第 11 步接入）
- *  - 待读清单：来自 reading_list + books，可在行右侧点 × 移出；添加走简介页「加入待读」或顶部「添加待读」
+ *  - 待读清单：来自 reading_list + books，可在行右侧点 × 移出；按住行拖动调整顺序（保存到 reading_list.sort_order）；
  *  - 阅读历史：来自 reading_history 联表 books，显示最近 6 条时间轴事件
- *  - 阅读统计：来自 reading_history 聚合，今日 / 近 7 天 / 累计时长 / 阅读次数 + 近 14 天柱状图
+ *  - 阅读统计：今日 / 近 7 天 / 累计时长 / 阅读次数 + 近 14 天柱状图 + 近 12 个月阅读热力图 + 24 小时时段分布 + 可翻页月报
  * 数据全部通过 BookDao / ReadingDao 读取，不使用占位假数据；没有记录时显示空状态与下一步提示。
  * 页面本身是一个滚动区：内容滚动时会从毛玻璃标题栏 / 工具栏下方穿过。
  */
@@ -62,6 +65,22 @@ private:
         bool hasProgress = false;
     };
 
+    struct StatsData
+    {
+        QList<DailyReadingStat> daily14;
+        QHash<QDate, qint64> heatmap;
+        QDate heatStart;
+        QDate heatEnd;
+        QVector<qint64> hours;
+        QList<DailyReadingStat> monthDaily;
+        QList<ReadingBookStat> monthTop;
+        QDate monthStart;
+        qint64 todaySeconds = 0;
+        qint64 last7Seconds = 0;
+        qint64 totalSeconds = 0;
+        int sessionCount = 0;
+    };
+
     void rebuild();
     QList<ContinueEntry> queryContinue(QString *error) const;
     QList<ReadingListEntry> queryReadingList(QString *error) const;
@@ -70,14 +89,14 @@ private:
     void buildContinueSection(const QList<ContinueEntry> &entries, const QString &error);
     void buildListsRow(const QList<ReadingListEntry> &list, const QString &listError,
                        const QList<HistoryItem> &history, const QString &historyError);
-    void buildStatsSection(const QList<DailyReadingStat> &daily, qint64 todaySeconds,
-                           qint64 last7Seconds, qint64 totalSeconds, int sessionCount,
-                           const QString &error);
+    void buildStatsSection(const StatsData &stats, const QString &error);
 
     QWidget *makeErrorCard(const QString &title, const QString &hint, QWidget *parent) const;
 
     Database *m_database = nullptr;
     std::optional<BookType> m_typeFilter;
+    QDate m_reportMonth;        // 月报当前查看月份（该月 1 号）
+    bool m_listExpanded = false; // 待读清单是否展开全部
 
     QList<QPushButton *> m_filterChips;
     QWidget *m_bodyHost = nullptr;

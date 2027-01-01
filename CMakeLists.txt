@@ -115,6 +115,8 @@ qt_add_executable(MojuanReader WIN32
     src/ui/AppShell.cpp
     src/ui/pages/ReadingPage.h
     src/ui/pages/ReadingPage.cpp
+    src/ui/ReadingStatsWidgets.h
+    src/ui/ReadingStatsWidgets.cpp
     src/ui/pages/ShelfPage.h
     src/ui/pages/ShelfPage.cpp
     src/ui/pages/BookDetailPage.h

@@ -334,6 +334,13 @@ QList<DailyReadingStat> ReadingDao::durationByDay(qint64 since, QString *error) 
 QList<DailyReadingStat> ReadingDao::durationByDayFor(qint64 since, std::optional<BookType> type,
                                                      QString *error) const
 {
+    return durationByDayRangeFor(since, 0, type, error);
+}
+
+QList<DailyReadingStat> ReadingDao::durationByDayRangeFor(qint64 since, qint64 until,
+                                                          std::optional<BookType> type,
+                                                          QString *error) const
+{
     // 按本机时区的自然日聚合（SQLite 的 'localtime' 修饰符）
     QSqlQuery q(m_db.db());
     QString sql = QStringLiteral(
@@ -343,11 +350,15 @@ QList<DailyReadingStat> ReadingDao::durationByDayFor(qint64 since, std::optional
     if (type.has_value())
         sql += QStringLiteral("JOIN books b ON b.id = h.book_id ");
     sql += QStringLiteral("WHERE h.started_at >= ?");
+    if (until > 0)
+        sql += QStringLiteral(" AND h.started_at < ?");
     if (type.has_value())
         sql += QStringLiteral(" AND b.type = ?");
     sql += QStringLiteral(" GROUP BY day ORDER BY day ASC");
     q.prepare(sql);
     q.addBindValue(since);
+    if (until > 0)
+        q.addBindValue(until);
     if (type.has_value())
         q.addBindValue(toDbString(*type));
     if (!q.exec()) {
@@ -360,6 +371,81 @@ QList<DailyReadingStat> ReadingDao::durationByDayFor(qint64 since, std::optional
         s.day = q.value(0).toString();
         s.seconds = q.value(1).toLongLong();
         s.sessions = q.value(2).toInt();
+        result.append(s);
+    }
+    return result;
+}
+
+QVector<qint64> ReadingDao::durationByHourFor(qint64 since, qint64 until,
+                                              std::optional<BookType> type, QString *error) const
+{
+    QVector<qint64> result(24, 0);
+    QSqlQuery q(m_db.db());
+    QString sql = QStringLiteral(
+        "SELECT CAST(strftime('%H', h.started_at, 'unixepoch', 'localtime') AS INTEGER) AS hr, "
+        "       SUM(h.duration_seconds) AS seconds "
+        "FROM reading_history h ");
+    if (type.has_value())
+        sql += QStringLiteral("JOIN books b ON b.id = h.book_id ");
+    sql += QStringLiteral("WHERE h.started_at >= ?");
+    if (until > 0)
+        sql += QStringLiteral(" AND h.started_at < ?");
+    if (type.has_value())
+        sql += QStringLiteral(" AND b.type = ?");
+    sql += QStringLiteral(" GROUP BY hr");
+    q.prepare(sql);
+    q.addBindValue(since);
+    if (until > 0)
+        q.addBindValue(until);
+    if (type.has_value())
+        q.addBindValue(toDbString(*type));
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return result;
+    }
+    while (q.next()) {
+        const int hour = q.value(0).toInt();
+        if (hour >= 0 && hour < 24)
+            result[hour] += q.value(1).toLongLong();
+    }
+    return result;
+}
+
+QList<ReadingBookStat> ReadingDao::topBooksFor(qint64 since, qint64 until,
+                                               std::optional<BookType> type, int limit,
+                                               QString *error) const
+{
+    QSqlQuery q(m_db.db());
+    QString sql = QStringLiteral(
+        "SELECT h.book_id AS book_id, b.title AS title, b.type AS type, "
+        "       SUM(h.duration_seconds) AS seconds, COUNT(*) AS sessions "
+        "FROM reading_history h JOIN books b ON b.id = h.book_id "
+        "WHERE h.started_at >= ?");
+    if (until > 0)
+        sql += QStringLiteral(" AND h.started_at < ?");
+    if (type.has_value())
+        sql += QStringLiteral(" AND b.type = ?");
+    sql += QStringLiteral(" GROUP BY h.book_id "
+                          " ORDER BY seconds DESC, sessions DESC, h.book_id ASC LIMIT ?");
+    q.prepare(sql);
+    q.addBindValue(since);
+    if (until > 0)
+        q.addBindValue(until);
+    if (type.has_value())
+        q.addBindValue(toDbString(*type));
+    q.addBindValue(qMax(1, limit));
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return {};
+    }
+    QList<ReadingBookStat> result;
+    while (q.next()) {
+        ReadingBookStat s;
+        s.bookId = q.value(0).toLongLong();
+        s.title = q.value(1).toString();
+        s.type = bookTypeFromString(q.value(2).toString());
+        s.seconds = q.value(3).toLongLong();
+        s.sessions = q.value(4).toInt();
         result.append(s);
     }
     return result;

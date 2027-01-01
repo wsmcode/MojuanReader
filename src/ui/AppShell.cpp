@@ -866,6 +866,23 @@ QLabel#StatTileValue { color: #1c1a15; font-size: 18px; font-weight: 600; backgr
 QLabel#StatTileLabel { color: #8c8578; font-size: 11px; background: transparent; }
 QLabel#ChartDay      { color: #a39b8c; font-size: 9px; background: transparent; }
 
+/* ---------- 阅读页（第 20 步）：月报 + 热力图 ---------- */
+QLabel#MonthHeroValue { color: #1c1a15; font-size: 22px; font-weight: 600; background: transparent; }
+QLabel#MonthHeroLabel { color: #8c8578; font-size: 11px; background: transparent; }
+QLabel#MonthRank      { color: #a39b8c; font-size: 11px; background: transparent; }
+QToolButton#MonthNavBtn {
+    background: #f7f4ee;
+    border: 1px solid #ebe5d8;
+    border-radius: 6px;
+    color: #6b6458;
+    font-size: 16px;
+    font-weight: 600;
+    padding: 0;
+}
+QToolButton#MonthNavBtn:hover { background: #f0e4d5; border-color: #e7d3bc; color: #865127; }
+QToolButton#MonthNavBtn:pressed { background: #e9dbc9; }
+QToolButton#MonthNavBtn:disabled { background: transparent; border-color: #efece4; color: #c3bbac; }
+
 /* ---------- 小巧的进度条 ---------- */
 QProgressBar#Progress {
     background: #ece8dd;

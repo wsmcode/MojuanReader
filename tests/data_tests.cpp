@@ -68,6 +68,7 @@ private slots:
     void chapterReplaceIsTransactional();
     void readingProgressUpsert();
     void historyStatsAndPrune();
+    void statsRangesHoursAndTopBooks();
     void readingListReorder();
     void organizationTags();
     void organizationCollections();
@@ -811,6 +812,93 @@ void DataTests::historyStatsAndPrune()
     QCOMPARE(reading.pruneHistory(0), 2);
     QCOMPARE(reading.historyCount(), 0);
     QCOMPARE(reading.totalDurationSeconds(), qint64(0));
+}
+
+void DataTests::statsRangesHoursAndTopBooks()
+{
+    Database db(newDbPath());
+    QVERIFY(db.open());
+    BookDao books(db);
+    ReadingDao reading(db);
+
+    const qint64 comicId = books.insert(makeBook(BookType::Comic, QStringLiteral("统计漫画")));
+    const qint64 novelId = books.insert(makeBook(BookType::Novel, QStringLiteral("统计小说")));
+
+    auto epoch = [](const QDate &d, const QTime &t) {
+        return QDateTime(d, t).toSecsSinceEpoch();
+    };
+    auto addHistory = [&](qint64 bookId, const QDate &d, const QTime &t, qint64 duration) {
+        HistoryEntry h;
+        h.bookId = bookId;
+        h.startedAt = epoch(d, t);
+        h.endedAt = h.startedAt + duration;
+        h.durationSeconds = duration;
+        h.detail = QStringLiteral("测试");
+        h.percent = 10.0;
+        return reading.addHistory(h) > 0;
+    };
+
+    const QDate d1(2026, 3, 5);
+    const QDate d2(2026, 3, 6);
+    const QDate d3(2026, 3, 7);
+    QVERIFY(addHistory(comicId, d1, QTime(9, 10), 600));
+    QVERIFY(addHistory(comicId, d1, QTime(21, 30), 300));
+    QVERIFY(addHistory(comicId, d2, QTime(9, 5), 1200));
+    QVERIFY(addHistory(comicId, d3, QTime(22, 0), 900));
+    QVERIFY(addHistory(novelId, d2, QTime(14, 0), 400));
+
+    // 带结束时间的按天聚合：[d1, d2) 只包含 d1
+    const qint64 d1Start = epoch(d1, QTime(0, 0));
+    const qint64 d2Start = epoch(d2, QTime(0, 0));
+    const qint64 d3Start = epoch(d3, QTime(0, 0));
+    const qint64 d4Start = epoch(d3.addDays(1), QTime(0, 0));
+    const QList<DailyReadingStat> onlyD1 = reading.durationByDayRangeFor(d1Start, d2Start, std::nullopt);
+    QCOMPARE(onlyD1.size(), 1);
+    QCOMPARE(onlyD1.at(0).day, QStringLiteral("2026-03-05"));
+    QCOMPARE(onlyD1.at(0).seconds, qint64(900));
+    QCOMPARE(onlyD1.at(0).sessions, 2);
+
+    // 类型筛选 + 上界：只统计漫画，排除 d3
+    const QList<DailyReadingStat> comicD1D2 = reading.durationByDayRangeFor(d1Start, d3Start, BookType::Comic);
+    QCOMPARE(comicD1D2.size(), 2);
+    QCOMPARE(comicD1D2.at(0).seconds, qint64(900));
+    QCOMPARE(comicD1D2.at(1).seconds, qint64(1200));
+    QCOMPARE(comicD1D2.at(1).sessions, 1);
+
+    // 按小时分布：24 个槽位，0 点与本地小时对应
+    const QVector<qint64> allHours = reading.durationByHourFor(0, 0, std::nullopt);
+    QCOMPARE(allHours.size(), 24);
+    qint64 sum = 0;
+    for (qint64 v : allHours)
+        sum += v;
+    QCOMPARE(sum, qint64(600 + 300 + 1200 + 900 + 400));
+    QCOMPARE(allHours.at(9), qint64(1800));
+    QCOMPARE(allHours.at(14), qint64(400));
+    QCOMPARE(allHours.at(21), qint64(300));
+    QCOMPARE(allHours.at(22), qint64(900));
+    QCOMPARE(allHours.at(0), qint64(0));
+
+    const QVector<qint64> comicHours = reading.durationByHourFor(0, 0, BookType::Comic);
+    QCOMPARE(comicHours.at(9), qint64(1800));
+    QCOMPARE(comicHours.at(14), qint64(0));
+    QCOMPARE(comicHours.at(22), qint64(900));
+
+    // 月报常读作品排行：按时长倒序、带书名 / 类型 / 次数，支持筛选与 limit
+    const QList<ReadingBookStat> top = reading.topBooksFor(d1Start, d4Start, std::nullopt, 5);
+    QCOMPARE(top.size(), 2);
+    QCOMPARE(top.at(0).bookId, comicId);
+    QCOMPARE(top.at(0).title, QStringLiteral("统计漫画"));
+    QCOMPARE(top.at(0).type, BookType::Comic);
+    QCOMPARE(top.at(0).seconds, qint64(3000));
+    QCOMPARE(top.at(0).sessions, 4);
+    QCOMPARE(top.at(1).bookId, novelId);
+    QCOMPARE(top.at(1).type, BookType::Novel);
+    QCOMPARE(top.at(1).seconds, qint64(400));
+    QCOMPARE(reading.topBooksFor(d1Start, d4Start, std::nullopt, 1).size(), 1);
+    const QList<ReadingBookStat> novelTop = reading.topBooksFor(d1Start, d4Start, BookType::Novel, 5);
+    QCOMPARE(novelTop.size(), 1);
+    QCOMPARE(novelTop.at(0).bookId, novelId);
+    QVERIFY(reading.topBooksFor(d1Start, d2Start, BookType::Novel).isEmpty());
 }
 
 void DataTests::readingListReorder()
