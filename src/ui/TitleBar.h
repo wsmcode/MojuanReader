@@ -29,6 +29,8 @@ public:
 
     // 标题栏上方两个角的圆角半径（由 FramelessWindow 的卡片圆角决定；0 表示直角）
     void setCornerRadii(qreal topLeft, qreal topRight);
+    qreal cornerTopLeft() const { return m_radiusTopLeft; }
+    qreal cornerTopRight() const { return m_radiusTopRight; }
 
 signals:
     void minimizeRequested();

@@ -85,6 +85,14 @@ protected:
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        // 子控件不受 TitleBar::paintEvent 的圆角裁剪约束：关闭按钮紧贴窗口右上角，
+        // 悬停红底必须同样裁到标题栏上圆角内，否则会把无边框窗口的圆角盖成直角。
+        if (auto *bar = qobject_cast<TitleBar *>(parentWidget())) {
+            const qreal tl = bar->cornerTopLeft();
+            const qreal tr = bar->cornerTopRight();
+            if (tl > 0.01 || tr > 0.01)
+                p.setClipPath(roundedPath(QRectF(bar->rect()).translated(-pos()), tl, tr, 0, 0));
+        }
 
         QColor glyph = Theme::ink();
         if (m_hover > 0.001) {
