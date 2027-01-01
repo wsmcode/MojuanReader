@@ -68,6 +68,10 @@ public:
     void openReaderAt(qint64 bookId, qint64 startFileId);   // 从指定分集开始阅读（双击分集）
     void closeAllReaders();
 
+    // 外观变化后重刷全局样式与自绘控件；隐私模式变化后重载阅读页历史区
+    void refreshAppearance();
+    void reloadForPrivacy();
+
 signals:
     // 当前页面滚动 / 切页 / 尺寸变化时发出：FramelessWindow 收到后刷新标题栏和工具栏的毛玻璃
     void contentScrolled();

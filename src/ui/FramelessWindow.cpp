@@ -2,6 +2,7 @@
 
 #include "AppShell.h"
 #include "CornerPath.h"
+#include "SideBar.h"
 #include "Theme.h"
 #include "TitleBar.h"
 #include "TopBar.h"
@@ -34,7 +35,7 @@ constexpr int kResizeBorder = 8;    // 四周缩放热区厚度（逻辑像素�
 constexpr int kCornerRadius = 10;   // 窗口圆角半径（逻辑像素）
 constexpr int kShadowMargin = 18;   // 卡片四周留给自绘阴影的透明边距（逻辑像素）
 
-// 纸白底色在 Theme.h（Theme::kPaper），这里不再单独定义
+// 纸白底色在 Theme.h（Theme::paper()），这里不再单独定义
 
 // ---------- 毛玻璃（快速模糊） ----------
 
@@ -84,7 +85,7 @@ QImage frostedFrom(const QPixmap &shot)
     // 滚动区自己不再画底色（纸白由 FramelessWindow 的圆角卡片统一画），
     // 所以抓到的快照里空白处是透明的：先垫一层纸白，再做模糊
     QImage img(shot.size(), QImage::Format_ARGB32);
-    img.fill(Theme::kPaper);
+    img.fill(Theme::paper());
     {
         QPainter p(&img);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -113,6 +114,10 @@ FramelessWindow::FramelessWindow(Database *database, AppSettings *settings, cons
     , m_libraryRoot(libraryRoot)
 {
     // 应用级偏好、数据库连接、书库路径都由 main 创建并注入（窗口不拥有它们）
+    if (m_settings) {
+        Theme::configure(m_settings->theme(), m_settings->accentColor(),
+                         m_settings->uiFontSize(), m_settings->privacyMode());
+    }
     buildUi();
     applyStyle();
     restoreLastGeometry();
@@ -163,6 +168,34 @@ void FramelessWindow::buildUi()
 
     // 页面滚动 / 切页 / 窗口尺寸变化时，刷新标题栏和工具栏的毛玻璃底图
     connect(m_shell, &AppShell::contentScrolled, this, &FramelessWindow::updateTitleBarBackdrop);
+
+    // 主题 / 强调色 / 字号 / 隐私模式改变：立即重算所有 QSS 与自绘控件配色，不重启窗口
+    if (m_settings) {
+        connect(m_settings, &AppSettings::changed, this, [this](const QString &key) {
+            if (!key.isEmpty()
+                && !key.startsWith(QLatin1String("appearance/"))
+                && key != QLatin1String("privacy/mode"))
+                return;
+            Theme::configure(m_settings->theme(), m_settings->accentColor(),
+                             m_settings->uiFontSize(), m_settings->privacyMode());
+            applyStyle();
+            if (m_shell)
+                m_shell->refreshAppearance();
+            Theme::refreshStyles(this);
+            if (key == QLatin1String("privacy/mode") && m_shell)
+                m_shell->reloadForPrivacy();
+            update();
+            if (m_titleBar)
+                m_titleBar->update();
+            if (auto *top = m_shell ? m_shell->topBar() : nullptr)
+                top->update();
+            if (auto *side = m_shell ? m_shell->sideBar() : nullptr)
+                side->update();
+            // 标题栏与工具栏的毛玻璃底图来自旧主题快照，样式刷新后下一轮事件循环重抓
+            QTimer::singleShot(0, this, &FramelessWindow::updateTitleBarBackdrop);
+            QTimer::singleShot(40, this, &FramelessWindow::updateTitleBarBackdrop);
+        });
+    }
 }
 
 void FramelessWindow::applyStyle()
@@ -170,7 +203,7 @@ void FramelessWindow::applyStyle()
     // 注意：窗口自己的背景不在这里写——FramelessWindow 重写了 paintEvent，
     // 负责画“圆角纸白卡片 + 自绘阴影”。这里只放全局滚动条和标题栏文字；
     // 主界面骨架（导航 / 工具栏 / 页面）的样式在 AppShell::applyStyle() 里
-    setStyleSheet(QStringLiteral(R"QSS(
+    Theme::setStyle(this, QStringLiteral(R"QSS(
 /* 细滚动条（所有页面共用） */
 QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
 QScrollBar::handle:vertical {
@@ -233,7 +266,7 @@ void FramelessWindow::paintEvent(QPaintEvent *event)
     }
 
     // 2) 圆角纸白卡片（透明边距处不画，露出桌面）
-    p.fillPath(roundedPath(QRectF(m_cardRect), m_rTL, m_rTR, m_rBR, m_rBL), Theme::kPaper);
+    p.fillPath(roundedPath(QRectF(m_cardRect), m_rTL, m_rTR, m_rBR, m_rBL), Theme::paper());
 }
 
 void FramelessWindow::updateCardLayout()

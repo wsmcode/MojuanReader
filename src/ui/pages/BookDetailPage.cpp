@@ -425,7 +425,7 @@ void BookDetailPage::buildUi()
     tagsHead->addStretch(1);
     m_addTagBtn = new QPushButton(QStringLiteral(" 添加"), tagsCard);
     m_addTagBtn->setObjectName(QStringLiteral("GhostBtn"));
-    m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::kInkSoft, 12));
+    m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::inkSoft(), 12));
     m_addTagBtn->setIconSize(QSize(13, 13));
     m_addTagBtn->setCursor(Qt::PointingHandCursor);
     m_addTagBtn->setFocusPolicy(Qt::NoFocus);
@@ -754,7 +754,7 @@ void BookDetailPage::buildUi()
     introHead->addWidget(m_autofillMetaBtn);
     m_editBtn = new QPushButton(QStringLiteral(" 编辑"), introCard);
     m_editBtn->setObjectName(QStringLiteral("GhostBtn"));
-    m_editBtn->setIcon(Glyphs::makeIcon(Glyphs::Edit, Theme::kInkSoft, 12));
+    m_editBtn->setIcon(Glyphs::makeIcon(Glyphs::Edit, Theme::inkSoft(), 12));
     m_editBtn->setIconSize(QSize(13, 13));
     m_editBtn->setCursor(Qt::PointingHandCursor);
     m_editBtn->setFocusPolicy(Qt::NoFocus);
@@ -1688,7 +1688,7 @@ void BookDetailPage::closeAddPanel()
         m_addPanel->hide();
     if (m_addTagBtn) {
         m_addTagBtn->setText(QStringLiteral(" 添加"));
-        m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::kInkSoft, 12));
+        m_addTagBtn->setIcon(Glyphs::makeIcon(Glyphs::Add, Theme::inkSoft(), 12));
         m_addTagBtn->setToolTip(QStringLiteral("从常用标签小池里挑选，也可以添加自定义标签"));
     }
     setCustomTagRowVisible(false);
@@ -2997,13 +2997,13 @@ void BookDetailPage::refreshEpisodePanel()
             main->setObjectName(QStringLiteral("EpisodePillMain"));
             main->setAlignment(Qt::AlignCenter);
             main->setAttribute(Qt::WA_TransparentForMouseEvents);
-            main->setStyleSheet(selected ? QStringLiteral("color:#fbfaf6;font-size:13px;font-weight:600;background:transparent;")
+            Theme::setStyle(main, selected ? QStringLiteral("color:#fbfaf6;font-size:13px;font-weight:600;background:transparent;")
                                          : QStringLiteral("color:#6b5a48;font-size:13px;font-weight:600;background:transparent;"));
             auto *sub = new QLabel(pagesFor(file) > 0 ? QStringLiteral("%1P").arg(pagesFor(file)) : QString(), pill);
             sub->setObjectName(QStringLiteral("EpisodePillSub"));
             sub->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             sub->setAttribute(Qt::WA_TransparentForMouseEvents);
-            sub->setStyleSheet(selected ? QStringLiteral("color:#f3e2cc;font-size:9px;background:transparent;")
+            Theme::setStyle(sub, selected ? QStringLiteral("color:#f3e2cc;font-size:9px;background:transparent;")
                                         : QStringLiteral("color:#a39a8a;font-size:9px;background:transparent;"));
             pl->addWidget(main);
             pl->addWidget(sub, 0, Qt::AlignRight);
@@ -3172,21 +3172,21 @@ void BookDetailPage::refreshEpisodePanel()
                                   QStringLiteral("EpisodeCoverIndex"), card);
             idx->setProperty("selected", selected);
             if (selected)
-                idx->setStyleSheet(QStringLiteral("color:#fbfaf6;background:transparent;"));
+                Theme::setStyle(idx, QStringLiteral("color:#fbfaf6;background:transparent;"));
             cl->addWidget(idx);
             const QString rawTitle = titleFor(file, i);
             auto *title = makeLabel(QFontMetrics(font()).elidedText(rawTitle, Qt::ElideRight, 145),
                                     QStringLiteral("EpisodeCoverTitle"), card);
             title->setProperty("selected", selected);
             if (selected)
-                title->setStyleSheet(QStringLiteral("color:#fbfaf6;background:transparent;"));
+                Theme::setStyle(title, QStringLiteral("color:#fbfaf6;background:transparent;"));
             title->setToolTip(rawTitle);
             cl->addWidget(title);
             auto *meta = makeLabel(pagesFor(file) > 0 ? QStringLiteral("%1 页").arg(pagesFor(file)) : QStringLiteral("漫画"),
                                    QStringLiteral("EpisodeCoverMeta"), card);
             meta->setProperty("selected", selected);
             if (selected)
-                meta->setStyleSheet(QStringLiteral("color:#f1dfc9;background:transparent;"));
+                Theme::setStyle(meta, QStringLiteral("color:#f1dfc9;background:transparent;"));
             cl->addWidget(meta);
             card->clicked = [this, fid] {
                 if (m_selectedEpisodeFileId == fid)
@@ -3222,11 +3222,11 @@ void BookDetailPage::refreshEpisodePanel()
                 pill->setCheckable(false);
                 for (QLabel *lab : pill->findChildren<QLabel *>()) {
                     if (lab->objectName() == QLatin1String("EpisodePillMain")) {
-                        lab->setStyleSheet(isSelected
+                        Theme::setStyle(lab, isSelected
                                 ? QStringLiteral("color:#fbfaf6;font-size:13px;font-weight:600;background:transparent;")
                                 : QStringLiteral("color:#6b5a48;font-size:13px;font-weight:600;background:transparent;"));
                     } else if (lab->objectName() == QLatin1String("EpisodePillSub")) {
-                        lab->setStyleSheet(isSelected
+                        Theme::setStyle(lab, isSelected
                                 ? QStringLiteral("color:#f3e2cc;font-size:9px;background:transparent;")
                                 : QStringLiteral("color:#a39a8a;font-size:9px;background:transparent;"));
                     }
@@ -3236,15 +3236,15 @@ void BookDetailPage::refreshEpisodePanel()
                     const QString name = lab->objectName();
                     if (name == QLatin1String("EpisodeCoverIndex")) {
                         lab->setProperty("selected", isSelected);
-                        lab->setStyleSheet(isSelected ? QStringLiteral("color:#fbfaf6;background:transparent;")
+                        Theme::setStyle(lab, isSelected ? QStringLiteral("color:#fbfaf6;background:transparent;")
                                                       : QString());
                     } else if (name == QLatin1String("EpisodeCoverTitle")) {
                         lab->setProperty("selected", isSelected);
-                        lab->setStyleSheet(isSelected ? QStringLiteral("color:#fbfaf6;background:transparent;")
+                        Theme::setStyle(lab, isSelected ? QStringLiteral("color:#fbfaf6;background:transparent;")
                                                       : QString());
                     } else if (name == QLatin1String("EpisodeCoverMeta")) {
                         lab->setProperty("selected", isSelected);
-                        lab->setStyleSheet(isSelected ? QStringLiteral("color:#f1dfc9;background:transparent;")
+                        Theme::setStyle(lab, isSelected ? QStringLiteral("color:#f1dfc9;background:transparent;")
                                                       : QString());
                     }
                     lab->style()->unpolish(lab);

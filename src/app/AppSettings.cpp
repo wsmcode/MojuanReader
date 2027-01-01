@@ -2,6 +2,9 @@
 
 #include "../data/TagCatalog.h"
 
+#include <QCryptographicHash>
+#include <QRandomGenerator>
+#include <QString>
 #include <algorithm>
 
 namespace {
@@ -37,6 +40,8 @@ const QString kImportAutoMetadata = QStringLiteral("import/autoMetadata");
 const QString kCoverExtractRule = QStringLiteral("cover/extractRule");
 const QString kCoverExtractIndex = QStringLiteral("cover/extractIndex");
 const QString kPrivacyMode = QStringLiteral("privacy/mode");
+const QString kAppLockSalt = QStringLiteral("privacy/appLockSalt");
+const QString kAppLockHash = QStringLiteral("privacy/appLockHash");
 const QString kLibraryRoot = QStringLiteral("library/root");
 const QString kWindowGeometry = QStringLiteral("window/geometry");
 const QString kWindowMaximized = QStringLiteral("window/maximized");
@@ -621,6 +626,64 @@ bool AppSettings::privacyMode() const
 void AppSettings::setPrivacyMode(bool enabled)
 {
     setRawIfChanged(kPrivacyMode, enabled);
+}
+
+namespace {
+
+QString deriveAppPasswordHash(const QString &saltHex, const QString &password)
+{
+    QByteArray h = (saltHex + QLatin1Char(':') + password).toUtf8();
+    const QByteArray saltBytes = QByteArray::fromHex(saltHex.toLatin1());
+    for (int i = 0; i < 12000; ++i)
+        h = QCryptographicHash::hash(h + saltBytes, QCryptographicHash::Sha256);
+    return QString::fromLatin1(h.toHex());
+}
+
+} // namespace
+
+bool AppSettings::hasAppPassword() const
+{
+    const QString salt = m_settings->value(kAppLockSalt).toString();
+    const QString hash = m_settings->value(kAppLockHash).toString();
+    return salt.size() >= 16 && hash.size() == 64;
+}
+
+bool AppSettings::verifyAppPassword(const QString &password) const
+{
+    if (!hasAppPassword() || password.isEmpty())
+        return false;
+    const QString salt = m_settings->value(kAppLockSalt).toString();
+    const QString stored = m_settings->value(kAppLockHash).toString();
+    // 固定耗时比较，避免逐字节提前返回泄露前缀信息
+    const QString calc = deriveAppPasswordHash(salt, password);
+    int diff = 0;
+    for (int i = 0; i < calc.size(); ++i)
+        diff |= calc.at(i).unicode() ^ stored.at(i).unicode();
+    return diff == 0;
+}
+
+void AppSettings::setAppPassword(const QString &password)
+{
+    if (password.isEmpty())
+        return;
+    QByteArray salt;
+    salt.reserve(16);
+    for (int i = 0; i < 16; ++i)
+        salt.append(char(QRandomGenerator::global()->bounded(256)));
+    const QString saltHex = QString::fromLatin1(salt.toHex());
+    const QString hash = deriveAppPasswordHash(saltHex, password);
+    m_settings->setValue(kAppLockSalt, saltHex);
+    m_settings->setValue(kAppLockHash, hash);
+    emit changed(kAppLockHash);
+}
+
+void AppSettings::clearAppPassword()
+{
+    if (!m_settings->contains(kAppLockSalt) && !m_settings->contains(kAppLockHash))
+        return;
+    m_settings->remove(kAppLockSalt);
+    m_settings->remove(kAppLockHash);
+    emit changed(kAppLockHash);
 }
 
 // ---- 书库位置 ----

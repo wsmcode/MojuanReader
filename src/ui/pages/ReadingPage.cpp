@@ -725,12 +725,25 @@ void ReadingPage::buildListsRow(const QList<ReadingListEntry> &list, const QStri
     auto *histHead = new QHBoxLayout;
     histHead->setSpacing(8);
     histHead->addWidget(makeLabel(QStringLiteral("阅读历史"), QStringLiteral("SectionTitle"), histCard));
-    histHead->addWidget(makeLabel(QStringLiteral("最近 %1 条").arg(history.size()), QStringLiteral("SectionHint"), histCard));
+    histHead->addWidget(makeLabel(Theme::privacyEnabled() ? QStringLiteral("已隐藏")
+                                                           : QStringLiteral("最近 %1 条").arg(history.size()),
+                                  QStringLiteral("SectionHint"), histCard));
     histHead->addStretch(1);
     histHead->addWidget(makeLabel(QStringLiteral("每次阅读一条时间轴记录"), QStringLiteral("SectionHint"), histCard));
     histLay->addLayout(histHead);
 
-    if (!historyError.isEmpty()) {
+    if (Theme::privacyEnabled()) {
+        histLay->addStretch(1);
+        auto *privTitle = makeLabel(QStringLiteral("隐私模式已开启"), QStringLiteral("CardTitle"), histCard);
+        privTitle->setAlignment(Qt::AlignCenter);
+        histLay->addWidget(privTitle);
+        auto *privHint = makeLabel(QStringLiteral("阅读历史已隐藏；关闭隐私模式后恢复显示。"),
+                                   QStringLiteral("SectionHint"), histCard);
+        privHint->setAlignment(Qt::AlignCenter);
+        privHint->setWordWrap(true);
+        histLay->addWidget(privHint);
+        histLay->addStretch(1);
+    } else if (!historyError.isEmpty()) {
         auto *err = makeLabel(QStringLiteral("读取阅读历史失败：%1").arg(historyError),
                               QStringLiteral("SectionHint"), histCard);
         err->setWordWrap(true);

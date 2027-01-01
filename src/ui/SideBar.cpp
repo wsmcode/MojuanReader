@@ -109,7 +109,7 @@ protected:
             p.drawRoundedRect(bg, 12, 12);
         }
         if (s > 0.001) {
-            QColor soft = Theme::kAccentSoft;
+            QColor soft = Theme::accentSoft();
             soft.setAlphaF(s);
             p.setPen(Qt::NoPen);
             p.setBrush(soft);
@@ -118,7 +118,7 @@ protected:
 
         // 2) 左侧竖条指示器（只在选中时出现）
         if (s > 0.001) {
-            QColor bar = Theme::kAccent;
+            QColor bar = Theme::accent();
             bar.setAlphaF(s);
             p.setPen(Qt::NoPen);
             p.setBrush(bar);
@@ -130,7 +130,7 @@ protected:
         const QColor idle(0x8c, 0x85, 0x78);
         const QColor hoverInk(0x4a, 0x45, 0x3b);
         QColor fg = Motion::mixColor(idle, hoverInk, h);
-        fg = Motion::mixColor(fg, Theme::kAccent, s);
+        fg = Motion::mixColor(fg, Theme::accent(), s);
 
         QFont iconFont(QStringLiteral("Segoe MDL2 Assets"));
         iconFont.setPixelSize(18);
@@ -220,6 +220,6 @@ void SideBar::paintEvent(QPaintEvent *event)
     Q_UNUSED(event)
     // 导航栏本身透明（纸白由 FramelessWindow 的圆角卡片统一画），只画右侧细分隔线
     QPainter p(this);
-    p.setPen(Theme::kHairline);
+    p.setPen(Theme::hairline());
     p.drawLine(width() - 1, TitleBar::kHeight, width() - 1, height());
 }

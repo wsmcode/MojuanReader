@@ -230,6 +230,35 @@ AppShell::~AppShell()
     closeAllReaders();
 }
 
+void AppShell::refreshAppearance()
+{
+    Theme::refreshStyles(this);
+    const auto all = findChildren<QWidget *>();
+    for (QWidget *w : all) {
+        if (w)
+            w->update();
+    }
+    for (const QPointer<ReadingWindow> &reader : m_readers) {
+        if (!reader)
+            continue;
+        Theme::refreshStyles(reader);
+        reader->update();
+    }
+    update();
+    if (m_sideBar)
+        m_sideBar->update();
+    if (m_topBar)
+        m_topBar->update();
+}
+
+void AppShell::reloadForPrivacy()
+{
+    if (m_reading)
+        m_reading->reloadKeepingScroll();
+    if (m_shelf)
+        m_shelf->reloadKeepingScroll();
+}
+
 void AppShell::closeAllReaders()
 {
     const QList<QPointer<ReadingWindow>> readers = m_readers;
@@ -358,7 +387,7 @@ void AppShell::applyStyle()
 {
     // 样式集中写在这里：纸白 + 墨色 + 赭石棕，圆角统一 8px / 6px
     // 颜色写死为 Theme.h 里的同一组数值（QSS 里不能直接引用 C++ 常量，改色时两边一起改）
-    setStyleSheet(QStringLiteral(R"QSS(
+    Theme::setStyle(this, QStringLiteral(R"QSS(
 /* ---------- 页面滚动区 ---------- */
 QScrollArea#PageScroll { border: none; background: transparent; }
 #PageCanvas { background: #f1efe8; }

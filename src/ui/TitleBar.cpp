@@ -23,11 +23,6 @@ const QString kGlyphClose    = QStringLiteral("\uE8BB");
 
 constexpr int kButtonWidth = 46;   // 逻辑像素，和 Windows 10 标题栏按钮同宽
 
-const QColor kPaper = Theme::kPaper;
-const QColor kGlassTint = Theme::kGlassTint;
-const QColor kHairline = Theme::kHairline;
-const QColor kInk = Theme::kInk;
-
 /**
  * 标题栏窗口按钮：背景（悬停 / 按下）和图标颜色自己画，
  * 用短动画在 透明 <-> 悬停 <-> 按下 之间过渡（时长、缓动统一来自 Motion.h）。
@@ -90,7 +85,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
 
-        QColor glyph = kInk;
+        QColor glyph = Theme::ink();
         if (m_hover > 0.001) {
             if (m_danger) {
                 // 关闭按钮：底色 红(悬停) -> 浅红(按下)，透明度随悬停进度淡入
@@ -99,11 +94,12 @@ protected:
                 QColor bg = Motion::mixColor(hover, press, m_press);
                 bg.setAlphaF(qBound(0.0, m_hover, 1.0));
                 p.fillRect(rect(), bg);
-                glyph = Motion::mixColor(kInk, QColor(Qt::white), m_hover);
+                glyph = Motion::mixColor(Theme::ink(), QColor(Qt::white), m_hover);
             } else {
                 // 最小化 / 最大化：墨色淡背景，按下更深一点
                 const qreal alpha = qBound(0.0, m_hover, 1.0) * (0.08 + 0.08 * m_press);
-                p.fillRect(rect(), QColor(28, 26, 21, qRound(alpha * 255.0)));
+                const QColor hoverBg = Theme::isDarkMode() ? QColor(238, 232, 220) : QColor(28, 26, 21);
+                p.fillRect(rect(), QColor(hoverBg.red(), hoverBg.green(), hoverBg.blue(), qRound(alpha * 255.0)));
             }
         }
 
@@ -208,13 +204,13 @@ void TitleBar::paintEvent(QPaintEvent *event)
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.drawImage(rect(), m_backdrop);
     } else {
-        p.fillRect(rect(), kPaper);
+        p.fillRect(rect(), Theme::paper());
     }
 
     // 2) 半透明纸白蒙层：底下的内容“透过来但看不清”，标题文字保持可读
-    p.fillRect(rect(), kGlassTint);
+    p.fillRect(rect(), Theme::glassTint());
 
     // 3) 底部 1px 细线（和下面内容的边界）
-    p.setPen(kHairline);
+    p.setPen(Theme::hairline());
     p.drawLine(0, height() - 1, width(), height() - 1);
 }

@@ -151,6 +151,13 @@ public:
     bool privacyMode() const;                    // 默认 false
     void setPrivacyMode(bool enabled);
 
+    // ---- 应用密码（应用锁） ----
+    // 只保存随机盐 + 多轮 SHA-256 哈希，不保存明文；密码至少 4 位由设置界面校验。
+    bool hasAppPassword() const;
+    bool verifyAppPassword(const QString &password) const;
+    void setAppPassword(const QString &password);
+    void clearAppPassword();
+
     // ---- 书库位置（为空表示用户还没在首次启动弹窗里选过） ----
     QString libraryRoot() const;
     void setLibraryRoot(const QString &path);

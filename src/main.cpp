@@ -7,6 +7,8 @@
 #include "app/LibraryPaths.h"
 #include "data/Database.h"
 #include "ui/FramelessWindow.h"
+#include "ui/PaperDialog.h"
+#include "ui/Theme.h"
 
 int main(int argc, char *argv[])
 {
@@ -23,6 +25,26 @@ int main(int argc, char *argv[])
     // 在弹窗做出来之前，或尚未选择时，先用开发期默认目录 F:/my/MojuanReader-data。
     // 书库始终在仓库 / 软件目录之外，个人数据与软件分离。
     AppSettings bootSettings;
+    // 启动前先让全局配色生效（启动锁弹窗与主窗口共用同一套主题 / 强调色 / 字号）
+    Theme::configure(bootSettings.theme(), bootSettings.accentColor(),
+                     bootSettings.uiFontSize(), bootSettings.privacyMode());
+
+    // 应用密码（启动锁）：已设置时先解锁；点取消 / 关闭则退出应用
+    if (bootSettings.hasAppPassword()) {
+        for (;;) {
+            bool ok = false;
+            const QString pw = PaperDialog::getPassword(
+                nullptr, QStringLiteral("墨卷已锁定"), QStringLiteral("请输入应用密码以解锁"),
+                &ok, false);
+            if (!ok)
+                return 0;
+            if (bootSettings.verifyAppPassword(pw))
+                break;
+            PaperDialog::information(nullptr, QStringLiteral("密码不正确"),
+                                     QStringLiteral("请重新输入应用密码。"));
+        }
+    }
+
     QString libraryRoot = bootSettings.libraryRoot();
     if (libraryRoot.isEmpty())
         libraryRoot = LibraryPaths::defaultRoot();

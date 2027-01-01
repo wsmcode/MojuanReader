@@ -83,6 +83,7 @@ private slots:
     void appSettingsDefaults();
     void appSettingsClampingAndSignals();
     void appSettingsPersistenceAndInvalidRawValues();
+    void appLockPasswordHashOnly();
 
 private:
     QString newDbPath() { return m_dir.filePath(QStringLiteral("test_%1.db").arg(++m_counter)); }
@@ -1792,6 +1793,38 @@ void DataTests::customTagCatalogAndSettings()
     QCOMPARE(s.comicCustomTagGroups().at(1).title, QStringLiteral("题材"));
     QCOMPARE(s.comicCustomTagGroups().at(1).tags, QStringList({ QStringLiteral("不应出现") }));
     QVERIFY(s.novelCustomTagGroups().isEmpty());
+}
+
+void DataTests::appLockPasswordHashOnly()
+{
+    AppSettings s(m_dir.filePath(QStringLiteral("applock.ini")));
+    QVERIFY(!s.hasAppPassword());
+    QVERIFY(!s.verifyAppPassword(QStringLiteral("1234")));
+
+    s.setAppPassword(QStringLiteral("mypw-1234"));
+    QVERIFY(s.hasAppPassword());
+    QVERIFY(s.verifyAppPassword(QStringLiteral("mypw-1234")));
+    QVERIFY(!s.verifyAppPassword(QStringLiteral("mypw-12345")));
+    QVERIFY(!s.verifyAppPassword(QString()));
+
+    // 只落盘盐和哈希，不得出现明文密码
+    s.sync();
+    QFile f(m_dir.filePath(QStringLiteral("applock.ini")));
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QByteArray body = f.readAll();
+    QVERIFY(!body.contains("mypw-1234"));
+    const QString salt = s.rawValue(QStringLiteral("privacy/appLockSalt")).toString();
+    const QString hash = s.rawValue(QStringLiteral("privacy/appLockHash")).toString();
+    QCOMPARE(salt.size(), 32);
+    QCOMPARE(hash.size(), 64);
+
+    // 重新设置密码会换新盐，旧密码失效；清除后恢复未设置
+    s.setAppPassword(QStringLiteral("another-pw"));
+    QVERIFY(!s.verifyAppPassword(QStringLiteral("mypw-1234")));
+    QVERIFY(s.verifyAppPassword(QStringLiteral("another-pw")));
+    s.clearAppPassword();
+    QVERIFY(!s.hasAppPassword());
+    QVERIFY(!s.verifyAppPassword(QStringLiteral("another-pw")));
 }
 
 QTEST_GUILESS_MAIN(DataTests)

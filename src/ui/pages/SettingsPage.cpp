@@ -187,8 +187,8 @@ const QList<SettingsCategory> &categories()
           { QStringLiteral("简介页打开方式"), QStringLiteral("启动时打开"),
             QStringLiteral("窗口位置与大小记忆"), QStringLiteral("界面语言"),
             QStringLiteral("书库位置") } },
-        { "外观与主题", "纸白底色 + 赭石棕强调色的主题体系（主题自定义后续接入）。",
-          { QStringLiteral("主题模式"), QStringLiteral("强调色（赭石棕）"), QStringLiteral("界面字体与字号") } },
+        { "外观与主题", "纸白 / 暖纸 / 夜墨三套主题、强调色与界面字号，修改后立即生效并自动记住。",
+          { QStringLiteral("主题模式"), QStringLiteral("强调色"), QStringLiteral("界面字体与字号") } },
         { "阅读", "漫画与小说共用的阅读偏好，小说排版也在这里。",
           { QStringLiteral("默认阅读模式（单页 / 双页 / 卷轴）"), QStringLiteral("漫画页间距"),
             QStringLiteral("小说默认主题"), QStringLiteral("小说字号"), QStringLiteral("小说行距"),
@@ -199,8 +199,8 @@ const QList<SettingsCategory> &categories()
         { "导入", "本地文件导入与格式相关的设置。",
           { QStringLiteral("文件传输规则（移动 / 复制 / 链接）"), QStringLiteral("ZIP 默认编码"),
             QStringLiteral("压缩包格式支持"), QStringLiteral("小说格式支持（TXT / EPUB，预留）") } },
-        { "隐私与高级", "隐私模式（占位）、阅读窗口上限与重置。",
-          { QStringLiteral("同时打开的阅读窗口上限"), QStringLiteral("隐私模式"), QStringLiteral("重置应用设置") } },
+        { "隐私与高级", "隐私模式（隐藏封面与阅读历史）、应用密码（启动锁）、阅读窗口上限与重置。",
+          { QStringLiteral("同时打开的阅读窗口上限"), QStringLiteral("隐私模式"), QStringLiteral("应用密码"), QStringLiteral("重置应用设置") } },
     };
     return list;
 }
@@ -232,8 +232,7 @@ SettingsPage::SettingsPage(AppSettings *settings, QWidget *parent)
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
     titleCol->addWidget(makeLabel(QStringLiteral("设置"), QStringLiteral("PageTitle"), canvas));
-    titleCol->addWidget(makeLabel(QStringLiteral("常用设置已接入：通用 / 阅读 / 导入 / 隐私与高级 / 标签；外观主题与书架默认项后续接入"),
-                                  QStringLiteral("PageSub"), canvas));
+    titleCol->addWidget(makeLabel(QStringLiteral("常用设置均已接入：通用 / 外观与主题 / 阅读 / 标签 / 书架 / 导入 / 隐私与高级"), QStringLiteral("PageSub"), canvas));
     lay->addLayout(titleCol);
 
     // ---------- 左分类 + 右详情 ----------
@@ -536,15 +535,137 @@ void SettingsPage::showCategory(int index)
         break;
     }
     case 1: { // ---------- 外观与主题 ----------
-        addRow(QStringLiteral("主题模式"),
-               QStringLiteral("当前固定为纸白主题（浅纸白底 + 墨色字 + 赭石棕点缀）；深色 / 扩展主题后续接入"),
-               nullptr, QStringLiteral("当前：纸白"));
-        addRow(QStringLiteral("强调色（赭石棕）"),
-               QStringLiteral("当前固定为赭石棕 #9a5f2f，自定义强调色后续接入"),
-               nullptr, QStringLiteral("待接入"));
-        addRow(QStringLiteral("界面字体与字号"),
-               QStringLiteral("当前固定为 Microsoft YaHei UI 10pt，界面字号调节后续接入"),
-               nullptr, QStringLiteral("待接入"));
+        {
+            const QString rawMode = m_settings ? m_settings->theme() : QStringLiteral("paper");
+            QString curMode = QStringLiteral("paper");
+            if (rawMode == QLatin1String("night") || rawMode == QLatin1String("dark"))
+                curMode = QStringLiteral("night");
+            else if (rawMode == QLatin1String("sepia") || rawMode == QLatin1String("warm"))
+                curMode = QStringLiteral("sepia");
+            auto *chips = makeChips(this,
+                { { QStringLiteral("paper"), QStringLiteral("纸白") },
+                  { QStringLiteral("sepia"), QStringLiteral("暖纸") },
+                  { QStringLiteral("night"), QStringLiteral("夜墨") } },
+                curMode, [this](const QString &v) {
+                    if (m_settings) {
+                        m_settings->setTheme(v);
+                        // 色块 / 选中态内联样式按新主题重画（重建当前详情行，避免旧底色残留）
+                        QTimer::singleShot(0, this, [this] {
+                            if (m_current == 1)
+                                showCategory(1);
+                        });
+                    }
+                });
+            addRow(QStringLiteral("主题模式"),
+                   QStringLiteral("纸白：浅纸白底 + 墨色字；暖纸：米黄纸张观感；夜墨：深色底 + 浅暖文字。立即生效"),
+                   chips);
+        }
+        {
+            auto *box = new QWidget(this);
+            auto *lay = new QHBoxLayout(box);
+            lay->setContentsMargins(0, 0, 0, 0);
+            lay->setSpacing(7);
+            const QColor current = m_settings ? m_settings->accentColor() : QColor(0x9a, 0x5f, 0x2f);
+            struct AccentPreset { const char *hex; const char *name; };
+            const AccentPreset presets[] = {
+                { "#9a5f2f", "赭石棕" }, { "#3f6f6a", "青黛" }, { "#3d5a80", "沉蓝" },
+                { "#8a4b3f", "绛陶" }, { "#5f6f3a", "苔绿" }, { "#7a5a82", "暮紫" },
+            };
+            auto swatches = std::make_shared<QList<QPushButton *>>();
+            auto swatchHexes = std::make_shared<QStringList>();
+            auto *nameLabel = makeLabel(QString(), QStringLiteral("RowMeta"), box);
+            auto sync = [swatches, swatchHexes, nameLabel, presets](const QString &curHex) {
+                for (int i = 0; i < swatches->size(); ++i) {
+                    QPushButton *sw = swatches->at(i);
+                    const bool on = swatchHexes->at(i).compare(curHex, Qt::CaseInsensitive) == 0;
+                    const QColor c(swatchHexes->at(i));
+                    const int lum = (c.red() * 299 + c.green() * 587 + c.blue() * 114) / 1000;
+                    sw->setText(on ? QStringLiteral("✓") : QString());
+                    const QString borderColor = on ? Theme::ink().name() : QStringLiteral("rgba(0,0,0,0.14)");
+                    const QString textColor = lum > 150 ? QStringLiteral("#1c1a15") : QStringLiteral("#fffaf2");
+                    const QString hoverColor = Theme::isDarkMode() ? QStringLiteral("rgba(255,250,242,0.85)")
+                                                                   : QStringLiteral("rgba(0,0,0,0.42)");
+                    sw->setStyleSheet(QStringLiteral(
+                        "QPushButton { background: %1; border: %2 solid %3; border-radius: 14px;"
+                        " color: %4; font-size: 15px; font-weight: 700; padding: 0; }"
+                        "QPushButton:hover { border: 2px solid %5; }")
+                        .arg(swatchHexes->at(i))
+                        .arg(on ? QStringLiteral("2px") : QStringLiteral("1px"))
+                        .arg(borderColor, textColor, hoverColor));
+                }
+                QString friendly;
+                for (const AccentPreset &ap : presets) {
+                    if (QString::fromLatin1(ap.hex).compare(curHex, Qt::CaseInsensitive) == 0)
+                        friendly = QString::fromUtf8(ap.name) + QStringLiteral(" ");
+                }
+                nameLabel->setText(friendly + curHex.toLower());
+            };
+            for (const AccentPreset &ap : presets) {
+                auto *sw = new QPushButton(box);
+                sw->setFixedSize(28, 28);
+                sw->setCursor(Qt::PointingHandCursor);
+                sw->setFocusPolicy(Qt::NoFocus);
+                sw->setToolTip(QStringLiteral("%1 %2").arg(QString::fromUtf8(ap.name), QString::fromLatin1(ap.hex)));
+                const QString hex = QString::fromLatin1(ap.hex);
+                connect(sw, &QPushButton::clicked, this, [this, hex, sync] {
+                    if (!m_settings)
+                        return;
+                    m_settings->setAccentColor(QColor(hex));
+                    sync(hex);
+                });
+                swatches->append(sw);
+                swatchHexes->append(hex);
+                lay->addWidget(sw);
+            }
+            auto *customBtn = new QPushButton(QStringLiteral("自定义…"), box);
+            customBtn->setObjectName(QStringLiteral("GhostBtn"));
+            customBtn->setFixedHeight(28);
+            customBtn->setCursor(Qt::PointingHandCursor);
+            customBtn->setFocusPolicy(Qt::NoFocus);
+            connect(customBtn, &QPushButton::clicked, this, [this, sync] {
+                if (!m_settings)
+                    return;
+                const QString curHex = m_settings->accentColor().name(QColor::HexRgb);
+                bool ok = false;
+                QString txt = PaperDialog::getText(this, QStringLiteral("自定义强调色"),
+                                                   QStringLiteral("输入 6 位十六进制颜色（例如 #3f6f6a）"),
+                                                   &ok, curHex);
+                if (!ok)
+                    return;
+                txt = txt.trimmed();
+                if (!txt.startsWith(QLatin1Char('#')))
+                    txt.prepend(QLatin1Char('#'));
+                const QColor c(txt);
+                const bool validHex = txt.size() == 7
+                        && txt.at(1) != QLatin1Char('#') && c.isValid();
+                if (!validHex) {
+                    PaperDialog::information(this, QStringLiteral("颜色格式不正确"),
+                                             QStringLiteral("请输入类似 #3f6f6a 的 6 位十六进制颜色值。"));
+                    return;
+                }
+                m_settings->setAccentColor(c);
+                sync(c.name(QColor::HexRgb));
+            });
+            lay->addWidget(customBtn);
+            lay->addWidget(nameLabel);
+            sync(current.name(QColor::HexRgb));
+            addRow(QStringLiteral("强调色"),
+                   QStringLiteral("用于主要按钮、选中态、进度与重点文字；可选预设或自定义十六进制颜色"),
+                   box);
+        }
+        {
+            const int cur = m_settings ? m_settings->uiFontSize() : 14;
+            auto *stepper = makeStepper(this, cur, AppSettings::kMinUiFontSize,
+                                        AppSettings::kMaxUiFontSize, 1,
+                [](int v) { return QStringLiteral("%1 px").arg(v); },
+                [this](int v) {
+                    if (m_settings)
+                        m_settings->setUiFontSize(v);
+                });
+            addRow(QStringLiteral("界面字体与字号"),
+                   QStringLiteral("默认 Microsoft YaHei UI 14 px；10 ~ 28 px 按比例实时缩放整个界面文字"),
+                   stepper);
+        }
         break;
     }
     case 2: { // ---------- 阅读 ----------
@@ -765,9 +886,117 @@ void SettingsPage::showCategory(int index)
             addRow(QStringLiteral("同时打开的阅读窗口上限"),
                    QStringLiteral("超过上限时打开新书会先关掉最早开的阅读窗口（会记住阅读进度）"), stepper);
         }
-        addRow(QStringLiteral("隐私模式"),
-               QStringLiteral("计划：隐藏封面与阅读历史；当前底层尚未接入，先占位"),
-               nullptr, QStringLiteral("待接入"));
+        {
+            const bool cur = m_settings && m_settings->privacyMode();
+            auto *chips = makeChips(this,
+                { { QStringLiteral("off"), QStringLiteral("关闭") },
+                  { QStringLiteral("on"), QStringLiteral("开启") } },
+                cur ? QStringLiteral("on") : QStringLiteral("off"), [this](const QString &v) {
+                    if (m_settings)
+                        m_settings->setPrivacyMode(v == QLatin1String("on"));
+                });
+            addRow(QStringLiteral("隐私模式"),
+                   QStringLiteral("开启后书架 / 简介页 / 阅读页的封面改为带锁占位块，并隐藏阅读页的阅读历史；书库数据不变，可随时关闭"),
+                   chips);
+        }
+        {
+            const bool hasPw = m_settings && m_settings->hasAppPassword();
+            auto *box = new QWidget(this);
+            auto *lay = new QHBoxLayout(box);
+            lay->setContentsMargins(0, 0, 0, 0);
+            lay->setSpacing(8);
+            auto *state = makeLabel(hasPw ? QStringLiteral("已设置") : QStringLiteral("未设置"),
+                                    QStringLiteral("Pill"), box);
+            state->setAlignment(Qt::AlignCenter);
+            state->setFixedHeight(22);
+            lay->addWidget(state);
+            auto makePwBtn = [box](const QString &text, const QString &obj) {
+                auto *b = new QPushButton(text, box);
+                b->setObjectName(obj);
+                b->setFixedHeight(28);
+                b->setCursor(Qt::PointingHandCursor);
+                b->setFocusPolicy(Qt::NoFocus);
+                return b;
+            };
+            auto verifyCurrent = [this]() -> bool {
+                if (!m_settings || !m_settings->hasAppPassword())
+                    return true;
+                bool ok = false;
+                const QString curPw = PaperDialog::getPassword(
+                    this, QStringLiteral("验证当前密码"),
+                    QStringLiteral("请输入当前应用密码以继续"), &ok, false);
+                if (!ok)
+                    return false;
+                if (!m_settings->verifyAppPassword(curPw)) {
+                    PaperDialog::information(this, QStringLiteral("密码不正确"),
+                                             QStringLiteral("当前密码不正确，操作已取消。"));
+                    return false;
+                }
+                return true;
+            };
+            if (!hasPw) {
+                auto *setBtn = makePwBtn(QStringLiteral("设置密码…"), QStringLiteral("GhostBtn"));
+                connect(setBtn, &QPushButton::clicked, this, [this] {
+                    if (!m_settings)
+                        return;
+                    bool ok = false;
+                    const QString p1 = PaperDialog::getPassword(
+                        this, QStringLiteral("设置应用密码"),
+                        QStringLiteral("设置启动应用时需要输入的密码（至少 4 位）"), &ok, true);
+                    if (!ok)
+                        return;
+                    if (p1.size() < 4) {
+                        PaperDialog::information(this, QStringLiteral("密码太短"),
+                                                 QStringLiteral("应用密码至少需要 4 个字符，请重新设置。"));
+                        return;
+                    }
+                    m_settings->setAppPassword(p1);
+                    showCategory(m_current);
+                    PaperDialog::information(this, QStringLiteral("已设置应用密码"),
+                                             QStringLiteral("应用密码已设置，下次启动墨卷时会先要求输入密码解锁。"));
+                });
+                lay->addWidget(setBtn);
+            } else {
+                auto *changeBtn = makePwBtn(QStringLiteral("修改密码…"), QStringLiteral("GhostBtn"));
+                auto *clearBtn = makePwBtn(QStringLiteral("清除密码"), QStringLiteral("TextLinkBtn"));
+                connect(changeBtn, &QPushButton::clicked, this, [this, verifyCurrent] {
+                    if (!m_settings || !verifyCurrent())
+                        return;
+                    bool ok = false;
+                    const QString p1 = PaperDialog::getPassword(
+                        this, QStringLiteral("设置新密码"),
+                        QStringLiteral("输入新的应用密码（至少 4 位）"), &ok, true);
+                    if (!ok)
+                        return;
+                    if (p1.size() < 4) {
+                        PaperDialog::information(this, QStringLiteral("密码太短"),
+                                                 QStringLiteral("应用密码至少需要 4 个字符，请重新设置。"));
+                        return;
+                    }
+                    m_settings->setAppPassword(p1);
+                    showCategory(m_current);
+                    PaperDialog::information(this, QStringLiteral("已修改密码"),
+                                             QStringLiteral("应用密码已更新，下次启动请使用新密码。"));
+                });
+                connect(clearBtn, &QPushButton::clicked, this, [this, verifyCurrent] {
+                    if (!m_settings || !verifyCurrent())
+                        return;
+                    if (!PaperDialog::confirm(this, QStringLiteral("清除应用密码"),
+                                              QStringLiteral("清除后启动墨卷将不再要求输入密码。"),
+                                              QString(), QStringLiteral("清除"), true))
+                        return;
+                    m_settings->clearAppPassword();
+                    showCategory(m_current);
+                    PaperDialog::information(this, QStringLiteral("已清除"),
+                                             QStringLiteral("应用密码已清除。"));
+                });
+                lay->addWidget(changeBtn);
+                lay->addWidget(clearBtn);
+            }
+            addRow(QStringLiteral("应用密码"),
+                   QStringLiteral("启动锁：只保存随机盐与多轮哈希，不保存明文；忘记密码无法找回，只能清除应用数据"),
+                   box);
+        }
         {
             auto *resetBtn = new QPushButton(QStringLiteral("重置全部设置…"), this);
             resetBtn->setObjectName(QStringLiteral("DangerBtn"));

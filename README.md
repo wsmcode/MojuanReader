@@ -265,9 +265,9 @@ MojuanReader/
 
 | 键 | 默认值 | 说明 / 合法范围 |
 | --- | --- | --- |
-| `appearance/theme` | `paper` | 主题模式（空值回退 `paper`） |
-| `appearance/accent` | `#9a5f2f` | 强调色（赭石棕），存 `#rrggbb`；读取到非法颜色回退默认 |
-| `appearance/fontSize` | `14` | 界面字号，夹取 10~28 |
+| `appearance/theme` | `paper` | 主题模式：`paper` 纸白 / `sepia` 暖纸 / `night` 夜墨（兼容旧值 `warm`、`dark`；空值或其它值按纸白处理） |
+| `appearance/accent` | `#9a5f2f` | 强调色（默认赭石棕），存 `#rrggbb`；读取到非法颜色回退默认 |
+| `appearance/fontSize` | `14` | 界面字号，夹取 10~28；QSS 字号按 `uiFontSize/14` 等比缩放 |
 | `startup/page` | `reading` | 启动页：`reading / shelf / last`，非法值回退 `reading` |
 | `ui/bookDetailMode` | `page` | 简介页展示方式：`page`（当前页，已实现）/ `popup`（弹窗，待实现）/ `sidebar`（侧栏，待实现），非法值回退 `page` |
 | `ui/tagPoolComic` | 漫画默认 12 个 | 漫画固定标签小池，换行分隔；键不存在用 `TagCatalog::defaultSmallPool(Comic)`，键存在但为空 = 主动清空；允许含自定义大池标签 |
@@ -282,7 +282,9 @@ MojuanReader/
 | `reading/maxWindows` | `1` | 最大窗口数，夹取 1~5 |
 | `import/fileTransferRule` | `copy` | 导入文件处理：`copy / move / link`，非法回退 `copy` |
 | `import/zipEncoding` | `auto` | ZIP 文件名编码，默认 `auto` |
-| `privacy/mode` | `false` | 隐私模式开关 |
+| `privacy/mode` | `false` | 隐私模式开关：开启后封面改为带锁占位块，阅读页阅读历史改为隐藏提示 |
+| `privacy/appLockSalt` | 无 | 应用密码随机盐（32 位十六进制）；与 `privacy/appLockHash` 成对存在 |
+| `privacy/appLockHash` | 无 | 应用密码哈希（盐 + 明文经 12000 轮 SHA-256，64 位十六进制），不保存明文 |
 | `library/root` | 空 | 用户选择的书库位置；为空表示还没选过（开发期回落到 `F:\my\MojuanReader-data`，以后接首次启动位置弹窗） |
 | `window/geometry` | 无效矩形 | 普通状态窗口位置大小（自存 `QRect`，沿用旧键名） |
 | `window/maximized` | `false` | 关闭时是否最大化（沿用旧键名） |
@@ -290,7 +292,7 @@ MojuanReader/
 - 两种构造：`AppSettings(QObject *parent)` 用 QSettings 原生位置；`AppSettings("xxx.ini")` 用指定的 `.ini`（测试隔离用）。
 - 只在值真的变化时才写并 `emit changed(key)`；getter 读取到脏数据时自动回退默认值或夹到合法范围；只读默认值不会把默认值写进配置。
 - `FramelessWindow` 改用 `AppSettings` 读写窗口状态；以后主题色 / 阅读设置 / 设置页都从这里接。
-- 以后若加入账号密码等敏感信息，走 Windows 凭据加密，不直接裸存 QSettings。
+- 应用密码（启动锁）只保存随机盐与多轮 SHA-256 哈希，QSettings 里没有明文密码；启动时在创建主窗口前用统一的 `PaperDialog` 密码弹窗解锁，点取消 / 关闭则退出；设置页可设置 / 修改 / 清除密码（修改与清除前需验证当前密码）。
 
 ## 导入链路（第 7 步，配合源码看）
 
@@ -642,7 +644,7 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 12. 第 16 步 · 合集系统（无序 / 有序合集、嵌套、跨合集移动、导入时创建）
 13. 第 17 步 · 编辑漫画（页面增删排序、单页编辑、图层、撤销重做、备份与版本回滚、图片编辑设置）
 14. ~~第 18 步 · 阅读窗口完善~~（已完成：底部浮层选集、时间/电量、亮度对比度底色、自动翻页、G 跳页、[ ] 间距快捷键、摸鱼模式、广告页标记与跳过）
-15. 第 19 步 · 设置页剩余项 + 多套主题 / 自定义配色 + 隐私模式 / 密码管理器
+15. ~~第 19 步 · 设置页剩余项 + 多套主题 / 自定义配色 + 隐私模式 / 密码管理器~~（已完成：纸白 / 暖纸 / 夜墨主题实时切换、6 个强调色预设 + 自定义十六进制色、界面字号 10~28 实时缩放；统一 `Theme` 动态调色 + `processQss` 角色感知重映射（含内联 QSS / 菜单 / 对话框 / 标题栏工具栏毛玻璃）；隐私模式隐藏封面与阅读历史；应用密码启动锁（盐 + 哈希））
 16. 第 20 步 · 阅读页统计完善（热力图 / 时长分布 / 月报 / 待读拖拽排序）
 17. 第 21 步 · 全局快捷键统一 + 多语言与简繁 + 引导 / 无障碍 / 响应式；第 22 步 · 性能缓存优化与测试 / CI
 18. 靠后阶段：内容源设置与多平台接入 → WebDAV / 云同步 / 移动端预留 → AI 接入（按 `docs/ai-api-design.md` 分阶段实现）与插件 / 脚本 / API 暴露
@@ -657,3 +659,10 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
   - **自动翻页**：设置面板可选 关 / 3s / 5s / 10s；时间到后漫画卷轴模式向下滚 0.86 屏、分页模式前进一跨页（`nextComicStep` 自动跳过广告页），小说翻页；打开设置 / 选集 / 跳页 / 目录 / 摸鱼时暂停，关闭后重排计时。
   - **快捷键**：漫画 `G` 打开居中跳页弹层（输入页码、Enter 跳转、Esc 取消，非法页码清空重输；跳页浮层打开时底条进度条几何保持不塌缩）；`[` / `]` 在 `{0,8,16,24}` 间切换页间距；`M` 或设置面板按钮标记 / 取消当前页为广告页；`` ` `` / `~` 或底条「摸鱼」胶囊切换摸鱼伪装（仿 Word 的《季度工作总结.docx - Word》假工作文档，Esc 或 `` ` `` 退出）；广告页自动跳过；底条第二行优先显示「广告页 · 双页」等状态（避免被长集名省略）。小说底条同步新增摸鱼胶囊与自动翻页。
   - **数据与测试**：schema 升级 v9 新增 `ad_pages(book_id, page_index, created_at)` 表，`ReadingDao` 新增 `adPages / setAdPage / clearAdPages`；`MojuanImportTests` 18、`MojuanDataTests` 25、`MojuanReadingTests` 17 全部通过；实机验证选集弹层切集、时间电量、设置面板全部新控件、自动翻页实际推进、`G` 跳页、`[ ]` 间距、`M` 广告标记与恢复、摸鱼伪装画面。
+
+- 第 19 步（设置页剩余项 + 多套主题 / 自定义配色 + 隐私模式 / 密码管理器）：
+  - **主题体系**：`Theme.h` 改为运行时调色板（`paper` 纸白 / `sepia` 暖纸 / `night` 夜墨），提供 `paper()/card()/ink()/accent()/...` 动态取色；所有进入控件的 QSS（AppShell 主样式、FramelessWindow、PaperDialog、ShelfPage 内联样式等）统一经 `Theme::setStyle` 记录原始 QSS 并走 `Theme::processQss`：按属性角色（文字 / 背景 / 边框）重映射颜色、识别并重算强调色家族、把低透明度深色遮罩翻成浅色、按 `uiFontSize/14` 缩放 `font-size`；主题切换时 `FramelessWindow` 重配调色板、重刷全部控件样式与标题栏 / 工具栏毛玻璃快照，自绘窗口（标题栏、导航栏、封面占位、阅读窗口）实时重绘。
+  - **外观设置**：设置页「外观与主题」接入主题模式胶囊（纸白 / 暖纸 / 夜墨）、6 个强调色圆形色块（赭石棕 / 青黛 / 沉蓝 / 绛陶 / 苔绿 / 暮紫，选中带白环与 ✓ + 名称 hex）与「自定义…」（PaperDialog 输入 6 位 hex，格式不对有提示）、界面字号步进器（10~28 px），全部立即生效并持久化。
+  - **隐私模式**：`CoverPlaceholder` 在隐私模式开启时不再绘制真实封面与书名（书架 / 简介页 / 阅读页全部生效），改画暖灰圆角块 + 锁形图标，大封面加「已隐藏」小字；阅读页 `buildListsRow` 把阅读历史替换为「隐私模式已开启 / 阅读历史已隐藏」提示，计数也改为「已隐藏」；关闭后立即恢复。
+  - **应用密码 / 密码管理器**：`AppSettings` 新增 `hasAppPassword / verifyAppPassword / setAppPassword / clearAppPassword`，使用 16 字节随机盐 + 12000 轮 SHA-256 保存，无明文；`PaperDialog::getPassword` 支持圆点掩码输入与两次确认；设置页「隐私与高级」新增隐私模式开关、应用密码行（未设置「设置密码…」；已设置「修改密码… / 清除密码」，修改与清除前先验证当前密码，至少 4 位）；`main.cpp` 启动时若已设密码则先弹出「墨卷已锁定」`PaperDialog`，验证通过后才创建主窗口，取消则退出。
+  - **测试与验证**：`MojuanDataTests` 新增 `appLockPasswordHashOnly`（验证盐 / 哈希落盘不含明文、改密换盐、清除），26 个用例通过；实机验证三套主题实时切换、自定义强调色、字号 15px 缩放、隐私模式封面与历史隐藏、设置密码弹窗掩码与两次输入、重启启动锁错误 / 正确密码、清除密码流程。

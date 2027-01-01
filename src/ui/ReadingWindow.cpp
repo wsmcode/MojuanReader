@@ -815,20 +815,20 @@ ReadingWindow::Palette ReadingWindow::palette() const
 {
     Palette c;
     // 纸白 + 墨色 + 赭石（应用默认外观；小说纸白主题的浮层也是这套）
-    c.barBg = Theme::kCard;
-    c.barLine = Theme::kHairline;
-    c.barText = Theme::kInk;
-    c.barMuted = Theme::kMuted;
+    c.barBg = Theme::card();
+    c.barLine = Theme::hairline();
+    c.barText = Theme::ink();
+    c.barMuted = Theme::muted();
     c.barHover = QColor(28, 26, 21, 16);
-    c.accent = Theme::kAccent;
-    c.accentSoft = Theme::kAccentSoft;
+    c.accent = Theme::accent();
+    c.accentSoft = Theme::accentSoft();
     c.accentSoftLine = QColor(0xe0, 0xc9, 0xae);
     c.accentText = QColor(0x86, 0x51, 0x27);
     c.stageBg = QColor(0x2b, 0x27, 0x23);     // 漫画舞台：暖调墨色
     c.stageText = QColor(0xf0, 0xec, 0xe2);
     c.stageMuted = QColor(0xa3, 0x9b, 0x8c);
-    c.track = Theme::kHairline;
-    c.trackFill = Theme::kAccent;
+    c.track = Theme::hairline();
+    c.trackFill = Theme::accent();
     c.chromeSolid = true;
     c.chromeFg = c.barText;
     c.chromeMuted = c.barMuted;
@@ -955,7 +955,7 @@ void ReadingWindow::paintEvent(QPaintEvent *event)
 
 void ReadingWindow::paintError(QPainter &p, const Palette &pal)
 {
-    p.fillRect(m_stageRect, Theme::kPaper);
+    p.fillRect(m_stageRect, Theme::paper());
     p.setPen(pal.barText);
     p.setFont(uiFont(18, true));
     p.drawText(m_stageRect.adjusted(0, -20, 0, -20), Qt::AlignCenter, QStringLiteral("打不开这本书"));

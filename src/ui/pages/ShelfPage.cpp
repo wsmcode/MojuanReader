@@ -286,7 +286,7 @@ QWidget *makeCoverTile(const ShelfPage::ShelfEntry &entry, QWidget *parent)
     top->setSpacing(4);
     if (entry.summary.finished) {
         auto *done = new QLabel(QStringLiteral("已读完"), overlay);
-        done->setStyleSheet(QStringLiteral(
+        Theme::setStyle(done, QStringLiteral(
             "background: rgba(251,250,246,0.94); color: #6d4a2a; border-radius: 8px;"
             "padding: 1px 7px; font-size: 11px; font-weight: 600;"));
         makeMouseTransparent(done);
@@ -295,7 +295,7 @@ QWidget *makeCoverTile(const ShelfPage::ShelfEntry &entry, QWidget *parent)
     top->addStretch(1);
     if (book.favoriteLevel > 0) {
         auto *star = new QLabel(QStringLiteral("★ %1").arg(book.favoriteLevel), overlay);
-        star->setStyleSheet(QStringLiteral(
+        Theme::setStyle(star, QStringLiteral(
             "background: rgba(251,250,246,0.94); color: #9a5f2f; border-radius: 8px;"
             "padding: 1px 7px; font-size: 11px; font-weight: 600;"));
         makeMouseTransparent(star);
@@ -310,7 +310,7 @@ QWidget *makeCoverTile(const ShelfPage::ShelfEntry &entry, QWidget *parent)
         bar->setValue(qBound(0, qRound(entry.summary.percent * 10.0), 1000));
         bar->setTextVisible(false);
         bar->setFixedHeight(4);
-        bar->setStyleSheet(QStringLiteral(
+        Theme::setStyle(bar, QStringLiteral(
             "QProgressBar#CoverProgress { background: rgba(28,26,21,0.22); border: none; border-radius: 2px; }"
             "QProgressBar#CoverProgress::chunk { background: #d9b98c; border-radius: 2px; }"));
         makeMouseTransparent(bar);
@@ -515,7 +515,7 @@ protected:
         // 照片/文字下面的纸白底必须自己铺满：顶层窗口是分层透明窗口，
         // 子控件留透明洞时局部重绘会把桌面漏出来（悬停时卡片右缘会出现 1px 黑线）。
         QPainter p(this);
-        p.fillRect(rect(), Theme::kPaper);
+        p.fillRect(rect(), Theme::paper());
         if (!m_hovered && !(m_checkable && m_checked))
             return;
         p.setRenderHint(QPainter::Antialiasing, true);
@@ -565,12 +565,12 @@ private:
             return;
         if (m_checked) {
             m_checkDot->setText(QStringLiteral("✓"));
-            m_checkDot->setStyleSheet(QStringLiteral(
+            Theme::setStyle(m_checkDot, QStringLiteral(
                 "QLabel { background: #9a5f2f; color: #fbfaf6; border: 1px solid #9a5f2f;"
                 "border-radius: 11px; font-size: 13px; font-weight: 700; }"));
         } else {
             m_checkDot->setText(QString());
-            m_checkDot->setStyleSheet(QStringLiteral(
+            Theme::setStyle(m_checkDot, QStringLiteral(
                 "QLabel { background: rgba(251,250,246,0.94); color: #fbfaf6; border: 1px solid #b9ad9c;"
                 "border-radius: 11px; font-size: 13px; font-weight: 700; }"));
         }
@@ -706,7 +706,7 @@ void ShelfPage::buildBatchBar(QWidget *parent)
     bl->setSpacing(8);
 
     m_batchCountLabel = new QLabel(QStringLiteral("已选 0 本"), m_batchBar);
-    m_batchCountLabel->setStyleSheet(QStringLiteral("color: #865127; font-size: 12px; font-weight: 600;"));
+    Theme::setStyle(m_batchCountLabel, QStringLiteral("color: #865127; font-size: 12px; font-weight: 600;"));
     bl->addWidget(m_batchCountLabel);
     m_batchHintLabel = new QLabel(QStringLiteral("点卡片勾选，可多选"), m_batchBar);
     m_batchHintLabel->setObjectName(QStringLiteral("SectionHint"));
@@ -999,7 +999,7 @@ void ShelfPage::buildSidebarShell()
     head->setContentsMargins(0, 0, 0, 0);
     head->setSpacing(4);
     auto *title = new QLabel(QStringLiteral("书架导航"), m_sidebarExpanded);
-    title->setStyleSheet(QStringLiteral(
+    Theme::setStyle(title, QStringLiteral(
         "color: #8c8578; font-size: 11px; font-weight: 600; background: transparent; padding-left: 4px;"));
     head->addWidget(title);
     head->addStretch(1);
@@ -1009,7 +1009,7 @@ void ShelfPage::buildSidebarShell()
     collapseBtn->setCursor(Qt::PointingHandCursor);
     collapseBtn->setFocusPolicy(Qt::NoFocus);
     collapseBtn->setToolTip(QStringLiteral("收起成竖条"));
-    collapseBtn->setStyleSheet(QStringLiteral(
+    Theme::setStyle(collapseBtn, QStringLiteral(
         "QPushButton#ShelfNavAdd { border: 1px solid #e1dcd0; background: #fbfaf6; color: #6b6458;"
         " border-radius: 6px; font-size: 13px; padding: 0; }"
         "QPushButton#ShelfNavAdd:hover { background: #f0e4d5; border-color: #e0c9ae; color: #865127; }"));
@@ -1100,7 +1100,7 @@ void ShelfPage::refreshCollapsedBar()
         btn->setCursor(Qt::PointingHandCursor);
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setToolTip(tip);
-        btn->setStyleSheet(compactStyle);
+        Theme::setStyle(btn, compactStyle);
         connect(btn, &QPushButton::clicked, this, onClick);
         return btn;
     };
@@ -1115,7 +1115,7 @@ void ShelfPage::refreshCollapsedBar()
     expand->setCursor(Qt::PointingHandCursor);
     expand->setFocusPolicy(Qt::NoFocus);
     expand->setToolTip(QStringLiteral("展开书架导航"));
-    expand->setStyleSheet(QStringLiteral(
+    Theme::setStyle(expand, QStringLiteral(
         "QPushButton#ShelfNavAdd { border: 1px solid #e1dcd0; background: #fbfaf6; color: #6b6458;"
         " border-radius: 6px; font-size: 13px; padding: 0; }"
         "QPushButton#ShelfNavAdd:hover { background: #f0e4d5; border-color: #e0c9ae; color: #865127; }"));
@@ -1196,7 +1196,7 @@ void ShelfPage::refreshSidebar()
         btn->setCursor(Qt::PointingHandCursor);
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setToolTip(tip);
-        btn->setStyleSheet(itemStyle);
+        Theme::setStyle(btn, itemStyle);
         return btn;
     };
     auto makeHLine = [this] {
@@ -1204,7 +1204,7 @@ void ShelfPage::refreshSidebar()
         line->setObjectName(QStringLiteral("ShelfNavLine"));
         line->setFixedHeight(1);
         line->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        line->setStyleSheet(QStringLiteral("QFrame#ShelfNavLine { background: #ebe6da; border: none; }"));
+        Theme::setStyle(line, QStringLiteral("QFrame#ShelfNavLine { background: #ebe6da; border: none; }"));
         return line;
     };
     auto makeSection = [](QWidget *parent) {
@@ -1221,7 +1221,7 @@ void ShelfPage::refreshSidebar()
         row->setContentsMargins(4, 2, 2, 2);
         row->setSpacing(4);
         auto *label = new QLabel(title, host);
-        label->setStyleSheet(QStringLiteral(
+        Theme::setStyle(label, QStringLiteral(
             "color: #9a9284; font-size: 11px; font-weight: 600; background: transparent;"));
         row->addWidget(label);
         row->addStretch(1);
@@ -1232,7 +1232,7 @@ void ShelfPage::refreshSidebar()
             add->setCursor(Qt::PointingHandCursor);
             add->setFocusPolicy(Qt::NoFocus);
             add->setToolTip(addTip);
-            add->setStyleSheet(QStringLiteral(
+            Theme::setStyle(add, QStringLiteral(
                 "QPushButton#ShelfNavAdd { border: 1px solid #e1dcd0; background: #fbfaf6;"
                 " color: #6b6458; border-radius: 6px; font-size: 12px; padding: 0; }"
                 "QPushButton#ShelfNavAdd:hover { background: #f0e4d5; border-color: #e0c9ae; color: #865127; }"));
@@ -1356,7 +1356,7 @@ void ShelfPage::refreshSidebar()
         if (folders.isEmpty()) {
             auto *hint = new QLabel(QStringLiteral("还没有收藏夹，点右上角 ＋ 新建"), favSec.first);
             hint->setWordWrap(true);
-            hint->setStyleSheet(QStringLiteral(
+            Theme::setStyle(hint, QStringLiteral(
                 "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
             favSec.second->addWidget(hint);
         } else {
@@ -1445,7 +1445,7 @@ void ShelfPage::refreshSidebar()
         if (cats.isEmpty()) {
             auto *hint = new QLabel(QStringLiteral("还没有分类，点右上角 ＋ 新建"), catSec.first);
             hint->setWordWrap(true);
-            hint->setStyleSheet(QStringLiteral(
+            Theme::setStyle(hint, QStringLiteral(
                 "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
             catSec.second->addWidget(hint);
         } else {
@@ -2548,10 +2548,10 @@ void ShelfPage::splitSelectedEpisodes()
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setFixedHeight(qMin(286, files.size() * 34 + 8));
     scroll->viewport()->setObjectName(QStringLiteral("DialogScrollViewport"));
-    scroll->viewport()->setStyleSheet(QStringLiteral("#DialogScrollViewport { background: transparent; }"));
+    Theme::setStyle(scroll->viewport(), QStringLiteral("#DialogScrollViewport { background: transparent; }"));
     auto *content = new QWidget(scroll);
     content->setObjectName(QStringLiteral("DialogScrollContent"));
-    content->setStyleSheet(QStringLiteral("#DialogScrollContent { background: transparent; }"));
+    Theme::setStyle(content, QStringLiteral("#DialogScrollContent { background: transparent; }"));
     auto *listLayout = new QVBoxLayout(content);
     listLayout->setContentsMargins(4, 4, 4, 4);
     listLayout->setSpacing(0);

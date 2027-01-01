@@ -89,7 +89,7 @@ TopBar::TopBar(QWidget *parent)
     m_searchBtn = new QToolButton(this);
     m_searchBtn->setObjectName(QStringLiteral("SearchBtn"));
     m_searchBtn->setFixedSize(32, 28);
-    m_searchBtn->setIcon(Glyphs::makeIcon(Glyphs::Search, Theme::kInkSoft, 14));
+    m_searchBtn->setIcon(Glyphs::makeIcon(Glyphs::Search, Theme::inkSoft(), 14));
     m_searchBtn->setIconSize(QSize(16, 16));
     m_searchBtn->setCursor(Qt::PointingHandCursor);
     m_searchBtn->setToolTip(QStringLiteral("搜索"));
@@ -172,7 +172,7 @@ void TopBar::rebuildTools(int page)
         auto *btn = new QToolButton(this);
         btn->setObjectName(def.primary ? QStringLiteral("PrimaryToolBtn") : QStringLiteral("ToolBtn"));
         btn->setText(QStringLiteral(" ") + def.text);
-        const QColor iconColor = def.primary ? Theme::kCard : Theme::kInkSoft;
+        const QColor iconColor = def.primary ? Theme::card() : Theme::inkSoft();
         btn->setIcon(Glyphs::makeIcon(def.glyph, iconColor, 13));
         btn->setIconSize(QSize(15, 15));
         btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -246,15 +246,15 @@ void TopBar::paintEvent(QPaintEvent *event)
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.drawImage(rect(), m_backdrop);
     } else {
-        p.fillRect(rect(), Theme::kPaper);
+        p.fillRect(rect(), Theme::paper());
     }
 
     // 2) 纸白蒙层：和标题栏同一配方，但稍微更“实”一点，工具按钮文字更清楚
-    QColor tint = Theme::kGlassTint;
+    QColor tint = Theme::glassTint();
     tint.setAlpha(180);
     p.fillRect(rect(), tint);
 
     // 3) 底部 1px 细线
-    p.setPen(Theme::kHairline);
+    p.setPen(Theme::hairline());
     p.drawLine(0, height() - 1, width(), height() - 1);
 }

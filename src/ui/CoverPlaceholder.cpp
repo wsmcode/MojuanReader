@@ -60,6 +60,48 @@ void CoverPlaceholder::paintEvent(QPaintEvent *event)
     // 圆角半径：按控件短边取一个温和的圆角
     const qreal radius = qBound<qreal>(3.0, qMin(width(), height()) * 0.05, 8.0);
 
+    // 隐私模式：不暴露真实封面、也不画书名文字，只显示带锁的纯色占位块
+    if (Theme::privacyEnabled()) {
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        p.fillPath(roundedPath(r, radius, radius, radius, radius), Theme::wash());
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(Theme::hairline(), 1.0));
+        p.drawPath(roundedPath(r, radius, radius, radius, radius));
+
+        const qreal shortSide = qMin<qreal>(width(), height());
+        const qreal bodyW = qBound<qreal>(10.0, shortSide * 0.34, 28.0);
+        const qreal bodyH = bodyW * 0.76;
+        const QPointF c(width() / 2.0, height() / 2.0);
+        const QRectF body(c.x() - bodyW / 2.0, c.y() - bodyH / 2.0 + bodyH * 0.18, bodyW, bodyH);
+        QPen pen(Theme::muted(), qMax<qreal>(1.3, shortSide * 0.035));
+        pen.setCapStyle(Qt::RoundCap);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        // 锁梁
+        const qreal shackleR = bodyW * 0.30;
+        QRectF shackle(body.center().x() - shackleR, body.top() - shackleR * 1.15,
+                       shackleR * 2.0, shackleR * 2.0);
+        QPainterPath arc;
+        arc.moveTo(shackle.left(), shackle.center().y() + shackleR * 0.35);
+        arc.lineTo(shackle.left(), shackle.center().y());
+        arc.arcTo(shackle, 180.0, -180.0);
+        arc.lineTo(shackle.right(), shackle.center().y() + shackleR * 0.35);
+        p.drawPath(arc);
+        // 锁身
+        p.setBrush(Theme::hairline());
+        p.setPen(Qt::NoPen);
+        p.drawRoundedRect(body, bodyW * 0.16, bodyW * 0.16);
+        if (shortSide >= 56) {
+            QFont f(QStringLiteral("Microsoft YaHei UI"));
+            f.setPixelSize(qBound(9, int(shortSide * 0.115), 12));
+            p.setFont(f);
+            p.setPen(Theme::muted());
+            p.drawText(QRectF(0, body.bottom() + 5, width(), shortSide * 0.18),
+                       Qt::AlignHCenter | Qt::AlignTop, QStringLiteral("已隐藏"));
+        }
+        return;
+    }
+
     if (!m_cover.isNull()) {
         // 真实封面：完整等比居中显示，不裁切；填不满的地方不铺底色，保持透明，
         // 让下面的纸白 / 卡片背景自然透出来，避免出现额外白边
@@ -74,7 +116,7 @@ void CoverPlaceholder::paintEvent(QPaintEvent *event)
         // 只给封面图本身描一圈细线，透明留边区域不画框
         p.setClipping(false);
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(Theme::kHairline, 1.0));
+        p.setPen(QPen(Theme::hairline(), 1.0));
         p.drawPath(roundedPath(target.adjusted(0.5, 0.5, -0.5, -0.5),
                                radius, radius, radius, radius));
         return;
@@ -92,7 +134,7 @@ void CoverPlaceholder::paintPlaceholder(QPainter &p, qreal radius)
     QLinearGradient base(0, 0, 0, height());
     base.setColorAt(0.0, QColor(t.r, t.g, t.b));
     base.setColorAt(0.62, QColor(0xf0, 0xec, 0xe2));
-    base.setColorAt(1.0, Theme::kCard);
+    base.setColorAt(1.0, Theme::card());
     p.fillRect(rect(), base);
 
     // 2) 底部纸白淡出：让下半部分“化”进纸白里
@@ -108,7 +150,7 @@ void CoverPlaceholder::paintPlaceholder(QPainter &p, qreal radius)
     f.setBold(true);
     f.setLetterSpacing(QFont::AbsoluteSpacing, qMax<qreal>(1.0, shortSide * 0.012));
     p.setFont(f);
-    p.setPen(Theme::kInk);
+    p.setPen(Theme::ink());
 
     const int hPad = qMax(4, int(width() * 0.12));
     QRect textRect = rect().adjusted(hPad, hPad, -hPad, -hPad);

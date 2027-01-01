@@ -45,7 +45,7 @@ PaperDialog::PaperDialog(QWidget *parent, const QString &title)
     setAttribute(Qt::WA_DeleteOnClose, false);
     setWindowTitle(title);
     setSizeGripEnabled(false);
-    setStyleSheet(styleSheet());
+    Theme::setStyle(this, styleSheet());
 
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(kShadowMargin + kCardPaddingX, kShadowMargin + kCardPaddingTop,
@@ -185,7 +185,7 @@ void PaperDialog::paintEvent(QPaintEvent *event)
 
     // 纸白圆角卡片 + 细描边（与主窗口、菜单同一套纸白 + 墨色 + 赭石棕）
     p.setPen(QPen(QColor(0xdd, 0xd6, 0xc7), 1.0));
-    p.setBrush(Theme::kCard);
+    p.setBrush(Theme::card());
     p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), kCardRadius, kCardRadius);
 }
 
@@ -259,6 +259,68 @@ QString PaperDialog::getText(QWidget *parent, const QString &title, const QStrin
     if (okOut)
         *okOut = ok;
     return ok ? edit->text().trimmed() : QString();
+}
+
+QString PaperDialog::getPassword(QWidget *parent, const QString &title, const QString &label,
+                                 bool *okOut, bool confirmMode, const QString &confirmLabel)
+{
+    PaperDialog dialog(parent, title);
+    dialog.setFixedWidth(kShadowMargin * 2 + 380);
+
+    auto *labelWidget = new QLabel(label, &dialog);
+    labelWidget->setObjectName(QStringLiteral("DialogText"));
+    labelWidget->setWordWrap(true);
+    dialog.bodyLayout()->addWidget(labelWidget);
+
+    auto *edit = new QLineEdit(&dialog);
+    edit->setEchoMode(QLineEdit::Password);
+    edit->setMaxLength(64);
+    dialog.bodyLayout()->addWidget(edit);
+
+    QLineEdit *confirmEdit = nullptr;
+    if (confirmMode) {
+        auto *confirmLab = new QLabel(confirmLabel.isEmpty() ? QStringLiteral("再次输入以确认")
+                                                             : confirmLabel,
+                                      &dialog);
+        confirmLab->setObjectName(QStringLiteral("DialogHint"));
+        confirmLab->setWordWrap(true);
+        dialog.bodyLayout()->addWidget(confirmLab);
+        confirmEdit = new QLineEdit(&dialog);
+        confirmEdit->setEchoMode(QLineEdit::Password);
+        confirmEdit->setMaxLength(64);
+        dialog.bodyLayout()->addWidget(confirmEdit);
+    }
+
+    dialog.addFooter(QStringLiteral("取消"), QStringLiteral("确定"));
+    connect(edit, &QLineEdit::returnPressed, &dialog, [&dialog, confirmEdit] {
+        if (confirmEdit && confirmEdit->text().isEmpty())
+            confirmEdit->setFocus();
+        else
+            dialog.accept();
+    });
+    if (confirmEdit)
+        connect(confirmEdit, &QLineEdit::returnPressed, &dialog, &QDialog::accept);
+    edit->setFocus();
+
+    QString result;
+    bool ok = false;
+    while (dialog.exec() == QDialog::Accepted) {
+        const QString p1 = edit->text();
+        if (confirmEdit && p1 != confirmEdit->text()) {
+            information(&dialog, QStringLiteral("两次输入不一致"), QStringLiteral("请重新输入两次相同的密码。"));
+            edit->clear();
+            confirmEdit->clear();
+            continue;
+        }
+        if (p1.isEmpty())
+            continue;
+        result = p1;
+        ok = true;
+        break;
+    }
+    if (okOut)
+        *okOut = ok;
+    return ok ? result : QString();
 }
 
 int PaperDialog::getChoice(QWidget *parent, const QString &title, const QString &label,

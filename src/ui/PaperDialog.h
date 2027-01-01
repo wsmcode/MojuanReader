@@ -41,6 +41,11 @@ public:
     static QString getText(QWidget *parent, const QString &title, const QString &label,
                            bool *okOut = nullptr, const QString &initial = QString());
 
+    /** 密码输入框（圆点掩码）；confirmMode 为真时要求输入两次并一致，取消/校验失败返回空字符串 */
+    static QString getPassword(QWidget *parent, const QString &title, const QString &label,
+                               bool *okOut = nullptr, bool confirmMode = false,
+                               const QString &confirmLabel = QString());
+
     /** 单选列表；返回选中下标，取消返回 -1 */
     static int getChoice(QWidget *parent, const QString &title, const QString &label,
                          const QStringList &items);
