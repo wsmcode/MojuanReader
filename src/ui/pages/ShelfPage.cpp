@@ -225,7 +225,9 @@ QString entryMetaText(const ShelfPage::ShelfEntry &entry)
         else
             parts << QStringLiteral("小说 · 未读");
     } else {
-        if (entry.pageCount > 0)
+        if (entry.fileCount > 1)
+            parts << QStringLiteral("%1 · 合集 %2 集").arg(kindText(entry.fileKind)).arg(entry.fileCount);
+        else if (entry.pageCount > 0)
             parts << QStringLiteral("%1 · %2 页").arg(kindText(entry.fileKind)).arg(entry.pageCount);
         else
             parts << kindText(entry.fileKind);
@@ -1565,6 +1567,7 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
         if (!files.isEmpty()) {
             e.fileKind = files.first().kind;
             e.filePath = files.first().path;
+            e.fileCount = files.size();
         }
         entries.append(e);
     }

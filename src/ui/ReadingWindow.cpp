@@ -184,6 +184,29 @@ ReadingWindow::~ReadingWindow() = default;
 // 数据载入
 // =====================================================================
 
+std::pair<int, int> ReadingWindow::comicSpread(int page) const
+{
+    if (!m_isComic || m_comic.episodeCount() <= 0)
+        return {page, -1};
+    const int ep = m_comic.episodeOfPage(page);
+    if (ep < 0)
+        return {page, -1};
+    const int start = m_comic.firstPageOfEpisode(ep);
+    const int count = m_comic.episodePageCount(ep);
+    const auto sp = ReaderMath::spreadForPage(page - start, count, true);
+    return {start + sp.first, sp.second >= 0 ? start + sp.second : -1};
+}
+
+int ReadingWindow::comicEpisodeStart(int episode) const
+{
+    return m_comic.firstPageOfEpisode(episode);
+}
+
+int ReadingWindow::comicEpisodeCount(int episode) const
+{
+    return m_comic.episodePageCount(episode);
+}
+
 bool ReadingWindow::loadBook(qint64 bookId, QString *error)
 {
     return loadBook(bookId, -1, error);
@@ -322,24 +345,36 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
     if (m_isComic) {
         const int pc = m_comic.pageCount();
         int page = 0;
+        auto episodeByFile = [this](qint64 fileId) {
+            for (int ep = 0; ep < m_comic.episodeCount(); ++ep) {
+                if (m_comic.fileIdOfEpisode(ep) == fileId)
+                    return ep;
+            }
+            return -1;
+        };
         if (startFileId > 0 && pc > 0) {
             // 双击某一集进入：忽略上次进度，直接从这一集第一页开始
-            int targetEp = -1;
-            for (int ep = 0; ep < m_comic.episodeCount(); ++ep) {
-                if (m_comic.fileIdOfEpisode(ep) == startFileId) {
-                    targetEp = ep;
-                    break;
-                }
-            }
+            const int targetEp = episodeByFile(startFileId);
             if (targetEp >= 0)
                 page = qBound(0, m_comic.firstPageOfEpisode(targetEp), pc - 1);
             else if (saved)
                 page = qBound(0, saved->pageIndex, pc - 1);
         } else if (saved && pc > 0) {
-            page = qBound(0, saved->pageIndex, pc - 1);
+            const int savedEp = saved->fileId > 0 ? episodeByFile(saved->fileId) : -1;
+            if (savedEp >= 0) {
+                const int start = m_comic.firstPageOfEpisode(savedEp);
+                const int count = m_comic.episodePageCount(savedEp);
+                int local = saved->pageIndex;
+                // 旧版本把整本合集拼成连续页序保存：pageCount 等于整本总页数时，pageIndex 是全书页号
+                if (saved->pageCount == pc && pc != count)
+                    local = saved->pageIndex - start;
+                page = qBound(0, start + qBound(0, local, qMax(0, count - 1)), pc - 1);
+            } else {
+                page = qBound(0, saved->pageIndex, pc - 1);
+            }
         }
         if (m_comicMode == ComicMode::Double && pc > 0)
-            page = ReaderMath::spreadForPage(page, pc, true).first;
+            page = comicSpread(page).first;
         m_pageIndex = page;
     } else {
         const int cc = m_novel.chapterCount();
@@ -749,14 +784,18 @@ QString ReadingWindow::bottomInfoText() const
     if (m_isComic) {
         const int pc = m_comic.pageCount();
         const int cur = qBound(0, m_pageIndex, qMax(0, pc - 1));
+        const int ep = m_comic.episodeOfPage(cur);
+        const int start = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+        const int cnt = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+        const int local = cur - start;
         if (m_comicMode == ComicMode::Double) {
-            const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
-            return sp.second >= 0 ? QStringLiteral("%1–%2 / %3").arg(sp.first + 1).arg(sp.second + 1).arg(pc)
-                                  : QStringLiteral("%1 / %2").arg(sp.first + 1).arg(pc);
+            const auto sp = ReaderMath::spreadForPage(local, cnt, true);
+            return sp.second >= 0 ? QStringLiteral("%1–%2 / %3").arg(sp.first + 1).arg(sp.second + 1).arg(cnt)
+                                  : QStringLiteral("%1 / %2").arg(sp.first + 1).arg(cnt);
         }
         if (m_comicMode == ComicMode::Scroll)
-            return QStringLiteral("%1 / %2 · 卷轴").arg(cur + 1).arg(pc);
-        return QStringLiteral("%1 / %2").arg(cur + 1).arg(pc);
+            return QStringLiteral("%1 / %2 · 卷轴").arg(local + 1).arg(cnt);
+        return QStringLiteral("%1 / %2").arg(local + 1).arg(cnt);
     }
     return QStringLiteral("第 %1 / %2 章").arg(m_chapter + 1).arg(m_novel.chapterCount());
 }
@@ -990,14 +1029,20 @@ QString ReadingWindow::progressBubbleText(double ratio) const
         const int pc = m_comic.pageCount();
         if (pc <= 0)
             return QString();
-        const int page = qBound(0, int(std::floor(ratio * pc)), pc - 1);
+        const int cur = qBound(0, m_pageIndex, pc - 1);
+        const int ep = m_comic.episodeOfPage(cur);
+        const int start = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+        const int cnt = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+        const int local = qBound(0, int(std::floor(ratio * cnt)), cnt - 1);
+        const QString prefix = m_comic.episodeCount() > 1 && ep >= 0
+                ? QStringLiteral("第 %1 集 · ").arg(ep + 1) : QString();
         if (m_comicMode == ComicMode::Double) {
-            const auto sp = ReaderMath::spreadForPage(page, pc, true);
+            const auto sp = ReaderMath::spreadForPage(local, cnt, true);
             if (sp.second >= 0)
-                return QStringLiteral("第 %1–%2 页 · %3%").arg(sp.first + 1).arg(sp.second + 1)
-                        .arg(qRound(double(sp.first) / pc * 100.0));
+                return prefix + QStringLiteral("第 %1–%2 页 · %3%").arg(sp.first + 1).arg(sp.second + 1)
+                        .arg(qRound(double(sp.first) / cnt * 100.0));
         }
-        return QStringLiteral("第 %1 页 · %2%").arg(page + 1).arg(qRound(double(page) / pc * 100.0));
+        return prefix + QStringLiteral("第 %1 页 · %2%").arg(local + 1).arg(qRound(double(local) / cnt * 100.0));
     }
     const int cc = m_novel.chapterCount();
     if (cc <= 0)
@@ -1061,27 +1106,28 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
     if (m_isComic) {
         const int pc = m_comic.pageCount();
         const int cur = qBound(0, m_pageIndex, qMax(0, pc - 1));
+        const int ep = m_comic.episodeOfPage(cur);
+        const int epStart = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+        const int epCount = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+        const int local = qBound(0, cur - epStart, epCount - 1);
         QString curNum, totalStr, sub;
         if (m_comicMode == ComicMode::Double) {
-            const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
+            const auto sp = ReaderMath::spreadForPage(local, epCount, true);
             curNum = sp.second >= 0 ? QStringLiteral("%1–%2").arg(sp.first + 1).arg(sp.second + 1)
                                     : QStringLiteral("%1").arg(sp.first + 1);
-            totalStr = QStringLiteral(" / %1").arg(pc);
+            totalStr = QStringLiteral(" / %1").arg(epCount);
             sub = QStringLiteral("双页");
         } else if (m_comicMode == ComicMode::Scroll) {
-            curNum = QStringLiteral("%1").arg(cur + 1);
-            totalStr = QStringLiteral(" / %1").arg(pc);
+            curNum = QStringLiteral("%1").arg(local + 1);
+            totalStr = QStringLiteral(" / %1").arg(epCount);
             sub = QStringLiteral("卷轴");
         } else {
-            curNum = QStringLiteral("%1").arg(cur + 1);
-            totalStr = QStringLiteral(" / %1").arg(pc);
+            curNum = QStringLiteral("%1").arg(local + 1);
+            totalStr = QStringLiteral(" / %1").arg(epCount);
             sub = QStringLiteral("单页");
         }
-        if (m_comic.episodeCount() > 1) {
-            const int ep = m_comic.episodeOfPage(cur);
-            if (ep >= 0)
-                sub += QStringLiteral(" · 第 %1 集 %2").arg(ep + 1).arg(m_comic.episodeTitle(ep));
-        }
+        if (m_comic.episodeCount() > 1 && ep >= 0)
+            sub += QStringLiteral(" · 第 %1 集 %2").arg(ep + 1).arg(m_comic.episodeTitle(ep));
         if (qAbs(m_zoom - 1.0) > 0.001)
             sub += QStringLiteral(" · %1%").arg(qRound(m_zoom * 100.0));
         const QFont f1 = uiFont(15, true);
@@ -1272,7 +1318,7 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
     // ---- 单页 / 双页：画面贴满舞台，上下 / 左右都不留白边 ----
     QVector<int> pages;
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
+        const auto sp = comicSpread(m_pageIndex);
         pages.append(sp.first);
         if (sp.second >= 0)
             pages.append(sp.second);
@@ -1341,7 +1387,7 @@ QSizeF ReadingWindow::comicContentSize()
         return QSizeF();
     QVector<int> pages;
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = ReaderMath::spreadForPage(m_pageIndex, m_comic.pageCount(), true);
+        const auto sp = comicSpread(m_pageIndex);
         pages.append(sp.first);
         if (sp.second >= 0)
             pages.append(sp.second);
@@ -1396,7 +1442,7 @@ QSet<int> ReadingWindow::comicVisiblePages()
     if (pc <= 0)
         return s;
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
+        const auto sp = comicSpread(m_pageIndex);
         s.insert(sp.first);
         if (sp.second >= 0)
             s.insert(sp.second);
@@ -1500,7 +1546,7 @@ void ReadingWindow::preloadAround()
         for (int i = cur + 1; i < qMin(pc, cur + 1 + n); ++i)
             wanted.append(i);
     } else if (m_comicMode == ComicMode::Double) {
-        const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
+        const auto sp = comicSpread(m_pageIndex);
         const int start = (sp.second >= 0 ? sp.second : sp.first) + 1;
         for (int i = start; i < qMin(pc, start + n); ++i)
             wanted.append(i);
@@ -1526,7 +1572,7 @@ int ReadingWindow::comicVisibleLastPage()
     if (pc <= 0)
         return 0;
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = ReaderMath::spreadForPage(m_pageIndex, pc, true);
+        const auto sp = comicSpread(m_pageIndex);
         return sp.second >= 0 ? sp.second : sp.first;
     }
     if (m_comicMode == ComicMode::Scroll)
@@ -1558,7 +1604,7 @@ void ReadingWindow::setComicMode(ComicMode mode, bool persist)
     invalidateScaledCache();
 
     if (mode == ComicMode::Double)
-        m_pageIndex = ReaderMath::spreadForPage(m_pageIndex, pc, true).first;
+        m_pageIndex = comicSpread(m_pageIndex).first;
     m_pageIndex = qBound(0, m_pageIndex, pc - 1);
     if (mode == ComicMode::Scroll) {
         ensureScrollMetrics();
@@ -1623,7 +1669,7 @@ void ReadingWindow::setComicPage(int pageIndex, bool resetPan)
         m_scrollPanX = 0.0;
     }
     if (m_comicMode == ComicMode::Double)
-        m_pageIndex = ReaderMath::spreadForPage(pageIndex, pc, true).first;
+        m_pageIndex = comicSpread(pageIndex).first;
     else
         m_pageIndex = pageIndex;
     if (m_comicMode == ComicMode::Scroll)
@@ -1645,9 +1691,18 @@ void ReadingWindow::nextComicStep()
         return;
     }
     if (m_comicMode == ComicMode::Double) {
-        const int next = ReaderMath::nextSpreadStart(m_pageIndex, pc, true);
-        if (next != m_pageIndex)
-            setComicPage(next, true);
+        const auto sp = comicSpread(m_pageIndex);
+        const int ep = m_comic.episodeOfPage(sp.first);
+        if (ep < 0)
+            return;
+        const int start = m_comic.firstPageOfEpisode(ep);
+        const int count = qMax(1, m_comic.episodePageCount(ep));
+        const int local = sp.first - start;
+        const int nextLocal = ReaderMath::nextSpreadStart(local, count, true);
+        if (nextLocal != local)
+            setComicPage(start + nextLocal, true);
+        else if (ep + 1 < m_comic.episodeCount())
+            setComicPage(m_comic.firstPageOfEpisode(ep + 1), true);   // 这一集读完，进入下一集第一页
         return;
     }
     if (m_pageIndex < pc - 1)
@@ -1666,9 +1721,24 @@ void ReadingWindow::prevComicStep()
         return;
     }
     if (m_comicMode == ComicMode::Double) {
-        const int prev = ReaderMath::prevSpreadStart(m_pageIndex, pc, true);
-        if (prev != m_pageIndex)
-            setComicPage(prev, true);
+        const auto sp = comicSpread(m_pageIndex);
+        const int ep = m_comic.episodeOfPage(sp.first);
+        if (ep < 0)
+            return;
+        const int start = m_comic.firstPageOfEpisode(ep);
+        const int count = qMax(1, m_comic.episodePageCount(ep));
+        const int local = sp.first - start;
+        const int prevLocal = ReaderMath::prevSpreadStart(local, count, true);
+        if (prevLocal != local) {
+            setComicPage(start + prevLocal, true);
+        } else if (ep > 0) {
+            // 回到上一集的最后一屏
+            const int prevEp = ep - 1;
+            const int pStart = m_comic.firstPageOfEpisode(prevEp);
+            const int pCount = qMax(1, m_comic.episodePageCount(prevEp));
+            const auto psp = ReaderMath::spreadForPage(pCount - 1, pCount, true);
+            setComicPage(pStart + psp.first, true);
+        }
         return;
     }
     if (m_pageIndex > 0)
@@ -2152,8 +2222,20 @@ double ReadingWindow::progressRatio() const
 {
     if (!m_ready)
         return 0.0;
-    if (m_isComic)
-        return ReaderMath::comicPercent(m_pageIndex, m_comic.pageCount()) / 100.0;
+    if (m_isComic) {
+        // 进度条按“当前这一集”的页数走，不把 5 集拼成 60 页的一条进度
+        const int pc = m_comic.pageCount();
+        if (pc <= 0)
+            return 0.0;
+        const int cur = qBound(0, m_pageIndex, pc - 1);
+        const int ep = m_comic.episodeOfPage(cur);
+        if (ep >= 0) {
+            const int start = m_comic.firstPageOfEpisode(ep);
+            const int cnt = qMax(1, m_comic.episodePageCount(ep));
+            return ReaderMath::comicPercent(cur - start, cnt) / 100.0;
+        }
+        return ReaderMath::comicPercent(cur, pc) / 100.0;
+    }
     return ReaderMath::novelPercent(m_chapter, m_novel.chapterCount(), novelFraction()) / 100.0;
 }
 
@@ -2184,17 +2266,21 @@ void ReadingWindow::saveProgressNow()
             ensureScrollMetrics();
             m_pageIndex = currentScrollPage();
         }
-        pr.pageIndex = qBound(0, m_pageIndex, qMax(0, pc - 1));
-        pr.pageCount = pc;
-        if (pc > 0) {
-            const qint64 epFile = m_comic.fileIdOfPage(pr.pageIndex);
-            if (epFile > 0)
-                pr.fileId = epFile;
-        }
-        pr.chapterId = m_chapters.isEmpty() ? 0 : m_chapters.first().id;
-        pr.chapterIndex = 0;
+        const int cur = qBound(0, m_pageIndex, qMax(0, pc - 1));
+        const int ep = m_comic.episodeOfPage(cur);
+        const int epStart = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+        const int epCount = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+        const int local = qBound(0, cur - epStart, epCount - 1);
+        // pageIndex / pageCount 按“集内页号”保存，同时记录所属集 fileId 与集序号；
+        // percent 仍按整本合集算，书架 / 继续阅读能看出这组合集整体读到哪了
+        pr.pageIndex = local;
+        pr.pageCount = epCount;
+        pr.fileId = ep >= 0 ? m_comic.fileIdOfEpisode(ep) : (pc > 0 ? m_comic.fileIdOfPage(cur) : m_fileId);
+        pr.chapterId = m_chapters.isEmpty() ? 0
+                : (ep >= 0 && ep < m_chapters.size() ? m_chapters.at(ep).id : m_chapters.first().id);
+        pr.chapterIndex = ep >= 0 ? ep : 0;
         pr.position = 0.0;
-        pr.percent = ReaderMath::comicPercent(pr.pageIndex, pc);
+        pr.percent = ReaderMath::comicPercent(cur, pc);
         pr.finished = (comicVisibleLastPage() >= pc - 1);
     } else {
         ensureNovelDoc();
@@ -2231,7 +2317,16 @@ void ReadingWindow::addHistoryForSession()
     if (m_isComic) {
         const int pc = m_comic.pageCount();
         const int page = qBound(0, m_pageIndex, qMax(0, pc - 1));
-        e.detail = pc > 0 ? QStringLiteral("第 %1 页").arg(page + 1) : QStringLiteral("漫画");
+        const int ep = m_comic.episodeOfPage(page);
+        if (ep >= 0) {
+            const int epStart = m_comic.firstPageOfEpisode(ep);
+            const int local = qBound(0, page - epStart, qMax(1, m_comic.episodePageCount(ep)) - 1);
+            e.detail = m_comic.episodeCount() > 1
+                    ? QStringLiteral("第 %1 集 · 第 %2 页").arg(ep + 1).arg(local + 1)
+                    : (pc > 0 ? QStringLiteral("第 %1 页").arg(local + 1) : QStringLiteral("漫画"));
+        } else {
+            e.detail = pc > 0 ? QStringLiteral("第 %1 页").arg(page + 1) : QStringLiteral("漫画");
+        }
         e.percent = ReaderMath::comicPercent(page, pc);
     } else {
         QString t = m_novel.chapterTitle(m_chapter);
@@ -2263,11 +2358,11 @@ void ReadingWindow::seekToRatio(double ratio)
         const int pc = m_comic.pageCount();
         if (pc <= 0)
             return;
-        int target = 0;
-        if (m_comicMode == ComicMode::Scroll)
-            target = qBound(0, int(std::floor(ratio * pc)), pc - 1);
-        else
-            target = qBound(0, int(std::floor(ratio * pc)), pc - 1);
+        const int cur = qBound(0, m_pageIndex, pc - 1);
+        const int ep = m_comic.episodeOfPage(cur);
+        const int start = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+        const int cnt = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+        const int target = start + qBound(0, int(std::floor(ratio * cnt)), cnt - 1);
         if (m_comicMode == ComicMode::Scroll) {
             ensureScrollMetrics();
             centerScrollOnPage(target);

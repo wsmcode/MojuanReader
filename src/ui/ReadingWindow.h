@@ -190,6 +190,9 @@ private:
 
     // ---- 漫画 ----
     QSize pageSize(int page);
+    std::pair<int, int> comicSpread(int page) const;
+    int comicEpisodeStart(int episode) const;
+    int comicEpisodeCount(int episode) const;
     QSizeF comicContentSize();
     int comicVisibleLastPage();
     QSet<int> comicVisiblePages();

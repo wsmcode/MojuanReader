@@ -130,6 +130,9 @@ QString continueMeta(const Book &book, const ReadingProgress &p)
     }
     if (p.pageCount > 0) {
         const int current = qBound(1, p.pageIndex + 1, p.pageCount);
+        if (p.chapterIndex > 0)
+            return QStringLiteral("第 %1 集 · 第 %2 / %3 页 · 已读 %4%")
+                    .arg(p.chapterIndex + 1).arg(current).arg(p.pageCount).arg(pct);
         return QStringLiteral("第 %1 / %2 页 · 已读 %3%").arg(current).arg(p.pageCount).arg(pct);
     }
     return QStringLiteral("已读 %1%").arg(pct);

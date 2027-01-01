@@ -31,6 +31,7 @@ public:
     QString episodeTitle(int episode) const { return m_titles.value(episode); }
     int episodeOfPage(int index) const;
     int firstPageOfEpisode(int episode) const { return m_starts.value(episode); }
+    int episodePageCount(int episode) const { return m_counts.value(episode); }
     qint64 fileIdOfEpisode(int episode) const { return m_fileIds.value(episode); }
     /** 第 index 页所属分集对应的 BookFile id（用于保存阅读进度） */
     qint64 fileIdOfPage(int index) const { return fileIdOfEpisode(episodeOfPage(index)); }

@@ -37,6 +37,7 @@ public:
     {
         BookSummary summary;
         int pageCount = 0;       // 漫画：章节 word_count 暂存页数
+        int fileCount = 0;       // 分集数量：>1 时书架卡片按“合集 · N 集”展示，不把页数相加
         FileKind fileKind = FileKind::Other;
         QString filePath;
     };

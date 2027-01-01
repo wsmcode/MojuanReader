@@ -1150,6 +1150,8 @@ void ImportTests::episodesAddReadAndDetach()
     QVERIFY2(series.open(files, QStringLiteral("auto"), &error), qPrintable(error));
     QCOMPARE(series.episodeCount(), 2);
     QCOMPARE(series.pageCount(), 5);
+    QCOMPARE(series.episodePageCount(0), 2);
+    QCOMPARE(series.episodePageCount(1), 3);
     QCOMPARE(series.episodeOfPage(0), 0);
     QCOMPARE(series.episodeOfPage(2), 1);
     QCOMPARE(series.fileIdOfPage(2), files.at(1).id);

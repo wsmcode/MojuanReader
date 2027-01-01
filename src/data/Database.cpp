@@ -363,6 +363,87 @@ bool Database::migrate(QString *error)
         }
     }
 
+    // 迁移 7 -> 8：多集漫画的旧阅读进度按整本连续页号保存（如 60 页），改成按集内页号
+    if (version < 8) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        QSqlQuery rp(d);
+        rp.exec(QStringLiteral(
+            "SELECT book_id, file_id, page_index, page_count FROM reading_progress WHERE page_count > 0"));
+        QList<QList<QVariant>> rows;
+        while (rp.next()) {
+            rows.append({rp.value(0), rp.value(1), rp.value(2), rp.value(3)});
+        }
+        rp.finish();
+        bool fmtOk = true;
+        for (const QList<QVariant> &row : rows) {
+            const qint64 bookId = row.at(0).toLongLong();
+            const qint64 fileId = row.at(1).toLongLong();
+            const int oldPage = row.at(2).toInt();
+            const int oldCount = row.at(3).toInt();
+            QSqlQuery chapters(d);
+            chapters.prepare(QStringLiteral(
+                "SELECT file_id, word_count FROM chapters WHERE book_id = ? ORDER BY index_no, id"));
+            chapters.addBindValue(bookId);
+            if (!chapters.exec()) {
+                fmtOk = false;
+                break;
+            }
+            int total = 0;
+            int ep = -1;
+            int start = 0;
+            int epCount = 0;
+            int idx = 0;
+            while (chapters.next()) {
+                const int wc = chapters.value(1).toInt();
+                if (chapters.value(0).toLongLong() == fileId) {
+                    ep = idx;
+                    start = total;
+                    epCount = wc;
+                }
+                total += wc;
+                ++idx;
+            }
+            if (ep < 0 || epCount <= 0 || oldCount != total || total <= epCount)
+                continue;   // 单集或已经是新格式（集内页数）
+            const int local = qBound(0, oldPage - start, epCount - 1);
+            QSqlQuery upd(d);
+            upd.prepare(QStringLiteral(
+                "UPDATE reading_progress SET page_index = ?, page_count = ?, chapter_index = ? WHERE book_id = ?"));
+            upd.addBindValue(local);
+            upd.addBindValue(epCount);
+            upd.addBindValue(ep);
+            upd.addBindValue(bookId);
+            if (!upd.exec()) {
+                fmtOk = false;
+                break;
+            }
+        }
+        if (fmtOk && !q.exec(QStringLiteral("PRAGMA user_version = 8"))) {
+            fmtOk = false;
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!fmtOk) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("迁移到 v8 失败: %1").arg(detail));
+            return false;
+        }
+        if (!d.commit()) {
+            const QString detail = d.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(detail));
+            return false;
+        }
+    }
+
     return true;
 }
 

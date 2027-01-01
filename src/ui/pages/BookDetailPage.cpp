@@ -1228,7 +1228,7 @@ void BookDetailPage::refreshFileInfo()
     } else {
         QString fmt = kindText(m_files.first().kind);
         if (m_files.size() > 1)
-            fmt += QStringLiteral("（共 %1 个文件）").arg(m_files.size());
+            fmt += QStringLiteral("（共 %1 集）").arg(m_files.size());
         m_infoFormat->setText(fmt);
         const QString rawName = rawFilenameStem();
         m_infoRawName->setText(rawName.isEmpty() ? QStringLiteral("—") : rawName);
@@ -1255,10 +1255,11 @@ void BookDetailPage::refreshFileInfo()
         int pages = 0;
         for (const Chapter &c : chapters)
             pages += c.wordCount;
-        if (pages <= 0)
+        if (m_files.size() > 1)
+            // 多集漫画按集展示，不把各集页数相加成“一本 60 页的漫画”
+            m_infoCount->setText(QStringLiteral("%1 集").arg(m_files.size()));
+        else if (pages <= 0)
             m_infoCount->setText(QStringLiteral("—"));
-        else if (m_files.size() > 1)
-            m_infoCount->setText(QStringLiteral("%1 页 · %2 集").arg(pages).arg(m_files.size()));
         else
             m_infoCount->setText(QStringLiteral("%1 页").arg(pages));
     }
@@ -2348,21 +2349,34 @@ void BookDetailPage::refreshPreview()
         m_previewCard->hide();
         return;
     }
-    bool hasReadable = false;
-    for (const BookFile &file : m_files) {
-        if (ImportService::sourceExists(file)) {
-            hasReadable = true;
+    // 多集漫画只预览当前选中的那一集，每集按自己的页数展示，不把整本合集拼成 60 页
+    QList<BookFile> previewFiles;
+    int episodeIdx = 0;
+    for (int i = 0; i < m_files.size(); ++i) {
+        if (m_selectedEpisodeFileId > 0 && m_files.at(i).id == m_selectedEpisodeFileId
+                && ImportService::sourceExists(m_files.at(i))) {
+            previewFiles.append(m_files.at(i));
+            episodeIdx = i;
             break;
         }
     }
-    if (!hasReadable) {
+    if (previewFiles.isEmpty()) {
+        for (int i = 0; i < m_files.size(); ++i) {
+            if (ImportService::sourceExists(m_files.at(i))) {
+                previewFiles.append(m_files.at(i));
+                episodeIdx = i;
+                break;
+            }
+        }
+    }
+    if (previewFiles.isEmpty()) {
         m_previewCard->hide();
         return;
     }
     auto *doc = new ComicSeries;
     QString error;
     const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
-    if (!doc->open(m_files, zipEncoding, &error) || doc->pageCount() <= 0) {
+    if (!doc->open(previewFiles, zipEncoding, &error) || doc->pageCount() <= 0) {
         delete doc;
         m_previewCard->hide();
         return;
@@ -2371,7 +2385,7 @@ void BookDetailPage::refreshPreview()
     m_previewTotal = doc->pageCount();
     m_previewShown = 0;
     const QString bookPart = m_files.size() > 1
-            ? QStringLiteral("共 %1 集 · %2 页").arg(m_files.size()).arg(m_previewTotal)
+            ? QStringLiteral("第 %1 集 · 共 %2 页").arg(episodeIdx + 1).arg(m_previewTotal)
             : QStringLiteral("共 %1 页").arg(m_previewTotal);
     if (m_previewTotal > kPreviewInitialPages) {
         m_previewSummary->setText(QStringLiteral("%1 · 默认只展示前 %2 页，其余页面点下方按钮后分批加载")
@@ -2405,12 +2419,32 @@ void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
 
     // 后台单线程一次只解码一小批（5 页），完成后一次性追加这一批卡片；
     // 不预先塞一批“加载中”占位再批量替换，避免整页重排和闪烁。
-    const QList<BookFile> files = m_files;
+    QList<BookFile> files;
+    int episodeIdx = 0;
+    for (int i = 0; i < m_files.size(); ++i) {
+        if (m_selectedEpisodeFileId > 0 && m_files.at(i).id == m_selectedEpisodeFileId
+                && ImportService::sourceExists(m_files.at(i))) {
+            files.append(m_files.at(i));
+            episodeIdx = i;
+            break;
+        }
+    }
+    if (files.isEmpty()) {
+        for (int i = 0; i < m_files.size(); ++i) {
+            if (ImportService::sourceExists(m_files.at(i))) {
+                files.append(m_files.at(i));
+                episodeIdx = i;
+                break;
+            }
+        }
+    }
+    if (files.isEmpty())
+        return;
     const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
     const quint64 generation = m_previewGeneration;
     auto *watcher = new QFutureWatcher<QVector<QImage>>(this);
     connect(watcher, &QFutureWatcher<QVector<QImage>>::finished, this,
-            [this, watcher, generation, begin, end, autoContinue] {
+            [this, watcher, generation, begin, end, autoContinue, episodeIdx] {
         const QVector<QImage> images = watcher->result();
         watcher->deleteLater();
         if (generation != m_previewGeneration)
@@ -2475,8 +2509,8 @@ void BookDetailPage::startPreviewBatch(int from, bool autoContinue)
         } else {
             m_previewMoreBtn->hide();
             m_previewSummary->setText(m_files.size() > 1
-                    ? QStringLiteral("共 %1 集 · %2 页 · 点击任意一页直接开始阅读")
-                          .arg(m_files.size()).arg(m_previewTotal)
+                    ? QStringLiteral("第 %1 集 · 共 %2 页 · 点击任意一页直接开始阅读")
+                          .arg(episodeIdx + 1).arg(m_previewTotal)
                     : QStringLiteral("共 %1 页 · 点击任意一页直接开始阅读").arg(m_previewTotal));
         }
     });
@@ -2721,10 +2755,6 @@ void BookDetailPage::refreshEpisodePanel()
         }
         return 0;
     };
-    int totalPages = 0;
-    for (const BookFile &f : m_files)
-        totalPages += pagesFor(f);
-
     int selectedIndex = -1;
     for (int i = 0; i < m_files.size(); ++i) {
         if (m_files.at(i).id == m_selectedEpisodeFileId) {
@@ -2934,7 +2964,7 @@ void BookDetailPage::refreshEpisodePanel()
 
     m_episodePanel->setUpdatesEnabled(false);
     m_episodePanel->show();
-    m_episodeSummary->setText(QStringLiteral("%1 集 · %2 页").arg(m_files.size()).arg(totalPages));
+    m_episodeSummary->setText(QStringLiteral("%1 集").arg(m_files.size()));
     clearLayoutItems(m_episodeRowsLayout);
 
     if (m_episodeViewMode == 0) {
@@ -2951,8 +2981,9 @@ void BookDetailPage::refreshEpisodePanel()
             pill->setObjectName(QStringLiteral("EpisodePill"));
             pill->setProperty("episodeFileId", fid);
             pill->setProperty("selected", selected);
-            pill->setCheckable(true);
-            pill->setChecked(selected);
+            // 不用 QPushButton 自带的 checkable 切换：双击时第一次点击会把已选中的胶囊
+            // 反选掉，白字落在浅底上像消失了一样；选中态只由 selected 属性控制
+            pill->setCheckable(false);
             pill->setCursor(Qt::PointingHandCursor);
             pill->setFocusPolicy(Qt::NoFocus);
             pill->setFixedHeight(40);
@@ -3188,8 +3219,7 @@ void BookDetailPage::refreshEpisodePanel()
             const bool isSelected = (idVar.toLongLong() == selId);
             w->setProperty("selected", isSelected);
             if (auto *pill = qobject_cast<QPushButton *>(w)) {
-                pill->setCheckable(true);
-                pill->setChecked(isSelected);
+                pill->setCheckable(false);
                 for (QLabel *lab : pill->findChildren<QLabel *>()) {
                     if (lab->objectName() == QLatin1String("EpisodePillMain")) {
                         lab->setStyleSheet(isSelected
@@ -3257,6 +3287,8 @@ void BookDetailPage::refreshEpisodePanel()
                     btn->setEnabled(selIdx + 1 < m_files.size());
             }
         }
+        // 选中哪一集，下面的全本预览就切到哪一集（只显示这一集自己的页面）
+        refreshPreview();
     };
 
     m_episodePanel->setUpdatesEnabled(true);
@@ -3414,7 +3446,10 @@ bool BookDetailPage::eventFilter(QObject *watched, QEvent *event)
                && event->type() == QEvent::MouseButtonRelease) {
         auto *me = static_cast<QMouseEvent *>(event);
         if (me->button() == Qt::LeftButton && m_bookId > 0) {
-            emit readRequested(m_bookId);
+            if (m_files.size() > 1 && m_selectedEpisodeFileId > 0)
+                emit readEpisodeRequested(m_bookId, m_selectedEpisodeFileId);
+            else
+                emit readRequested(m_bookId);
             return true;
         }
     } else if (watched && watched->objectName() == QLatin1String("CoverPickTile")

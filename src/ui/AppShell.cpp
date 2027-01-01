@@ -572,7 +572,8 @@ QPushButton#EpisodePill {
     padding: 0;
 }
 QPushButton#EpisodePill:hover { border-color: #b98b5e; background: #f7efe2; }
-QPushButton#EpisodePill:checked { background: #9a5f2f; border-color: #9a5f2f; }
+QPushButton#EpisodePill[selected="true"] { background: #9a5f2f; border-color: #9a5f2f; }
+QPushButton#EpisodePill[selected="true"]:hover { background: #9a5f2f; border-color: #9a5f2f; }
 QFrame#EpisodeSelectedBar { background: transparent; border: none; }
 QLabel#EpisodeBarTitle { color: #241f18; font-size: 13px; font-weight: 600; background: transparent; }
 QPushButton#EpisodeBarBtn { background: #fbfaf6; border: 1px solid #d9cfbd; border-radius: 6px; color: #6b5a48; font-size: 11px; padding: 2px 9px; }
