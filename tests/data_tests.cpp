@@ -72,6 +72,7 @@ private slots:
     void readingListReorder();
     void organizationTags();
     void organizationCollections();
+    void collectionNestingMoveAndOrder();
     void organizationFavoriteFolders();
     void organizationCategories();
     void shelfExtendedFiltersAndSorts();
@@ -1063,6 +1064,76 @@ void DataTests::organizationCollections()
     QCOMPARE(org.booksInCollection(cid).size(), 0);
     QCOMPARE(scalarInt(db, QStringLiteral("SELECT COUNT(*) FROM collection_books")), 0);
     QCOMPARE(org.listCollections().size(), 1);
+}
+
+void DataTests::collectionNestingMoveAndOrder()
+{
+    Database db(newDbPath());
+    QVERIFY(db.open());
+    BookDao books(db);
+    OrganizationDao org(db);
+    const qint64 b1 = books.insert(makeBook(BookType::Comic, QStringLiteral("alpha")));
+    const qint64 b2 = books.insert(makeBook(BookType::Comic, QStringLiteral("beta")));
+    QString error;
+
+    Collection mainCol;
+    mainCol.name = QStringLiteral("主线合集");
+    mainCol.kind = CollectionKind::Ordered;
+    const qint64 c1 = org.createCollection(mainCol, &error);
+    QVERIFY(c1 > 0);
+    Collection childCol;
+    childCol.name = QStringLiteral("支线合集");
+    childCol.parentId = c1;
+    const qint64 c2 = org.createCollection(childCol, &error);
+    QVERIFY(c2 > 0);
+
+    // 嵌套：父合集不能移动到自己的子合集下面，子合集可改挂到顶层
+    Collection bad = *org.findCollection(c1);
+    bad.parentId = c2;
+    QVERIFY(!org.updateCollection(bad, &error));
+    QVERIFY(!error.isEmpty());
+    bad.parentId = c1;
+    QVERIFY(!org.updateCollection(bad, &error));
+    Collection moved = *org.findCollection(c2);
+    moved.parentId = 0;
+    QVERIFY(org.updateCollection(moved, &error));
+    QCOMPARE(org.findCollection(c2)->parentId, qint64(0));
+    moved.parentId = c1;
+    QVERIFY(org.updateCollection(moved, &error));
+
+    // 有序合集：排序、卷标与书架按合集内顺序返回
+    QVERIFY(org.addBookToCollection(c1, b1, 10, QStringLiteral("第 2 卷")));
+    QVERIFY(org.addBookToCollection(c1, b2, 5, QStringLiteral("第 1 卷")));
+    ShelfQuery q;
+    q.collectionId = c1;
+    const QList<BookSummary> before = books.list(q);
+    QCOMPARE(before.size(), 2);
+    QCOMPARE(before.at(0).book.id, b2);
+    QCOMPARE(before.at(1).book.id, b1);
+    const QList<CollectionEntry> entries = org.collectionEntries(c1);
+    QCOMPARE(entries.size(), 2);
+    QCOMPARE(entries.at(0).bookId, b2);
+    QCOMPARE(entries.at(0).label, QStringLiteral("第 1 卷"));
+
+    QVERIFY(org.reorderCollectionBooks(c1, { b1, b2 }, &error));
+    const QList<BookSummary> after = books.list(q);
+    QCOMPARE(after.at(0).book.id, b1);
+    QCOMPARE(after.at(1).book.id, b2);
+    QVERIFY(org.setCollectionBookLabel(c1, b2, QStringLiteral("番外"), &error));
+    QCOMPARE(org.collectionEntries(c1).at(1).label, QStringLiteral("番外"));
+
+    // 跨合集移动：从原合集移除，追加到目标合集末尾
+    QVERIFY(org.addBookToCollection(c2, b2, 0));
+    QVERIFY(org.moveBookBetweenCollections(c1, c2, b1, &error));
+    QCOMPARE(org.booksInCollection(c1), (QList<qint64>{ b2 }));
+    QCOMPARE(org.booksInCollection(c2), (QList<qint64>{ b2, b1 }));
+    QVERIFY(org.moveBookBetweenCollections(c1, c2, b1, &error));   // 幂等：不重复
+    QCOMPARE(org.booksInCollection(c2).size(), 2);
+
+    // 删除父合集：子合集保留并提升为顶层
+    QVERIFY(org.deleteCollection(c1));
+    QVERIFY(org.findCollection(c2).has_value());
+    QCOMPARE(org.findCollection(c2)->parentId, qint64(0));
 }
 
 void DataTests::organizationFavoriteFolders()

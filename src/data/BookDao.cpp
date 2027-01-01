@@ -345,7 +345,16 @@ QList<BookSummary> BookDao::list(const ShelfQuery &query, QString *error) const
         "LEFT JOIN reading_progress rp ON rp.book_id = b.id ");
     if (!where.isEmpty())
         sql += QStringLiteral("WHERE ") + where.join(QStringLiteral(" AND ")) + QStringLiteral(" ");
-    sql += QStringLiteral("ORDER BY ") + QString::fromLatin1(orderByFor(query.sort));
+    if (query.collectionId > 0) {
+        // 合集视图按合集内顺序展示（有序合集的上移/下移直接生效）
+        sql += QStringLiteral(
+            "ORDER BY (SELECT cb2.sort_order FROM collection_books cb2 "
+            "          WHERE cb2.collection_id = ? AND cb2.book_id = b.id) ASC, ");
+        binds << query.collectionId;
+        sql += QString::fromLatin1(orderByFor(query.sort));
+    } else {
+        sql += QStringLiteral("ORDER BY ") + QString::fromLatin1(orderByFor(query.sort));
+    }
     if (query.limit >= 0)
         sql += QStringLiteral(" LIMIT %1 OFFSET %2").arg(query.limit).arg(qMax(0, query.offset));
 

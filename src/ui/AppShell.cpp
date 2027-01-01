@@ -1253,11 +1253,42 @@ void AppShell::showImportMenu(const QPoint &globalPos)
     Theme::polishMenu(&menu);
     QAction *filesAct = menu.addAction(L10n::ui(QStringLiteral("导入文件（漫画 CBZ / CBR / ZIP / RAR / 7Z、小说 TXT）…")));
     QAction *folderAct = menu.addAction(L10n::ui(QStringLiteral("导入文件夹…")));
+    QAction *collectionAct = menu.addAction(L10n::ui(QStringLiteral("导入并创建合集…")));
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
         return;
 
     const QString startDir = m_lastImportDir.isEmpty() ? QDir::homePath() : m_lastImportDir;
+    if (chosen == collectionAct) {
+        bool ok = false;
+        const QString name = PaperDialog::getText(this, L10n::ui(QStringLiteral("导入并创建合集")),
+                                                  L10n::ui(QStringLiteral("合集名称：")), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        const int kindIdx = PaperDialog::getChoice(this, L10n::ui(QStringLiteral("合集类型")),
+                                                   L10n::ui(QStringLiteral("这个合集怎么排列书？")),
+                                                   { L10n::ui(QStringLiteral("无序合集（只把书放在一起，不区分先后）")),
+                                                     L10n::ui(QStringLiteral("有序合集（按顺序排列，可上移下移并标注卷号）")) });
+        if (kindIdx < 0)
+            return;
+        Collection c;
+        c.name = name.trimmed();
+        c.kind = kindIdx == 1 ? CollectionKind::Ordered : CollectionKind::Unordered;
+        QString error;
+        const qint64 collectionId = OrganizationDao(*m_database).createCollection(c, &error);
+        if (collectionId <= 0) {
+            showToast(L10n::ui(QStringLiteral("新建合集失败：%1")).arg(error), 6000);
+            return;
+        }
+        const QStringList files = QFileDialog::getOpenFileNames(
+                    this, L10n::ui(QStringLiteral("导入到合集「%1」").arg(c.name)), startDir,
+                    L10n::ui(QStringLiteral("支持的文件 (*.cbz *.cbr *.zip *.rar *.7z *.txt);;漫画压缩包 (*.cbz *.cbr *.zip *.rar *.7z);;小说文本 (*.txt);;所有文件 (*)")));
+        if (files.isEmpty())
+            return;
+        m_lastImportDir = QFileInfo(files.first()).absolutePath();
+        startImport(files, collectionId);
+        return;
+    }
     if (chosen == filesAct) {
         // 默认筛选项要同时包含漫画包和 TXT 小说，否则用户在文件对话框里看不到 .txt 小说文件
         const QStringList files = QFileDialog::getOpenFileNames(
@@ -1277,7 +1308,7 @@ void AppShell::showImportMenu(const QPoint &globalPos)
     }
 }
 
-void AppShell::startImport(const QStringList &paths)
+void AppShell::startImport(const QStringList &paths, qint64 targetCollectionId)
 {
     if (paths.isEmpty())
         return;
@@ -1310,9 +1341,18 @@ void AppShell::startImport(const QStringList &paths)
         showToast(L10n::ui(QStringLiteral("导入失败：%1")).arg(error), 6000);
     });
     connect(m_importQueue, &ImportQueue::batchFinished, this,
-            [this](const ImportSummary &summary) {
+            [this, targetCollectionId](const ImportSummary &summary) {
         m_shelfDirty = false;
         m_shelf->reload();
+        if (targetCollectionId > 0) {
+            QList<qint64> importedIds;
+            for (const ImportResult &r : summary.results) {
+                if (r.status == ImportStatus::Imported && r.bookId > 0)
+                    importedIds << r.bookId;
+            }
+            if (!importedIds.isEmpty())
+                m_shelf->addBooksToCollection(targetCollectionId, importedIds);
+        }
         QString msg = L10n::ui(QStringLiteral("导入完成：新增 %1，重复 %2，不支持 %3，失败 %4"))
                 .arg(summary.imported()).arg(summary.duplicates())
                 .arg(summary.unsupported()).arg(summary.failed());

@@ -40,6 +40,7 @@ public:
         int fileCount = 0;       // 分集数量：>1 时书架卡片按“合集 · N 集”展示，不把页数相加
         FileKind fileKind = FileKind::Other;
         QString filePath;
+        QString collectionLabel;   // 当前合集视图里的卷标（例如“第 2 卷”）
     };
 
     explicit ShelfPage(Database *database, const QString &libraryRoot, AppSettings *settings,
@@ -74,6 +75,9 @@ public:
     qint64 favoriteFolderFilter() const { return m_favoriteFolderFilter; }
     void setFavoriteFolderFilter(qint64 folderId);
 
+    qint64 collectionFilter() const { return m_collectionFilter; }
+    void setCollectionFilter(qint64 collectionId);
+
     bool favoriteOnlyFilter() const { return m_favoriteOnly; }
     void setFavoriteOnlyFilter(bool only);
 
@@ -96,6 +100,9 @@ public:
     void splitSelectedEpisodes();
     void addSelectedToFavoriteFolder();
     void addSelectedToCategory();
+    void addSelectedToCollection();
+    // 第 16 步 · 合集：导入完成后把本次成功导入的书按顺序加入指定合集
+    void addBooksToCollection(qint64 collectionId, const QList<qint64> &bookIds);
     // 第 21 步快捷键 Alt+W：把当前键盘焦点卡片（没有焦点时取当前书架第一本）加入待读清单
     bool addCurrentToReadingList();
 
@@ -130,6 +137,14 @@ private:
     const ShelfEntry *findEntry(qint64 bookId) const;
 
     void refreshSidebar();               // 重建侧栏内容（展开 / 收起竖条）
+    void createCollectionPrompt(qint64 parentId);
+    void editCollectionName(qint64 collectionId);
+    void moveCollectionToParent(qint64 collectionId);
+    void deleteCollectionWithConfirm(qint64 collectionId);
+    void showCollectionSidebarMenu(qint64 collectionId, const QPoint &globalPos);
+    void moveBookInCollection(qint64 bookId, int delta);
+    void editCollectionBookLabel(qint64 bookId);
+    void setCollectionFilterInternal(qint64 collectionId);
     void buildSidebarShell();            // 侧栏外壳：标题 + 收起按钮 + 展开内容 / 收起竖条
     void applySidebarLayout();           // 卡片在左、侧栏固定在右
     void applySidebarGeometry();         // 按收起状态设置侧栏宽度
@@ -163,6 +178,7 @@ private:
     ShelfQuery::ReadState m_readState = ShelfQuery::ReadState::Any;
     qint64 m_categoryFilter = 0;
     qint64 m_favoriteFolderFilter = 0;
+    qint64 m_collectionFilter = 0;   // 第 16 步：当前查看的合集
     bool m_favoriteOnly = false;
     int m_minFavoriteLevel = 0;   // 动态分类：最低收藏评分（0 不限）
 

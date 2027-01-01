@@ -188,6 +188,56 @@ std::optional<Collection> OrganizationDao::findCollection(qint64 id, QString *er
     return c;
 }
 
+bool OrganizationDao::isDescendantCollection(qint64 collectionId, qint64 possibleDescendant,
+                                            QString *error) const
+{
+    if (collectionId <= 0 || possibleDescendant <= 0)
+        return false;
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral(
+        "WITH RECURSIVE ancestors(id, parent_id) AS ("
+        "  SELECT id, parent_id FROM collections WHERE id = ?"
+        "  UNION ALL"
+        "  SELECT c.id, c.parent_id FROM collections c JOIN ancestors a ON c.id = a.parent_id"
+        "  WHERE a.parent_id IS NOT NULL"
+        ") SELECT COUNT(*) FROM ancestors WHERE id = ?"));
+    q.addBindValue(possibleDescendant);
+    q.addBindValue(collectionId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
+    return q.next() && q.value(0).toInt() > 0;
+}
+
+bool OrganizationDao::updateCollection(const Collection &collection, QString *error)
+{
+    if (collection.id <= 0 || collection.name.trimmed().isEmpty()) {
+        DaoUtil::setError(error, QStringLiteral("合集名不能为空"));
+        return false;
+    }
+    if (collection.parentId == collection.id) {
+        DaoUtil::setError(error, QStringLiteral("合集不能嵌套到自身下面"));
+        return false;
+    }
+    if (collection.parentId > 0 && isDescendantCollection(collection.id, collection.parentId, error)) {
+        DaoUtil::setError(error, QStringLiteral("合集不能移动到自己的子合集下面"));
+        return false;
+    }
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral(
+        "UPDATE collections SET name = ?, kind = ?, parent_id = ? WHERE id = ?"));
+    q.addBindValue(DaoUtil::text(collection.name.trimmed()));
+    q.addBindValue(toDbString(collection.kind));
+    q.addBindValue(DaoUtil::nullableId(collection.parentId));
+    q.addBindValue(collection.id);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
+    return q.numRowsAffected() > 0;
+}
+
 QList<Collection> OrganizationDao::listCollections(QString *error) const
 {
     QSqlQuery q(m_db.db());
@@ -265,6 +315,131 @@ QList<qint64> OrganizationDao::booksInCollection(qint64 collectionId, QString *e
     while (q.next())
         result.append(q.value(0).toLongLong());
     return result;
+}
+
+QList<CollectionEntry> OrganizationDao::collectionEntries(qint64 collectionId, QString *error) const
+{
+    QList<CollectionEntry> result;
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral(
+        "SELECT book_id, sort_order, label FROM collection_books "
+        "WHERE collection_id = ? ORDER BY sort_order ASC, book_id ASC"));
+    q.addBindValue(collectionId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return result;
+    }
+    while (q.next()) {
+        CollectionEntry e;
+        e.bookId = q.value(0).toLongLong();
+        e.sortOrder = q.value(1).toInt();
+        e.label = q.value(2).toString();
+        result.append(e);
+    }
+    return result;
+}
+
+bool OrganizationDao::moveBookBetweenCollections(qint64 fromCollectionId, qint64 toCollectionId,
+                                                 qint64 bookId, QString *error)
+{
+    if (fromCollectionId <= 0 || toCollectionId <= 0 || bookId <= 0) {
+        DaoUtil::setError(error, QStringLiteral("合集条目无效"));
+        return false;
+    }
+    if (fromCollectionId == toCollectionId)
+        return true;
+    QSqlDatabase d = m_db.db();
+    if (!d.transaction()) {
+        DaoUtil::setError(error, d.lastError().text());
+        return false;
+    }
+    QSqlQuery maxQ(d);
+    maxQ.prepare(QStringLiteral(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM collection_books WHERE collection_id = ?"));
+    maxQ.addBindValue(toCollectionId);
+    int nextOrder = 0;
+    if (!maxQ.exec() || !maxQ.next()) {
+        DaoUtil::setError(error, maxQ);
+        d.rollback();
+        return false;
+    }
+    nextOrder = maxQ.value(0).toInt();
+    QSqlQuery del(d);
+    del.prepare(QStringLiteral("DELETE FROM collection_books WHERE collection_id = ? AND book_id = ?"));
+    del.addBindValue(fromCollectionId);
+    del.addBindValue(bookId);
+    if (!del.exec()) {
+        DaoUtil::setError(error, del);
+        d.rollback();
+        return false;
+    }
+    QSqlQuery ins(d);
+    ins.prepare(QStringLiteral(
+        "INSERT INTO collection_books (collection_id, book_id, sort_order, label) VALUES (?, ?, ?, '') "
+        "ON CONFLICT(collection_id, book_id) DO UPDATE SET sort_order = excluded.sort_order"));
+    ins.addBindValue(toCollectionId);
+    ins.addBindValue(bookId);
+    ins.addBindValue(nextOrder);
+    if (!ins.exec()) {
+        DaoUtil::setError(error, ins);
+        d.rollback();
+        return false;
+    }
+    if (!d.commit()) {
+        DaoUtil::setError(error, d.lastError().text());
+        d.rollback();
+        return false;
+    }
+    return true;
+}
+
+bool OrganizationDao::reorderCollectionBooks(qint64 collectionId, const QList<qint64> &bookIds,
+                                             QString *error)
+{
+    if (collectionId <= 0) {
+        DaoUtil::setError(error, QStringLiteral("合集无效"));
+        return false;
+    }
+    QSqlDatabase d = m_db.db();
+    if (!d.transaction()) {
+        DaoUtil::setError(error, d.lastError().text());
+        return false;
+    }
+    QSqlQuery q(d);
+    q.prepare(QStringLiteral(
+        "UPDATE collection_books SET sort_order = ? WHERE collection_id = ? AND book_id = ?"));
+    for (int i = 0; i < bookIds.size(); ++i) {
+        q.bindValue(0, i);
+        q.bindValue(1, collectionId);
+        q.bindValue(2, bookIds.at(i));
+        if (!q.exec()) {
+            DaoUtil::setError(error, q);
+            d.rollback();
+            return false;
+        }
+    }
+    if (!d.commit()) {
+        DaoUtil::setError(error, d.lastError().text());
+        d.rollback();
+        return false;
+    }
+    return true;
+}
+
+bool OrganizationDao::setCollectionBookLabel(qint64 collectionId, qint64 bookId,
+                                             const QString &label, QString *error)
+{
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral(
+        "UPDATE collection_books SET label = ? WHERE collection_id = ? AND book_id = ?"));
+    q.addBindValue(DaoUtil::text(label.trimmed()));
+    q.addBindValue(collectionId);
+    q.addBindValue(bookId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
+    return q.numRowsAffected() > 0;
 }
 
 // ======================= 收藏夹（树） =======================

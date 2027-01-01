@@ -224,6 +224,14 @@ struct Collection
     qint64 createdAt = 0;
 };
 
+/** 合集内的一条书目标（有序合集按 sortOrder 排序，label 例如“第 2 卷”） */
+struct CollectionEntry
+{
+    qint64 bookId = 0;
+    int sortOrder = 0;
+    QString label;
+};
+
 /** 收藏夹（树形） */
 struct FavoriteFolder
 {

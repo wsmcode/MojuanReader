@@ -89,7 +89,7 @@ private:
     void showBookDetail(qint64 bookId);
     void onToolTriggered(const QString &id, const QPoint &globalPos);
     void showImportMenu(const QPoint &globalPos);
-    void startImport(const QStringList &paths);
+    void startImport(const QStringList &paths, qint64 targetCollectionId = 0);
     void showSortMenu(const QPoint &globalPos);
     void showFilterMenu(const QPoint &globalPos);
     void showWantReadMenu(const QPoint &globalPos);

@@ -32,6 +32,7 @@ public:
 
     // ---- 合集 ----
     qint64 createCollection(const Collection &collection, QString *error = nullptr);
+    bool updateCollection(const Collection &collection, QString *error = nullptr);
     std::optional<Collection> findCollection(qint64 id, QString *error = nullptr) const;
     QList<Collection> listCollections(QString *error = nullptr) const;
     bool deleteCollection(qint64 id, QString *error = nullptr);
@@ -39,6 +40,15 @@ public:
                              const QString &label = QString(), QString *error = nullptr);
     bool removeBookFromCollection(qint64 collectionId, qint64 bookId, QString *error = nullptr);
     QList<qint64> booksInCollection(qint64 collectionId, QString *error = nullptr) const;
+    QList<CollectionEntry> collectionEntries(qint64 collectionId, QString *error = nullptr) const;
+    bool moveBookBetweenCollections(qint64 fromCollectionId, qint64 toCollectionId, qint64 bookId,
+                                    QString *error = nullptr);
+    bool reorderCollectionBooks(qint64 collectionId, const QList<qint64> &bookIds,
+                                QString *error = nullptr);
+    bool setCollectionBookLabel(qint64 collectionId, qint64 bookId, const QString &label,
+                                QString *error = nullptr);
+    bool isDescendantCollection(qint64 collectionId, qint64 possibleDescendant,
+                                QString *error = nullptr) const;
 
     // ---- 收藏夹（树） ----
     qint64 createFavoriteFolder(const QString &name, qint64 parentId = 0, int sortOrder = 0,
