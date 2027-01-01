@@ -89,6 +89,9 @@ QString baseTitleWithoutEpisode(const QString &title)
         QRegularExpression(QStringLiteral("(?i)(?:^|[\\s._\\-]+)(?:ch|chapter|chap|ep|episode|vol|volume|part|book|no)\\.?\\s*[-_ ]?\\s*\\d{1,4}(?:\\.\\d+)?(?:[-_][a-z]{2,3})?(?=$|[\\s._\\-])")),
         QRegularExpression(QStringLiteral("[\\s._\\-]*第\\s*[0-9零一二三四五六七八九十百千两]+\\s*[话話章回集卷部册冊篇]")),
         QRegularExpression(QStringLiteral("(?i)[\\s._\\-]+(?:v|ver)\\.?\\d{1,4}$")),
+        // 末尾的纯数字编号（如 xkcd_Geek_Collection_01 / 第01卷…）：不剥掉的话
+        // 多个编号只有最后一位不同，公共前缀会剩个 _0 这种残尾
+        QRegularExpression(QStringLiteral("[\\s._\\-]+\\d{1,4}$")),
     };
     for (const QRegularExpression &re : patterns)
         s.remove(re);
@@ -2216,13 +2219,22 @@ void ShelfPage::mergeSelectedEpisodes()
     for (const BookFile &f : targetFiles)
         nextOrder = qMax(nextOrder, f.sortOrder + 1);
     int nextIndex = targetChapters.size();
-    // 主书籍只有一集时把“全一话”改成书名，作为第 1 集标题
-    if (targetChapters.size() == 1
-            && (targetChapters.first().title == QStringLiteral("全一话")
-                || targetChapters.first().title.trimmed().isEmpty())) {
-        q.prepare(QStringLiteral("UPDATE chapters SET title = ? WHERE id = ?"));
-        q.addBindValue(target.title.trimmed().isEmpty() ? QStringLiteral("第 1 集") : target.title.trimmed());
-        q.addBindValue(targetChapters.first().id);
+    // 主书籍只有一集时把“全一话”改成书名，并把这本书自己的简介 / 作者等元数据记到这一集上，
+    // 以后拆出时才能恢复
+    if (targetChapters.size() == 1) {
+        const Chapter &tc = targetChapters.first();
+        const QString tcTitle = (tc.title.trimmed().isEmpty()
+                                 || tc.title.trimmed() == QStringLiteral("全一话"))
+                ? (target.title.trimmed().isEmpty() ? QStringLiteral("第 1 集") : target.title.trimmed())
+                : tc.title.trimmed();
+        q.prepare(QStringLiteral(
+            "UPDATE chapters SET title = ?, description = ?, author = ?, original_title = ?, published_on = ? WHERE id = ?"));
+        q.addBindValue(tcTitle);
+        q.addBindValue(target.description);
+        q.addBindValue(target.author);
+        q.addBindValue(target.originalTitle);
+        q.addBindValue(target.publishedOn);
+        q.addBindValue(tc.id);
         if (!q.exec()) {
             db.rollback();
             emit messageRequested(QStringLiteral("合并分集失败：%1").arg(q.lastError().text()));
@@ -2264,10 +2276,37 @@ void ShelfPage::mergeSelectedEpisodes()
             c.indexNo = ++nextIndex;
             c.title = src.title;
             c.wordCount = 0;
+            c.description = src.description;
+            c.author = src.author;
+            c.originalTitle = src.originalTitle;
+            c.publishedOn = src.publishedOn;
             QString cerr;
             if (ChapterDao(*m_database).add(c, &cerr) <= 0) {
                 db.rollback();
                 emit messageRequested(QStringLiteral("合并分集失败：%1").arg(cerr));
+                return;
+            }
+        } else if (srcChapters.size() == 1) {
+            // 单集书籍被合并成别人的一集：把这本书自己的标题 / 简介 / 作者等原样存到这一集上
+            const Chapter &c = srcChapters.first();
+            QString title = c.title.trimmed();
+            if (title.isEmpty() || title == QStringLiteral("全一话"))
+                title = src.title.trimmed().isEmpty() ? QStringLiteral("分集") : src.title.trimmed();
+            q.prepare(QStringLiteral(
+                "UPDATE chapters SET book_id = ?, index_no = ?, title = ?, description = ?, author = ?, original_title = ?, published_on = ? "
+                "WHERE id = ? AND book_id = ?"));
+            q.addBindValue(target.id);
+            q.addBindValue(++nextIndex);
+            q.addBindValue(title);
+            q.addBindValue(src.description);
+            q.addBindValue(src.author);
+            q.addBindValue(src.originalTitle);
+            q.addBindValue(src.publishedOn);
+            q.addBindValue(c.id);
+            q.addBindValue(src.id);
+            if (!q.exec()) {
+                db.rollback();
+                emit messageRequested(QStringLiteral("合并分集失败：无法转移章节记录"));
                 return;
             }
         } else {

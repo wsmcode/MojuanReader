@@ -137,6 +137,11 @@ struct Chapter
     int indexNo = 0;            // 从 0 或 1 开始由调用方约定，DAO 原样存
     QString title;
     int wordCount = 0;
+    // 漫画分集独立保存的元数据：合并为分集 / 拆出为独立书籍时互相恢复，不丢每集自己的标题和简介
+    QString description;
+    QString author;
+    QString originalTitle;
+    QString publishedOn;
 };
 
 /** 某本书当前的阅读进度（每本最多一条） */

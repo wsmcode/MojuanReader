@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
@@ -1155,6 +1156,28 @@ void ImportTests::episodesAddReadAndDetach()
     QCOMPARE(series.episodeTitle(1), QStringLiteral("第二话"));
     QVERIFY(!series.image(4).isNull());
 
+    // 合并后的书：整本简介是多集合集，同时每集在 chapters 里各自保存自己的简介 / 作者
+    {
+        Book orig = *BookDao(db).findById(imported.bookId);
+        orig.title = QStringLiteral("合集");
+        orig.author = QStringLiteral("测试作者");
+        orig.description = QStringLiteral("第一话简介\n\n第二话简介");
+        QVERIFY(BookDao(db).update(orig));
+        QSqlQuery uq(db.db());
+        uq.prepare(QStringLiteral("UPDATE chapters SET description = ?, author = ? WHERE book_id = ? AND file_id = ?"));
+        uq.addBindValue(QStringLiteral("第一话简介"));
+        uq.addBindValue(QStringLiteral("测试作者"));
+        uq.addBindValue(imported.bookId);
+        uq.addBindValue(files.at(0).id);
+        QVERIFY(uq.exec());
+        uq.prepare(QStringLiteral("UPDATE chapters SET description = ?, author = ? WHERE book_id = ? AND file_id = ?"));
+        uq.addBindValue(QStringLiteral("第二话简介"));
+        uq.addBindValue(QStringLiteral("测试作者"));
+        uq.addBindValue(imported.bookId);
+        uq.addBindValue(files.at(1).id);
+        QVERIFY(uq.exec());
+    }
+
     qint64 newBookId = 0;
     QString msg;
     QVERIFY2(service.detachEpisode(imported.bookId, files.at(1).id, &newBookId, &msg, &error),
@@ -1164,8 +1187,16 @@ void ImportTests::episodesAddReadAndDetach()
     QCOMPARE(ChapterDao(db).listByBook(imported.bookId).size(), 1);
     const std::optional<Book> nb = BookDao(db).findById(newBookId);
     QVERIFY(nb.has_value());
-    QVERIFY(nb->title.contains(QStringLiteral("第二话")));
+    // 拆出的新书用自己的标题与简介，而不是「合集 · 第二话」和空简介
+    QCOMPARE(nb->title, QStringLiteral("第二话"));
+    QCOMPARE(nb->description, QStringLiteral("第二话简介"));
+    QCOMPARE(nb->author, QStringLiteral("测试作者"));
     QVERIFY(QFileInfo::exists(nb->coverPath));
+    // 原书只剩第一话，恢复成第一话自己的标题与简介
+    const std::optional<Book> origAfter = BookDao(db).findById(imported.bookId);
+    QVERIFY(origAfter.has_value());
+    QCOMPARE(origAfter->title, QStringLiteral("第一话"));
+    QCOMPARE(origAfter->description, QStringLiteral("第一话简介"));
     const QList<BookFile> newFiles = FileDao(db).listByBook(newBookId);
     QCOMPARE(newFiles.size(), 1);
     QCOMPARE(newFiles.first().md5, added.fileId ? files.at(1).md5 : QString());

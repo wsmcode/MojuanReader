@@ -331,6 +331,38 @@ bool Database::migrate(QString *error)
         }
     }
 
+    // 迁移 6 -> 7：chapters 增加分集独立元数据（简介 / 作者 / 原名 / 出版时间），
+    // 合并为分集和拆出为独立书籍时可以原样还回去，不再丢每集简介或用书名硬拼标题
+    if (version < 7) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV7();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v7 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 7"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            const QString detail = d.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(detail));
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -563,6 +595,17 @@ QStringList Database::migrationV5()
     return {
         QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch_detail TEXT NOT NULL DEFAULT ''"),
         QStringLiteral("UPDATE books SET source_mismatch = 2 WHERE source_mismatch = 1"),
+    };
+}
+
+QStringList Database::migrationV7()
+{
+    // v7：分集独立元数据（合并后拆出时恢复每集自己的简介 / 作者 / 原名 / 出版时间）
+    return {
+        QStringLiteral("ALTER TABLE chapters ADD COLUMN description TEXT NOT NULL DEFAULT ''"),
+        QStringLiteral("ALTER TABLE chapters ADD COLUMN author TEXT NOT NULL DEFAULT ''"),
+        QStringLiteral("ALTER TABLE chapters ADD COLUMN original_title TEXT NOT NULL DEFAULT ''"),
+        QStringLiteral("ALTER TABLE chapters ADD COLUMN published_on TEXT NOT NULL DEFAULT ''"),
     };
 }
 

@@ -18,6 +18,10 @@ Chapter readChapter(const QSqlRecord &rec)
     c.indexNo = rec.value(QStringLiteral("index_no")).toInt();
     c.title = rec.value(QStringLiteral("title")).toString();
     c.wordCount = rec.value(QStringLiteral("word_count")).toInt();
+    c.description = rec.value(QStringLiteral("description")).toString();
+    c.author = rec.value(QStringLiteral("author")).toString();
+    c.originalTitle = rec.value(QStringLiteral("original_title")).toString();
+    c.publishedOn = rec.value(QStringLiteral("published_on")).toString();
     return c;
 }
 
@@ -36,12 +40,17 @@ qint64 ChapterDao::add(const Chapter &chapter, QString *error)
     }
     QSqlQuery q(m_db.db());
     q.prepare(QStringLiteral(
-        "INSERT INTO chapters (book_id, file_id, index_no, title, word_count) VALUES (?, ?, ?, ?, ?)"));
+        "INSERT INTO chapters (book_id, file_id, index_no, title, word_count, description, author, original_title, published_on) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     q.addBindValue(chapter.bookId);
     q.addBindValue(DaoUtil::nullableId(chapter.fileId));
     q.addBindValue(chapter.indexNo);
     q.addBindValue(DaoUtil::text(chapter.title));
     q.addBindValue(chapter.wordCount);
+    q.addBindValue(DaoUtil::text(chapter.description));
+    q.addBindValue(DaoUtil::text(chapter.author));
+    q.addBindValue(DaoUtil::text(chapter.originalTitle));
+    q.addBindValue(DaoUtil::text(chapter.publishedOn));
     if (!q.exec()) {
         DaoUtil::setError(error, q);
         return -1;
@@ -72,7 +81,8 @@ bool ChapterDao::replaceForBook(qint64 bookId, const QList<Chapter> &chapters, Q
 
     QSqlQuery ins(d);
     if (!ins.prepare(QStringLiteral(
-            "INSERT INTO chapters (book_id, file_id, index_no, title, word_count) VALUES (?, ?, ?, ?, ?)"))) {
+            "INSERT INTO chapters (book_id, file_id, index_no, title, word_count, description, author, original_title, published_on) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"))) {
         DaoUtil::setError(error, ins);
         d.rollback();
         return false;
@@ -83,6 +93,10 @@ bool ChapterDao::replaceForBook(qint64 bookId, const QList<Chapter> &chapters, Q
         ins.bindValue(2, c.indexNo);
         ins.bindValue(3, DaoUtil::text(c.title));
         ins.bindValue(4, c.wordCount);
+        ins.bindValue(5, DaoUtil::text(c.description));
+        ins.bindValue(6, DaoUtil::text(c.author));
+        ins.bindValue(7, DaoUtil::text(c.originalTitle));
+        ins.bindValue(8, DaoUtil::text(c.publishedOn));
         if (!ins.exec()) {
             DaoUtil::setError(error, ins);
             d.rollback();
