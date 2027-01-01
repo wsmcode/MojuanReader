@@ -20,7 +20,7 @@
 #include "data/ReadingDao.h"
 #include "data/TagCatalog.h"
 #include "import/MetadataTools.h"
-#include "reading/ComicDocument.h"
+#include "reading/ComicSeries.h"
 
 #include <QRegularExpression>
 #include <QShortcut>
@@ -542,10 +542,6 @@ void BookDetailPage::buildUi()
     folderRow->addWidget(m_folderHost, 1);
     ol->addLayout(folderRow);
 
-    auto *orgHint = makeLabel(QStringLiteral("阅读状态可随时改回未读；收藏夹可多选，点击胶囊加入或移出"),
-                              QStringLiteral("SectionHint"), orgCard);
-    orgHint->setWordWrap(true);
-    ol->addWidget(orgHint);
     col->addWidget(orgCard);
 
     col->addStretch(1);
@@ -580,15 +576,66 @@ void BookDetailPage::buildUi()
     m_exportBtn->setFixedHeight(34);
     m_exportBtn->setToolTip(QStringLiteral("直接导出原文件 / 默认导出为通用格式"));
     connect(m_exportBtn, &QPushButton::clicked, this, &BookDetailPage::showExportMenu);
+    m_episodeBtn = new QPushButton(QStringLiteral("分集"), hero);
+    m_episodeBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_episodeBtn->setCursor(Qt::PointingHandCursor);
+    m_episodeBtn->setFocusPolicy(Qt::NoFocus);
+    m_episodeBtn->setFixedHeight(34);
+    m_episodeBtn->setToolTip(QStringLiteral("管理本书的多个分集"));
+    connect(m_episodeBtn, &QPushButton::clicked, this, &BookDetailPage::toggleEpisodePanel);
     actionRow->addWidget(m_readBtn);
     actionRow->addWidget(m_wantBtn);
     actionRow->addWidget(m_exportBtn);
+    actionRow->addWidget(m_episodeBtn);
     actionRow->addWidget(m_revealBtn);
     actionRow->addStretch(1);
     col->addLayout(actionRow);
 
     hl->addLayout(col, 1);
     root->addWidget(hero);
+
+    // ---------- 分集管理面板（默认收起，点「分集」展开，不弹原生窗口） ----------
+    m_episodePanel = new QFrame(canvas);
+    m_episodePanel->setObjectName(QStringLiteral("Card"));
+    m_episodePanel->hide();
+    auto *epl = new QVBoxLayout(m_episodePanel);
+    epl->setContentsMargins(24, 18, 24, 20);
+    epl->setSpacing(12);
+    auto *epHead = new QHBoxLayout;
+    epHead->setSpacing(10);
+    epHead->addWidget(makeLabel(QStringLiteral("分集管理"), QStringLiteral("SectionTitle"), m_episodePanel));
+    m_episodeSummary = makeLabel(QString(), QStringLiteral("SectionHint"), m_episodePanel);
+    m_episodeSummary->setWordWrap(true);
+    epHead->addWidget(m_episodeSummary, 1);
+    epl->addLayout(epHead);
+
+    m_episodeRowsHost = new QWidget(m_episodePanel);
+    m_episodeRowsHost->setObjectName(QStringLiteral("EpisodeHost"));
+    m_episodeRowsLayout = new QVBoxLayout(m_episodeRowsHost);
+    m_episodeRowsLayout->setContentsMargins(0, 0, 0, 0);
+    m_episodeRowsLayout->setSpacing(8);
+    epl->addWidget(m_episodeRowsHost);
+
+    auto *epFoot = new QHBoxLayout;
+    epFoot->setSpacing(8);
+    auto *importFileBtn = new QPushButton(QStringLiteral("导入分集文件…"), m_episodePanel);
+    importFileBtn->setObjectName(QStringLiteral("GhostBtn"));
+    importFileBtn->setCursor(Qt::PointingHandCursor);
+    importFileBtn->setFocusPolicy(Qt::NoFocus);
+    importFileBtn->setFixedHeight(32);
+    connect(importFileBtn, &QPushButton::clicked, this, &BookDetailPage::importEpisodeFile);
+    auto *importFolderBtn = new QPushButton(QStringLiteral("导入分集文件夹…"), m_episodePanel);
+    importFolderBtn->setObjectName(QStringLiteral("GhostBtn"));
+    importFolderBtn->setCursor(Qt::PointingHandCursor);
+    importFolderBtn->setFocusPolicy(Qt::NoFocus);
+    importFolderBtn->setFixedHeight(32);
+    connect(importFolderBtn, &QPushButton::clicked, this, &BookDetailPage::importEpisodeFolder);
+    epFoot->addWidget(importFileBtn);
+    epFoot->addWidget(importFolderBtn);
+    epFoot->addStretch(1);
+    epl->addLayout(epFoot);
+
+    root->addWidget(m_episodePanel);
 
     // ---------- 封面管理面板（默认收起，点「封面管理」展开，不弹原生窗口） ----------
     m_coverPanel = new QFrame(canvas);
@@ -905,6 +952,9 @@ bool BookDetailPage::loadBook(qint64 bookId)
     refreshOrgSection();
     refreshPreview();
     refreshCoverPanel();
+    if (m_episodePanel)
+        m_episodePanel->hide();
+    refreshEpisodePanel();
     verticalScrollBar()->setValue(0);
     return true;
 }
@@ -1157,8 +1207,15 @@ void BookDetailPage::refreshFileInfo()
             m_infoCount->setText(QStringLiteral("%1 章 · %2 字").arg(chapters.size()).arg(words));
         }
     } else {
-        const int pages = chapters.isEmpty() ? 0 : chapters.first().wordCount;
-        m_infoCount->setText(pages > 0 ? QStringLiteral("%1 页").arg(pages) : QStringLiteral("—"));
+        int pages = 0;
+        for (const Chapter &c : chapters)
+            pages += c.wordCount;
+        if (pages <= 0)
+            m_infoCount->setText(QStringLiteral("—"));
+        else if (m_files.size() > 1)
+            m_infoCount->setText(QStringLiteral("%1 页 · %2 集").arg(pages).arg(m_files.size()));
+        else
+            m_infoCount->setText(QStringLiteral("%1 页").arg(pages));
     }
 
     qint64 totalSize = 0;
@@ -2250,10 +2307,10 @@ void BookDetailPage::refreshPreview()
         m_previewCard->hide();
         return;
     }
-    auto *doc = new ComicDocument;
+    auto *doc = new ComicSeries;
     QString error;
     const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
-    if (!doc->open(*readable, zipEncoding, &error) || doc->pageCount() <= 0) {
+    if (!doc->open(m_files, zipEncoding, &error) || doc->pageCount() <= 0) {
         delete doc;
         m_previewCard->hide();
         return;
@@ -2261,7 +2318,9 @@ void BookDetailPage::refreshPreview()
     m_previewDoc = doc;
     m_previewTotal = doc->pageCount();
     m_previewNext = 0;
-    m_previewSummary->setText(QStringLiteral("共 %1 页 · 缩略图铺满宽度并按页序排列，点击任意一页直接开始阅读").arg(m_previewTotal));
+    m_previewSummary->setText(m_files.size() > 1
+            ? QStringLiteral("共 %1 集 · %2 页 · 按分集顺序排列，点击任意一页直接开始阅读").arg(m_files.size()).arg(m_previewTotal)
+            : QStringLiteral("共 %1 页 · 缩略图铺满宽度并按页序排列，点击任意一页直接开始阅读").arg(m_previewTotal));
     m_previewCard->show();
     stepPreview();   // 先立刻出第 1 页，其余页由 0ms 定时器逐页补齐，避免大书卡住界面
     if (m_previewNext < m_previewTotal)
@@ -2484,6 +2543,184 @@ void BookDetailPage::revealInFolder()
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).isDir() ? path
                                                                          : QFileInfo(path).absolutePath()));
 #endif
+}
+
+void BookDetailPage::toggleEpisodePanel()
+{
+    if (!m_episodePanel)
+        return;
+    if (m_episodePanel->isVisible()) {
+        m_episodePanel->hide();
+        return;
+    }
+    refreshEpisodePanel();
+    m_episodePanel->show();
+}
+
+void BookDetailPage::refreshEpisodePanel()
+{
+    if (!m_episodePanel || !m_episodeRowsLayout || !m_episodeRowsHost || !m_database || !m_book)
+        return;
+    if (m_book->type != BookType::Comic) {
+        m_episodePanel->hide();
+        if (m_episodeBtn)
+            m_episodeBtn->setVisible(false);
+        return;
+    }
+    if (m_episodeBtn)
+        m_episodeBtn->setVisible(true);
+
+    m_episodePanel->setUpdatesEnabled(false);
+    m_episodeSummary->setText(QStringLiteral("共 %1 集 · 按顺序连续阅读，集名显示在阅读窗口底部").arg(m_files.size()));
+    clearLayoutItems(m_episodeRowsLayout);
+    const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(m_bookId);
+    auto titleFor = [&](const BookFile &file, int index) {
+        for (const Chapter &c : chapters) {
+            if (c.fileId == file.id && !c.title.trimmed().isEmpty()
+                    && c.title != QStringLiteral("全一话"))
+                return c.title.trimmed();
+        }
+        const QFileInfo fi(file.path);
+        const QString name = file.kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
+        return name.trimmed().isEmpty() ? QStringLiteral("第 %1 集").arg(index + 1) : name.trimmed();
+    };
+    auto pagesFor = [&](const BookFile &file) {
+        for (const Chapter &c : chapters) {
+            if (c.fileId == file.id && c.wordCount > 0)
+                return c.wordCount;
+        }
+        return 0;
+    };
+    const bool multi = m_files.size() > 1;
+    for (int i = 0; i < m_files.size(); ++i) {
+        const BookFile &file = m_files.at(i);
+        auto *row = new QFrame(m_episodeRowsHost);
+        row->setObjectName(QStringLiteral("EpisodeRow"));
+        auto *rl = new QHBoxLayout(row);
+        rl->setContentsMargins(14, 10, 12, 10);
+        rl->setSpacing(12);
+        auto *idx = makeLabel(QStringLiteral("第 %1 集").arg(i + 1), QStringLiteral("EpisodeIndex"), row);
+        idx->setFixedWidth(54);
+        rl->addWidget(idx);
+        auto *mid = new QVBoxLayout;
+        mid->setContentsMargins(0, 0, 0, 0);
+        mid->setSpacing(2);
+        auto *title = makeLabel(titleFor(file, i), QStringLiteral("EpisodeTitle"), row);
+        title->setWordWrap(true);
+        mid->addWidget(title);
+        QStringList metaParts;
+        switch (file.kind) {
+        case FileKind::Folder: metaParts << QStringLiteral("文件夹"); break;
+        case FileKind::Zip: metaParts << QStringLiteral("ZIP"); break;
+        case FileKind::Cbz: metaParts << QStringLiteral("CBZ"); break;
+        default: metaParts << QStringLiteral("文件"); break;
+        }
+        const int pg = pagesFor(file);
+        if (pg > 0)
+            metaParts << QStringLiteral("%1 页").arg(pg);
+        if (!QFileInfo::exists(file.path))
+            metaParts << QStringLiteral("文件丢失");
+        auto *meta = makeLabel(metaParts.join(QStringLiteral(" · ")), QStringLiteral("EpisodeMeta"), row);
+        mid->addWidget(meta);
+        rl->addLayout(mid, 1);
+        if (multi) {
+            auto *outBtn = new QPushButton(QStringLiteral("移出为独立书籍"), row);
+            outBtn->setObjectName(QStringLiteral("GhostBtn"));
+            outBtn->setCursor(Qt::PointingHandCursor);
+            outBtn->setFocusPolicy(Qt::NoFocus);
+            outBtn->setFixedHeight(30);
+            outBtn->setToolTip(QStringLiteral("从本书移出，成为书架上的一本独立漫画；不会删除文件"));
+            const qint64 fid = file.id;
+            connect(outBtn, &QPushButton::clicked, this, [this, fid] { detachEpisode(fid); });
+            rl->addWidget(outBtn);
+        } else {
+            auto *only = makeLabel(QStringLiteral("唯一分集"), QStringLiteral("EpisodeMeta"), row);
+            rl->addWidget(only);
+        }
+        m_episodeRowsLayout->addWidget(row);
+    }
+    m_episodeRowsLayout->addStretch(1);
+    m_episodePanel->setUpdatesEnabled(true);
+    m_episodePanel->updateGeometry();
+}
+
+void BookDetailPage::importEpisodeFile()
+{
+    if (!m_database || !m_book || m_book->type != BookType::Comic)
+        return;
+    const QStringList paths = QFileDialog::getOpenFileNames(this, QStringLiteral("选择漫画分集文件（可多选）"),
+                                                            QDir::homePath(),
+                                                            QStringLiteral("漫画压缩包 (*.zip *.cbz)"));
+    if (paths.isEmpty())
+        return;
+    QString root = m_settings ? m_settings->libraryRoot() : QString();
+    ImportOptions opts;
+    if (m_settings) {
+        opts.zipEncoding = m_settings->zipEncoding();
+    }
+    ImportService service(*m_database, root, opts);
+    QStringList msgs;
+    int okCount = 0;
+    for (const QString &path : paths) {
+        const EpisodeAddResult r = service.addEpisodeToBook(m_bookId, path);
+        msgs << r.message;
+        if (r.ok)
+            ++okCount;
+    }
+    if (okCount > 0) {
+        m_files = FileDao(*m_database).listByBook(m_bookId);
+        refreshFileInfo();
+        refreshPreview();
+        refreshEpisodePanel();
+        emit bookChanged(m_bookId);
+    }
+    emit messageRequested(msgs.size() == 1 ? msgs.first()
+                                           : QStringLiteral("已添加 %1 集%2").arg(okCount)
+                                                 .arg(okCount < msgs.size() ? QStringLiteral("；") + msgs.join(QStringLiteral("；")) : QString()));
+}
+
+void BookDetailPage::importEpisodeFolder()
+{
+    if (!m_database || !m_book || m_book->type != BookType::Comic)
+        return;
+    const QString dir = QFileDialog::getExistingDirectory(this, QStringLiteral("选择漫画分集文件夹"),
+                                                          QDir::homePath());
+    if (dir.isEmpty())
+        return;
+    QString root = m_settings ? m_settings->libraryRoot() : QString();
+    ImportOptions opts;
+    if (m_settings)
+        opts.zipEncoding = m_settings->zipEncoding();
+    ImportService service(*m_database, root, opts);
+    const EpisodeAddResult r = service.addEpisodeToBook(m_bookId, dir);
+    if (r.ok) {
+        m_files = FileDao(*m_database).listByBook(m_bookId);
+        refreshFileInfo();
+        refreshPreview();
+        refreshEpisodePanel();
+        emit bookChanged(m_bookId);
+    }
+    emit messageRequested(r.message);
+}
+
+void BookDetailPage::detachEpisode(qint64 fileId)
+{
+    if (!m_database || !m_book)
+        return;
+    QString root = m_settings ? m_settings->libraryRoot() : QString();
+    ImportService service(*m_database, root, ImportOptions());
+    qint64 newBookId = 0;
+    QString msg, error;
+    if (!service.detachEpisode(m_bookId, fileId, &newBookId, &msg, &error)) {
+        emit messageRequested(QStringLiteral("移出分集失败：%1").arg(error));
+        return;
+    }
+    m_files = FileDao(*m_database).listByBook(m_bookId);
+    refreshFileInfo();
+    refreshPreview();
+    refreshEpisodePanel();
+    emit bookChanged(m_bookId);
+    emit messageRequested(msg);
 }
 
 void BookDetailPage::showExportMenu()

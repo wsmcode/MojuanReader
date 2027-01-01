@@ -79,6 +79,15 @@ struct SourceRelinkResult
     int unitCount = 0;         // 漫画页数 / 小说章节数
 };
 
+struct EpisodeAddResult
+{
+    bool ok = false;
+    qint64 fileId = 0;
+    int pageCount = 0;
+    QString title;
+    QString message;   // 成功说明 / 失败原因
+};
+
 /** 导入选项（由调用方从 AppSettings 读取后传入，核心层不直接依赖 QSettings） */
 struct ImportOptions
 {
@@ -120,6 +129,13 @@ public:
     SourceRelinkResult relocateBookSource(qint64 bookId, qint64 fileId, const QString &newPath) const;
     // 用户忽略「元数据不符」标记（仅限 level 1；书名不符 level 2 不可忽略）
     SourceRelinkResult ignoreMismatchedSource(qint64 bookId) const;
+
+    // ---- 第 15 步：分集 ----
+    // 把本地漫画文件夹 / ZIP / CBZ 作为新的一集追加到当前漫画（复制进书库 files/，按导入顺序排在最后）
+    EpisodeAddResult addEpisodeToBook(qint64 bookId, const QString &path) const;
+    // 把某一集从当前漫画中移出为独立的漫画（保留文件、标题与自动封面，不丢内容）
+    bool detachEpisode(qint64 bookId, qint64 fileId, qint64 *newBookIdOut = nullptr,
+                       QString *message = nullptr, QString *error = nullptr) const;
 
 private:
     ImportResult importOneCore(const QString &path) const;

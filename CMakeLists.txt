@@ -86,6 +86,8 @@ set(MOJUAN_READING_SOURCES
     src/reading/ReaderMath.h
     src/reading/ComicDocument.h
     src/reading/ComicDocument.cpp
+    src/reading/ComicSeries.h
+    src/reading/ComicSeries.cpp
     src/reading/NovelDocument.h
     src/reading/NovelDocument.cpp
 )

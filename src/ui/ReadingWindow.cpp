@@ -200,36 +200,64 @@ bool ReadingWindow::loadBook(qint64 bookId, QString *error)
         return fail(QStringLiteral("找不到这本书（可能已被移出书库）"));
 
     const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
-    std::optional<BookFile> readable;
-    for (const BookFile &f : files) {
-        if (f.status == FileStatus::Ok) {
-            readable = f;
-            break;
+    const bool isComicBook = (book->type == BookType::Comic);
+    QList<BookFile> comicFiles;
+    if (isComicBook) {
+        for (const BookFile &f : files) {
+            if (f.status == FileStatus::Ok)
+                comicFiles.append(f);
         }
+        if (comicFiles.isEmpty() && !files.isEmpty())
+            comicFiles.append(files.first());
     }
-    if (!readable && !files.isEmpty())
-        readable = files.first();
-    if (!readable)
+    std::optional<BookFile> readable;
+    if (!isComicBook) {
+        for (const BookFile &f : files) {
+            if (f.status == FileStatus::Ok) {
+                readable = f;
+                break;
+            }
+        }
+        if (!readable && !files.isEmpty())
+            readable = files.first();
+    }
+    if (isComicBook ? comicFiles.isEmpty() : !readable)
         return fail(QStringLiteral("这本书没有可读取的文件记录"));
-    if (readable->path.trimmed().isEmpty() || !QFileInfo::exists(readable->path))
+    if (!isComicBook && (readable->path.trimmed().isEmpty() || !QFileInfo::exists(readable->path)))
         return fail(QStringLiteral("文件丢失（丢失前的存储位置：%1）。请到简介页点「重新检测」或「更改存储位置…」")
                     .arg(readable->path.trimmed().isEmpty() ? QStringLiteral("（空）")
                                                             : QDir::toNativeSeparators(readable->path)));
+    if (isComicBook) {
+        bool anyExists = false;
+        for (const BookFile &f : comicFiles) {
+            if (!f.path.trimmed().isEmpty() && QFileInfo::exists(f.path)) {
+                anyExists = true;
+                break;
+            }
+        }
+        if (!anyExists) {
+            const BookFile &first = comicFiles.first();
+            return fail(QStringLiteral("文件丢失（丢失前的存储位置：%1）。请到简介页点「重新检测」或「更改存储位置…」")
+                        .arg(first.path.trimmed().isEmpty() ? QStringLiteral("（空）")
+                                                            : QDir::toNativeSeparators(first.path)));
+        }
+    }
 
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(bookId);
 
     m_book = *book;
     m_bookId = bookId;
-    m_fileId = readable->id;
+    m_fileId = isComicBook ? comicFiles.first().id : readable->id;
     m_chapters = chapters;
-    m_isComic = (book->type == BookType::Comic);
+    m_isComic = isComicBook;
     m_error.clear();
 
     const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
     QString openErr;
     if (m_isComic) {
-        if (!m_comic.open(*readable, zipEncoding, &openErr))
+        if (!m_comic.open(comicFiles, zipEncoding, &openErr))
             return fail(openErr);
+        m_fileId = m_comic.fileIdOfPage(0);
     } else {
         if (!m_novel.open(*readable, &openErr))
             return fail(openErr);
@@ -1016,6 +1044,11 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
             curNum = QStringLiteral("%1").arg(cur + 1);
             totalStr = QStringLiteral(" / %1").arg(pc);
             sub = QStringLiteral("单页");
+        }
+        if (m_comic.episodeCount() > 1) {
+            const int ep = m_comic.episodeOfPage(cur);
+            if (ep >= 0)
+                sub += QStringLiteral(" · 第 %1 集 %2").arg(ep + 1).arg(m_comic.episodeTitle(ep));
         }
         if (qAbs(m_zoom - 1.0) > 0.001)
             sub += QStringLiteral(" · %1%").arg(qRound(m_zoom * 100.0));
@@ -2121,6 +2154,11 @@ void ReadingWindow::saveProgressNow()
         }
         pr.pageIndex = qBound(0, m_pageIndex, qMax(0, pc - 1));
         pr.pageCount = pc;
+        if (pc > 0) {
+            const qint64 epFile = m_comic.fileIdOfPage(pr.pageIndex);
+            if (epFile > 0)
+                pr.fileId = epFile;
+        }
         pr.chapterId = m_chapters.isEmpty() ? 0 : m_chapters.first().id;
         pr.chapterIndex = 0;
         pr.position = 0.0;

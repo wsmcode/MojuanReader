@@ -10,7 +10,7 @@
 #include <optional>
 
 class AppSettings;
-class ComicDocument;
+class ComicSeries;
 class CoverPlaceholder;
 class Database;
 class QFrame;
@@ -96,6 +96,11 @@ private:
     void extractCoverFromPage(int page);
     void setActiveCover(qint64 coverId);
     void removeCover(qint64 coverId);
+    void toggleEpisodePanel();
+    void refreshEpisodePanel();
+    void importEpisodeFile();
+    void importEpisodeFolder();
+    void detachEpisode(qint64 fileId);
     // 预览区：单本漫画全本缩略图（定时器逐页加载，防止大书卡界面）
     void refreshPreview();
     void clearPreview();
@@ -156,6 +161,11 @@ private:
     QPushButton *m_wantBtn = nullptr;
     QPushButton *m_revealBtn = nullptr;
     QPushButton *m_exportBtn = nullptr;
+    QPushButton *m_episodeBtn = nullptr;
+    QFrame *m_episodePanel = nullptr;
+    QWidget *m_episodeRowsHost = nullptr;
+    QVBoxLayout *m_episodeRowsLayout = nullptr;
+    QLabel *m_episodeSummary = nullptr;
     bool m_inReadingList = false;
 
     // 简介卡片：只读视图 / 编辑视图
@@ -196,7 +206,7 @@ private:
     QWidget *m_previewHost = nullptr;
     QLayout *m_previewLayout = nullptr;
     QTimer *m_previewTimer = nullptr;
-    ComicDocument *m_previewDoc = nullptr;
+    ComicSeries *m_previewDoc = nullptr;
     int m_previewNext = 0;
     int m_previewTotal = 0;
 

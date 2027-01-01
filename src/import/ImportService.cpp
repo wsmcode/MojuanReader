@@ -1,4 +1,4 @@
-﻿#include "ImportService.h"
+#include "ImportService.h"
 
 #include "ArchiveExtract.h"
 #include "MetadataTools.h"
@@ -11,6 +11,7 @@
 #include "../data/Database.h"
 #include "../data/FileDao.h"
 #include "../data/ReadingDao.h"
+#include "../reading/ComicDocument.h"
 #include "../reading/NovelDocument.h"
 
 #include <QBuffer>
@@ -26,6 +27,7 @@
 #include <QPainter>
 #include <QSqlDatabase>
 #include <QSqlError>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -1453,5 +1455,285 @@ bool ImportService::insertNovel(const QString &title, const QString &storedPath,
     }
     if (bookIdOut)
         *bookIdOut = bookId;
+    return true;
+}
+// =====================================================================
+// 第 15 步：分集（一本书包含多个漫画文件 / 文件夹，每集一条 book_files + 一章）
+// =====================================================================
+
+EpisodeAddResult ImportService::addEpisodeToBook(qint64 bookId, const QString &path) const
+{
+    EpisodeAddResult res;
+    const std::optional<Book> book = BookDao(m_db).findById(bookId);
+    if (!book || book->type != BookType::Comic) {
+        res.message = QStringLiteral("只有漫画可以添加分集");
+        return res;
+    }
+    const QFileInfo info(path);
+    if (path.trimmed().isEmpty() || !info.exists()) {
+        res.message = QStringLiteral("找不到要导入的分集：%1").arg(QDir::toNativeSeparators(path));
+        return res;
+    }
+
+    const QString rawName = info.isDir() ? info.fileName() : info.completeBaseName();
+    QString kindStr;
+    if (info.isDir()) {
+        kindStr = QStringLiteral("folder");
+    } else {
+        const QString suffix = info.suffix().toLower();
+        if (suffix == QLatin1String("zip")) kindStr = QStringLiteral("zip");
+        else if (suffix == QLatin1String("cbz")) kindStr = QStringLiteral("cbz");
+        else {
+            res.message = QStringLiteral("分集只支持漫画文件夹、ZIP 或 CBZ 文件");
+            return res;
+        }
+    }
+
+    InspectedSource src;
+    if (!inspectSource(path, fileKindFromString(kindStr), m_options.zipEncoding, &src)) {
+        res.message = QStringLiteral("无法作为分集导入：%1").arg(src.error);
+        return res;
+    }
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral("SELECT md5 FROM book_files WHERE book_id = ?"));
+    q.addBindValue(bookId);
+    q.exec();
+    while (q.next()) {
+        if (q.value(0).toString() == src.md5) {
+            res.message = QStringLiteral("这一内容已经属于本书的分集，无需重复导入");
+            return res;
+        }
+    }
+
+    const QString ms = QString::number(QDateTime::currentMSecsSinceEpoch());
+    QString storedPath;
+    QString error;
+    if (src.kind == FileKind::Folder) {
+        QStringList relPages;
+        if (!scanFolderPages(path, &relPages, &error)) {
+            res.message = error;
+            return res;
+        }
+        storedPath = LibraryPaths::filesDir(m_root) + QStringLiteral("/ep_") + src.md5.left(12)
+                + QLatin1Char('_') + ms + QLatin1Char('/') + (rawName.isEmpty() ? QStringLiteral("分集") : rawName);
+        if (!copyFolderPages(path, storedPath, relPages, &error)) {
+            res.message = error;
+            return res;
+        }
+    } else {
+        const QString dir = LibraryPaths::filesDir(m_root) + QStringLiteral("/ep_") + src.md5.left(12)
+                + QLatin1Char('_') + ms;
+        storedPath = dir + QLatin1Char('/') + info.fileName();
+        if (!copyArchiveFile(path, storedPath, &error)) {
+            res.message = error;
+            return res;
+        }
+    }
+
+    const QList<BookFile> existing = FileDao(m_db).listByBook(bookId);
+    int nextOrder = 0;
+    for (const BookFile &f : existing)
+        nextOrder = qMax(nextOrder, f.sortOrder + 1);
+    const QList<Chapter> oldChapters = ChapterDao(m_db).listByBook(bookId);
+
+    BookFile file;
+    file.bookId = bookId;
+    file.path = storedPath;
+    file.kind = src.kind;
+    file.fileSize = src.fileSize;
+    file.modifiedAt = src.modifiedAt;
+    file.md5 = src.md5;
+    file.sortOrder = nextOrder;
+    file.status = FileStatus::Ok;
+    file.addedAt = QDateTime::currentSecsSinceEpoch();
+
+    const QString epTitle = rawName.trimmed().isEmpty()
+            ? QStringLiteral("第 %1 集").arg(existing.size() + 1) : rawName.trimmed();
+
+    QSqlDatabase db = m_db.db();
+    if (!db.transaction()) {
+        res.message = QStringLiteral("写入分集失败：%1").arg(db.lastError().text());
+        if (QFileInfo(storedPath).isDir()) QDir(storedPath).removeRecursively(); else QFile::remove(storedPath);
+        return res;
+    }
+    qint64 newFileId = FileDao(m_db).add(file, &error);
+    if (newFileId <= 0) {
+        db.rollback();
+        if (QFileInfo(storedPath).isDir()) QDir(storedPath).removeRecursively(); else QFile::remove(storedPath);
+        res.message = QStringLiteral("写入分集失败：%1").arg(error);
+        return res;
+    }
+    // 只有一集时原来叫“全一话”，补上分集名方便在阅读器里区分
+    if (oldChapters.size() == 1 && oldChapters.first().fileId == existing.value(0).id
+            && (oldChapters.first().title == QStringLiteral("全一话") || oldChapters.first().title.trimmed().isEmpty())
+            && !existing.isEmpty()) {
+        const QFileInfo oldInfo(existing.first().path);
+        const QString oldName = existing.first().kind == FileKind::Folder
+                ? oldInfo.fileName() : oldInfo.completeBaseName();
+        QSqlQuery upd(db);
+        upd.prepare(QStringLiteral("UPDATE chapters SET title = ? WHERE id = ?"));
+        upd.addBindValue(oldName.trimmed().isEmpty() ? QStringLiteral("第 1 集") : oldName.trimmed());
+        upd.addBindValue(oldChapters.first().id);
+        upd.exec();
+    }
+    Chapter chapter;
+    chapter.bookId = bookId;
+    chapter.fileId = newFileId;
+    chapter.indexNo = oldChapters.size() + 1;
+    chapter.title = epTitle;
+    chapter.wordCount = src.unitCount;
+    if (ChapterDao(m_db).add(chapter, &error) <= 0) {
+        db.rollback();
+        if (QFileInfo(storedPath).isDir()) QDir(storedPath).removeRecursively(); else QFile::remove(storedPath);
+        res.message = QStringLiteral("写入分集失败：%1").arg(error);
+        return res;
+    }
+    QSqlQuery touch(db);
+    touch.prepare(QStringLiteral("UPDATE books SET updated_at = ? WHERE id = ?"));
+    touch.addBindValue(QDateTime::currentSecsSinceEpoch());
+    touch.addBindValue(bookId);
+    touch.exec();
+    if (!db.commit()) {
+        db.rollback();
+        if (QFileInfo(storedPath).isDir()) QDir(storedPath).removeRecursively(); else QFile::remove(storedPath);
+        res.message = QStringLiteral("保存分集失败：%1").arg(db.lastError().text());
+        return res;
+    }
+    res.ok = true;
+    res.fileId = newFileId;
+    res.pageCount = src.unitCount;
+    res.title = epTitle;
+    res.message = QStringLiteral("已添加分集「%1」（%2 页）").arg(epTitle).arg(src.unitCount);
+    return res;
+}
+
+bool ImportService::detachEpisode(qint64 bookId, qint64 fileId, qint64 *newBookIdOut,
+                                   QString *message, QString *error) const
+{
+    auto fail = [error](const QString &msg) {
+        setErr(error, msg);
+        return false;
+    };
+    const std::optional<Book> book = BookDao(m_db).findById(bookId);
+    if (!book)
+        return fail(QStringLiteral("找不到原书籍"));
+    const QList<BookFile> files = FileDao(m_db).listByBook(bookId);
+    if (files.size() <= 1)
+        return fail(QStringLiteral("只剩这一集，不能再移出"));
+    std::optional<BookFile> epFile;
+    for (const BookFile &f : files) {
+        if (f.id == fileId) epFile = f;
+    }
+    if (!epFile)
+        return fail(QStringLiteral("找不到要移出的分集"));
+    const QList<Chapter> chapters = ChapterDao(m_db).listByBook(bookId);
+    QString epTitle;
+    for (const Chapter &c : chapters) {
+        if (c.fileId == fileId && !c.title.trimmed().isEmpty()
+                && c.title != QStringLiteral("全一话")) {
+            epTitle = c.title.trimmed();
+            break;
+        }
+    }
+    if (epTitle.isEmpty()) {
+        const QFileInfo fi(epFile->path);
+        epTitle = epFile->kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
+    }
+    if (epTitle.trimmed().isEmpty())
+        epTitle = QStringLiteral("分集");
+    const QString newTitle = book->title.trimmed().isEmpty()
+            ? epTitle : book->title.trimmed() + QStringLiteral(" · ") + epTitle;
+
+    // 从这一集第一页生成新书封面
+    QString coverPath;
+    {
+        ComicDocument doc;
+        QString derr;
+        if (doc.open(*epFile, m_options.zipEncoding, &derr) && doc.pageCount() > 0) {
+            QImage img = doc.image(0, &derr);
+            if (!img.isNull()) {
+                constexpr int kCoverWidth = 640;
+                if (img.width() > kCoverWidth)
+                    img = img.scaledToWidth(kCoverWidth, Qt::SmoothTransformation);
+                if (img.hasAlphaChannel()) {
+                    QImage bg(img.size(), QImage::Format_RGB32);
+                    bg.fill(QColor(0xf1, 0xef, 0xe8));
+                    QPainter pp(&bg);
+                    pp.drawImage(0, 0, img);
+                    pp.end();
+                    img = bg;
+                }
+                if (!QDir().mkpath(LibraryPaths::coversDir(m_root)))
+                    QDir().mkpath(LibraryPaths::coversDir(m_root));
+                coverPath = LibraryPaths::coversDir(m_root) + QStringLiteral("/detach_")
+                        + QString::number(bookId) + QLatin1Char('_')
+                        + QString::number(QDateTime::currentMSecsSinceEpoch()) + QStringLiteral(".jpg");
+                if (!img.save(coverPath, "JPG", 90))
+                    coverPath.clear();
+            }
+        }
+    }
+
+    Book nb;
+    nb.type = BookType::Comic;
+    nb.title = newTitle;
+    nb.author = book->author;
+    nb.publishedOn = book->publishedOn;
+    nb.coverPath = coverPath;
+    nb.sourceKey = book->sourceKey;
+    nb.createdAt = QDateTime::currentSecsSinceEpoch();
+    nb.updatedAt = nb.createdAt;
+
+    QSqlDatabase db = m_db.db();
+    if (!db.transaction())
+        return fail(QStringLiteral("移出分集失败：%1").arg(db.lastError().text()));
+    QString ierr;
+    const qint64 newBookId = BookDao(m_db).insert(nb, &ierr);
+    if (newBookId <= 0) {
+        db.rollback();
+        if (!coverPath.isEmpty()) QFile::remove(coverPath);
+        return fail(QStringLiteral("新建独立书籍失败：%1").arg(ierr));
+    }
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("UPDATE book_files SET book_id = ?, sort_order = 0 WHERE id = ? AND book_id = ?"));
+    q.addBindValue(newBookId);
+    q.addBindValue(fileId);
+    q.addBindValue(bookId);
+    if (!q.exec() || q.numRowsAffected() != 1) {
+        db.rollback();
+        if (!coverPath.isEmpty()) QFile::remove(coverPath);
+        return fail(QStringLiteral("移出分集失败：无法转移文件记录"));
+    }
+    q.prepare(QStringLiteral("UPDATE chapters SET book_id = ?, index_no = 1, title = ? WHERE file_id = ? AND book_id = ?"));
+    q.addBindValue(newBookId);
+    q.addBindValue(QStringLiteral("全一话"));
+    q.addBindValue(fileId);
+    q.addBindValue(bookId);
+    if (!q.exec()) {
+        db.rollback();
+        if (!coverPath.isEmpty()) QFile::remove(coverPath);
+        return fail(QStringLiteral("移出分集失败：无法转移章节记录"));
+    }
+    // 原书剩余章节重新编号
+    int idx = 1;
+    for (const Chapter &c : chapters) {
+        if (c.fileId == fileId)
+            continue;
+        q.prepare(QStringLiteral("UPDATE chapters SET index_no = ? WHERE id = ?"));
+        q.addBindValue(idx++);
+        q.addBindValue(c.id);
+        q.exec();
+    }
+    if (!coverPath.isEmpty())
+        CoverDao(m_db).add(newBookId, coverPath, QStringLiteral("auto"), 1, nullptr);
+    if (!db.commit()) {
+        db.rollback();
+        if (!coverPath.isEmpty()) QFile::remove(coverPath);
+        return fail(QStringLiteral("保存移出结果失败：%1").arg(db.lastError().text()));
+    }
+    if (newBookIdOut)
+        *newBookIdOut = newBookId;
+    if (message)
+        *message = QStringLiteral("已把分集「%1」移出为独立书籍《%2》").arg(epTitle, newTitle);
     return true;
 }

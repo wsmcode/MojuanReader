@@ -1,7 +1,7 @@
 #pragma once
 
 #include "data/Models.h"
-#include "reading/ComicDocument.h"
+#include "reading/ComicSeries.h"
 #include "reading/NovelDocument.h"
 
 #include <QElapsedTimer>
@@ -241,7 +241,7 @@ private:
     Book m_book;
     QList<Chapter> m_chapters;
 
-    ComicDocument m_comic;
+    ComicSeries m_comic;
     NovelDocument m_novel;
 
     // ---- 窗口外壳 ----

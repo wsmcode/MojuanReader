@@ -27,6 +27,7 @@
 #include "import/ZipArchive.h"
 #include "import/ExportService.h"
 #include "reading/ComicDocument.h"
+#include "reading/ComicSeries.h"
 
 #include <QProcess>
 
@@ -203,6 +204,7 @@ private slots:
     void quarantineLogRecordsFailures();
     void backgroundQueueReportsProgress();
     void exportDirectAndDefault();
+    void episodesAddReadAndDetach();
     void realSamplesCorpus();
 };
 
@@ -1105,6 +1107,75 @@ void ImportTests::exportDirectAndDefault()
     QVERIFY2(again.ok, qPrintable(again.message));
     QVERIFY(again.outputPath != def.outputPath);
     QVERIFY(again.outputPath.contains(QStringLiteral("(2)")));
+}
+
+void ImportTests::episodesAddReadAndDetach()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    const QString ep1 = tmp.filePath(QStringLiteral("src/第一话"));
+    const QString ep2 = tmp.filePath(QStringLiteral("src/第二话"));
+    QVERIFY(writeBytes(ep1 + QStringLiteral("/p1.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(ep1 + QStringLiteral("/p2.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(ep2 + QStringLiteral("/a.png"), makePng(Qt::blue)));
+    QVERIFY(writeBytes(ep2 + QStringLiteral("/b.png"), makePng(Qt::yellow)));
+    QVERIFY(writeBytes(ep2 + QStringLiteral("/c.png"), makePng(Qt::gray)));
+
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QString error;
+    QVERIFY2(db.open(&error), qPrintable(error));
+    ImportService service(db, root);
+    const ImportResult imported = service.importOne(ep1);
+    QVERIFY2(imported.status == ImportStatus::Imported, qPrintable(imported.message));
+
+    const EpisodeAddResult added = service.addEpisodeToBook(imported.bookId, ep2);
+    QVERIFY2(added.ok, qPrintable(added.message));
+    QCOMPARE(added.pageCount, 3);
+    QList<BookFile> files = FileDao(db).listByBook(imported.bookId);
+    QCOMPARE(files.size(), 2);
+    QCOMPARE(files.at(1).sortOrder, 1);
+    QList<Chapter> chapters = ChapterDao(db).listByBook(imported.bookId);
+    QCOMPARE(chapters.size(), 2);
+    QCOMPARE(chapters.at(0).title, QStringLiteral("第一话"));
+    QCOMPARE(chapters.at(1).title, QStringLiteral("第二话"));
+    QCOMPARE(chapters.at(1).wordCount, 3);
+
+    const EpisodeAddResult dup = service.addEpisodeToBook(imported.bookId, ep2);
+    QVERIFY(!dup.ok);
+    QCOMPARE(FileDao(db).listByBook(imported.bookId).size(), 2);
+
+    ComicSeries series;
+    QVERIFY2(series.open(files, QStringLiteral("auto"), &error), qPrintable(error));
+    QCOMPARE(series.episodeCount(), 2);
+    QCOMPARE(series.pageCount(), 5);
+    QCOMPARE(series.episodeOfPage(0), 0);
+    QCOMPARE(series.episodeOfPage(2), 1);
+    QCOMPARE(series.fileIdOfPage(2), files.at(1).id);
+    QCOMPARE(series.episodeTitle(1), QStringLiteral("第二话"));
+    QVERIFY(!series.image(4).isNull());
+
+    qint64 newBookId = 0;
+    QString msg;
+    QVERIFY2(service.detachEpisode(imported.bookId, files.at(1).id, &newBookId, &msg, &error),
+             qPrintable(error));
+    QVERIFY(newBookId > 0);
+    QCOMPARE(FileDao(db).listByBook(imported.bookId).size(), 1);
+    QCOMPARE(ChapterDao(db).listByBook(imported.bookId).size(), 1);
+    const std::optional<Book> nb = BookDao(db).findById(newBookId);
+    QVERIFY(nb.has_value());
+    QVERIFY(nb->title.contains(QStringLiteral("第二话")));
+    QVERIFY(QFileInfo::exists(nb->coverPath));
+    const QList<BookFile> newFiles = FileDao(db).listByBook(newBookId);
+    QCOMPARE(newFiles.size(), 1);
+    QCOMPARE(newFiles.first().md5, added.fileId ? files.at(1).md5 : QString());
+    ComicSeries detached;
+    QVERIFY2(detached.open(newFiles, QStringLiteral("auto"), &error), qPrintable(error));
+    QCOMPARE(detached.pageCount(), 3);
+
+    // 只剩一集不能再移出
+    QVERIFY(!service.detachEpisode(imported.bookId, FileDao(db).listByBook(imported.bookId).first().id,
+                                    nullptr, nullptr, &error));
 }
 
 void ImportTests::realSamplesCorpus()

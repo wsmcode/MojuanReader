@@ -542,9 +542,28 @@ QLabel#PreviewThumb {
     font-size: 11px;
 }
 QLabel#PreviewPage { color: #6b6458; font-size: 11px; background: transparent; }
-QWidget#PreviewHost, QWidget#CoverPanelHost, QWidget#CoverPickHost, QWidget#CoverPagePicker {
+QWidget#PreviewHost, QWidget#CoverPanelHost, QWidget#CoverPickHost, QWidget#CoverPagePicker,
+QWidget#EpisodeHost {
     background: transparent;
 }
+QFrame#EpisodeRow {
+    background: #f8f5ee;
+    border: 1px solid #e4ded2;
+    border-radius: 8px;
+}
+QLabel#EpisodeIndex {
+    color: #9a5f2f;
+    font-size: 12px;
+    font-weight: 600;
+    background: transparent;
+}
+QLabel#EpisodeTitle {
+    color: #241f18;
+    font-size: 13px;
+    font-weight: 600;
+    background: transparent;
+}
+QLabel#EpisodeMeta { color: #8c8578; font-size: 11px; background: transparent; }
 QPushButton#PrimaryBtn:disabled { background: #d8cdbf; color: #fbfaf6; }
 
 QToolButton#StarBtn {
