@@ -7,6 +7,7 @@
 #include "../app/LibraryPaths.h"
 #include "../data/BookDao.h"
 #include "../data/ChapterDao.h"
+#include "../data/CoverDao.h"
 #include "../data/Database.h"
 #include "../data/FileDao.h"
 #include "../data/ReadingDao.h"
@@ -1007,6 +1008,13 @@ bool ImportService::insertComic(const QString &title, const QString &coverPath, 
     chapter.title = QStringLiteral("全一话");
     chapter.wordCount = pageCount;
     if (chapterDao.add(chapter, error) <= 0) {
+        sqlDb.rollback();
+        return false;
+    }
+
+    // 自动提取的封面也写入封面库，简介页的「封面管理」可查看 / 切换 / 追加其他封面
+    if (!coverPath.trimmed().isEmpty()
+            && CoverDao(m_db).add(bookId, coverPath, QStringLiteral("auto"), 1, error) <= 0) {
         sqlDb.rollback();
         return false;
     }

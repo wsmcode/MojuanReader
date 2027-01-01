@@ -49,6 +49,8 @@ set(MOJUAN_DATA_SOURCES
     src/data/Database.cpp
     src/data/BookDao.h
     src/data/BookDao.cpp
+    src/data/CoverDao.h
+    src/data/CoverDao.cpp
     src/data/FileDao.h
     src/data/FileDao.cpp
     src/data/ChapterDao.h

@@ -473,6 +473,73 @@ QPushButton#TextLinkBtn {
 }
 QPushButton#TextLinkBtn:hover { color: #6f4220; text-decoration: underline; }
 QPushButton#TextLinkBtn:disabled { color: #c3bbac; text-decoration: none; }
+
+/* 简介页：多封面管理 + 全本缩略图预览 */
+QFrame#CoverTile {
+    background: #f8f5ee;
+    border: 1px solid #e4ded2;
+    border-radius: 8px;
+}
+QFrame#CoverTile[active="true"] {
+    background: #fbf4e8;
+    border: 1px solid #c59a6b;
+}
+QLabel#CoverTileThumb {
+    background: #f1eee6;
+    border-radius: 5px;
+    color: #a39b8c;
+    font-size: 11px;
+}
+QLabel#CoverTileMeta { color: #6b5a48; font-size: 11px; background: transparent; }
+QLabel#CoverActiveBadge {
+    background: #9a5f2f;
+    color: #fbfaf6;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+}
+QPushButton#CoverTileBtn {
+    border: 1px solid #e1dcd0;
+    background: #fbfaf6;
+    color: #4a453b;
+    border-radius: 6px;
+    padding: 0 6px;
+    font-size: 11px;
+}
+QPushButton#CoverTileBtn:hover { background: #f1eee6; color: #1c1a15; }
+QSpinBox#CoverPageSpin {
+    border: 1px solid #e1dcd0;
+    background: #fdfcf9;
+    border-radius: 6px;
+    color: #1c1a15;
+    padding: 0 4px;
+    font-size: 12px;
+}
+QSpinBox#CoverPageSpin::up-button, QSpinBox#CoverPageSpin::down-button {
+    width: 0px;
+    border: none;
+    background: transparent;
+}
+QFrame#PreviewTile {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+}
+QFrame#PreviewTile:hover {
+    background: #f5f0e6;
+    border: 1px solid #dcc4a6;
+}
+QLabel#PreviewThumb {
+    background: #f1eee6;
+    border-radius: 5px;
+    color: #a39b8c;
+    font-size: 11px;
+}
+QLabel#PreviewPage { color: #6b6458; font-size: 11px; background: transparent; }
+QScrollArea#PreviewScroll, QWidget#PreviewStrip, QWidget#CoverPanelHost {
+    background: transparent;
+    border: none;
+}
 QPushButton#PrimaryBtn:disabled { background: #d8cdbf; color: #fbfaf6; }
 
 QToolButton#StarBtn {

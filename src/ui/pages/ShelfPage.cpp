@@ -7,6 +7,7 @@
 
 #include "data/BookDao.h"
 #include "data/ChapterDao.h"
+#include "data/CoverDao.h"
 #include "data/Database.h"
 #include "data/FileDao.h"
 #include "data/OrganizationDao.h"
@@ -2165,6 +2166,7 @@ void ShelfPage::removeBookWithConfirm(qint64 bookId)
 
     const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);
     const QString coverPath = book->coverPath;
+    const QList<BookCover> savedCovers = CoverDao(*m_database).listByBook(bookId);
 
     QString error;
     if (!BookDao(*m_database).remove(bookId, &error)) {
@@ -2188,6 +2190,11 @@ void ShelfPage::removeBookWithConfirm(qint64 bookId)
     }
     if (!coverPath.isEmpty() && pathIsUnder(coverPath, coversDir))
         QFile::remove(coverPath);
+    // 封面管理里保存的其他封面（自动提取 / 手动指定 / 页面提取）也一并清掉，只删书库 covers/ 下的文件
+    for (const BookCover &cover : savedCovers) {
+        if (!cover.path.isEmpty() && pathIsUnder(cover.path, coversDir))
+            QFile::remove(cover.path);
+    }
 
     reload();
     emit messageRequested(QStringLiteral("已从书库移除《%1》").arg(book->title));

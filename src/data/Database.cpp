@@ -301,6 +301,36 @@ bool Database::migrate(QString *error)
         }
     }
 
+    // 迁移 5 -> 6：多封面库（自动提取 / 手动指定 / 从漫画页提取的封面都保存下来，可切换）
+    if (version < 6) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV6();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v6 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 6"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(d.lastError().text()));
+            d.rollback();
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -533,5 +563,24 @@ QStringList Database::migrationV5()
     return {
         QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch_detail TEXT NOT NULL DEFAULT ''"),
         QStringLiteral("UPDATE books SET source_mismatch = 2 WHERE source_mismatch = 1"),
+    };
+}
+
+QStringList Database::migrationV6()
+{
+    // v6：多封面库（一本书可保存多个封面，books.cover_path 指向当前生效的那一张）
+    return {
+        QStringLiteral(R"SQL(
+            CREATE TABLE book_covers (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                book_id    INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                path       TEXT    NOT NULL,
+                source     TEXT    NOT NULL DEFAULT 'manual',
+                page_index INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0
+            )
+        )SQL"),
+        QStringLiteral("CREATE INDEX idx_book_covers_book ON book_covers(book_id)"),
     };
 }

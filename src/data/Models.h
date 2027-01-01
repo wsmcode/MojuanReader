@@ -101,6 +101,18 @@ struct Book
     qint64 updatedAt = 0;
 };
 
+/** 一本书的封面库条目（自动提取 / 手动指定 / 从漫画页提取）；当前生效封面仍存在 books.cover_path */
+struct BookCover
+{
+    qint64 id = 0;
+    qint64 bookId = 0;
+    QString path;                         // 封面缓存图片路径（书库 covers/ 下）
+    QString source = QStringLiteral("manual"); // auto 自动提取 / manual 手动指定 / page 从漫画页提取
+    int pageIndex = 0;                    // source == page / auto 时对应漫画页号（1 起）
+    qint64 createdAt = 0;
+    int sortOrder = 0;
+};
+
 /** 条目关联的一个文件 / 文件夹 / 压缩包 / 小说文本 */
 struct BookFile
 {

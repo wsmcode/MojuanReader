@@ -10,14 +10,19 @@
 #include <optional>
 
 class AppSettings;
+class ComicDocument;
 class CoverPlaceholder;
 class Database;
 class QFrame;
+class QHBoxLayout;
+class QImage;
 class QLabel;
 class QLayout;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QSpinBox;
+class QTimer;
 class QToolButton;
 class QVBoxLayout;
 class QWidget;
@@ -41,6 +46,7 @@ class BookDetailPage : public QScrollArea
     Q_OBJECT
 public:
     explicit BookDetailPage(Database *database, AppSettings *settings, QWidget *parent = nullptr);
+    ~BookDetailPage() override;
 
     // 载入指定条目；找不到或数据库不可用时返回 false 并发出 messageRequested
     bool loadBook(qint64 bookId);
@@ -78,6 +84,17 @@ private:
     void leaveEditMode();
     void saveChanges();
     void changeCover();
+    void toggleCoverPanel();
+    void refreshCoverPanel();
+    bool addCoverFromImage(const QImage &img, const QString &prefix, const QString &source,
+                           int pageIndex, const QString &successMessage);
+    void extractCoverFromPage();
+    void setActiveCover(qint64 coverId);
+    void removeCover(qint64 coverId);
+    // 预览区：单本漫画全本缩略图（定时器逐页加载，防止大书卡界面）
+    void refreshPreview();
+    void clearPreview();
+    void stepPreview();
     void autofillMetadataFromFilename();   // 按原始文件名补全标题 / 作者 / 出版年份（只补空字段）
     void useRawFilename();                 // 编辑态：把标题输入框换成完整原始文件名，供手动改回
     QString rawFilenameStem() const;       // 当前书文件记录的原始文件名（不带扩展名）
@@ -114,6 +131,13 @@ private:
     QLabel *m_favoriteState = nullptr;
     QPushButton *m_resetRatingBtn = nullptr;
     QPushButton *m_changeCoverBtn = nullptr;
+    QPushButton *m_manageCoversBtn = nullptr;
+    QList<BookCover> m_covers;
+    QFrame *m_coverPanel = nullptr;
+    QWidget *m_coverPanelHost = nullptr;
+    QLayout *m_coverPanelLayout = nullptr;
+    QWidget *m_coverExtractRow = nullptr;
+    QSpinBox *m_coverPageSpin = nullptr;
     QList<QToolButton *> m_starButtons;
     QPushButton *m_readBtn = nullptr;
     QPushButton *m_wantBtn = nullptr;
@@ -151,6 +175,17 @@ private:
     QStringList m_aliases;
     QLabel *m_aliasLabel = nullptr;
     QLineEdit *m_aliasEdit = nullptr;
+
+    // 单本漫画全本缩略图预览
+    QFrame *m_previewCard = nullptr;
+    QLabel *m_previewSummary = nullptr;
+    QScrollArea *m_previewScroll = nullptr;
+    QWidget *m_previewStrip = nullptr;
+    QHBoxLayout *m_previewLayout = nullptr;
+    QTimer *m_previewTimer = nullptr;
+    ComicDocument *m_previewDoc = nullptr;
+    int m_previewNext = 0;
+    int m_previewTotal = 0;
 
     // 文件信息区
     QLabel *m_infoType = nullptr;

@@ -1,6 +1,7 @@
 #include <QtTest>
 
 #include <QDateTime>
+#include <QFile>
 #include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -8,6 +9,7 @@
 #include "app/AppSettings.h"
 #include "data/BookDao.h"
 #include "data/ChapterDao.h"
+#include "data/CoverDao.h"
 #include "data/DaoUtil.h"
 #include "data/Database.h"
 #include "data/FileDao.h"
@@ -61,6 +63,7 @@ private slots:
     // DAO
     void bookCrudAndFilters();
     void bookAliasesAndSearch();
+    void coverDaoMultiCovers();
     void fileDaoAndCascade();
     void chapterReplaceIsTransactional();
     void readingProgressUpsert();
@@ -116,7 +119,7 @@ void DataTests::migrationCreatesSchema()
         "meta", "books", "book_files", "chapters", "reading_progress", "reading_history",
         "reading_list", "tags", "book_tags", "collections", "collection_books",
         "favorite_folders", "favorite_books", "categories", "book_categories",
-        "book_comic_modes", "book_aliases",
+        "book_comic_modes", "book_aliases", "book_covers",
     };
     for (const QString &table : expected) {
         const int n = scalarInt(db, QStringLiteral(
@@ -356,6 +359,63 @@ void DataTests::bookAliasesAndSearch()
     QVERIFY(dao.remove(idA));
     QCOMPARE(scalarInt(db, QStringLiteral("SELECT COUNT(*) FROM book_aliases WHERE book_id = %1").arg(idA)), 0);
     QVERIFY(dao.aliasesFor(idA).isEmpty());
+}
+
+void DataTests::coverDaoMultiCovers()
+{
+    Database db(newDbPath());
+    QVERIFY(db.open());
+    BookDao books(db);
+    CoverDao covers(db);
+    QString error;
+
+    const qint64 idA = books.insert(makeBook(BookType::Comic, QStringLiteral("多封面测试")), &error);
+    QVERIFY2(idA > 0, qPrintable(error));
+    const qint64 idB = books.insert(makeBook(BookType::Comic, QStringLiteral("另一本书")), &error);
+    QVERIFY(idB > 0);
+
+    // 封面库为空时 seed 只补一条，且不重复
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString legacy = dir.filePath(QStringLiteral("legacy.jpg"));
+    QFile f(legacy);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("x");
+    f.close();
+    QVERIFY(covers.seedAutoIfEmpty(idA, legacy, &error));
+    auto list = covers.listByBook(idA, &error);
+    QCOMPARE(list.size(), 1);
+    QCOMPARE(list.first().source, QStringLiteral("auto"));
+    QVERIFY(covers.seedAutoIfEmpty(idA, legacy, &error));
+    QCOMPARE(covers.listByBook(idA, &error).size(), 1);
+
+    // 追加手动 / 页面封面，按添加顺序排列
+    const qint64 manualId = covers.add(idA, dir.filePath(QStringLiteral("custom.jpg")),
+                                       QStringLiteral("manual"), 0, &error);
+    QVERIFY2(manualId > 0, qPrintable(error));
+    const qint64 pageId = covers.add(idA, dir.filePath(QStringLiteral("page.jpg")),
+                                     QStringLiteral("page"), 7, &error);
+    QVERIFY2(pageId > 0, qPrintable(error));
+    list = covers.listByBook(idA, &error);
+    QCOMPARE(list.size(), 3);
+    QCOMPARE(list.at(1).source, QStringLiteral("manual"));
+    QCOMPARE(list.at(2).source, QStringLiteral("page"));
+    QCOMPARE(list.at(2).pageIndex, 7);
+
+    // 切换当前封面会更新 books.cover_path；不能把别的书的封面设过来
+    QVERIFY2(covers.setActive(idA, pageId, &error), qPrintable(error));
+    QCOMPARE(books.findById(idA)->coverPath, dir.filePath(QStringLiteral("page.jpg")));
+    const qint64 otherCover = covers.add(idB, dir.filePath(QStringLiteral("other.jpg")),
+                                         QStringLiteral("manual"), 0, &error);
+    QVERIFY(otherCover > 0);
+    QVERIFY(!covers.setActive(idA, otherCover, &error));
+
+    // 删除单条封面；删除书籍后其余封面级联清空
+    QVERIFY(covers.remove(manualId, &error));
+    QCOMPARE(covers.listByBook(idA, &error).size(), 2);
+    QVERIFY(books.remove(idA, &error));
+    QCOMPARE(covers.listByBook(idA, &error).size(), 0);
+    QCOMPARE(scalarInt(db, QStringLiteral("SELECT COUNT(*) FROM book_covers WHERE book_id = %1").arg(idB)), 1);
 }
 
 // ======================= FileDao =======================

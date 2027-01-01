@@ -20,7 +20,7 @@
 class Database
 {
 public:
-    static constexpr int kSchemaVersion = 5;   // v1 建表；v2 阅读模式；v3 文件不符标记；v4 书籍别名；v5 不符分级与说明
+    static constexpr int kSchemaVersion = 6;   // v1 建表；v2 阅读模式；v3 文件不符标记；v4 书籍别名；v5 不符分级；v6 多封面库
 
     explicit Database(const QString &path = defaultPath(), const QString &connectionName = QString());
     ~Database();
@@ -48,6 +48,7 @@ private:
     static QStringList migrationV3();
     static QStringList migrationV4();
     static QStringList migrationV5();
+    static QStringList migrationV6();
 
     QString m_path;
     QString m_connectionName;
