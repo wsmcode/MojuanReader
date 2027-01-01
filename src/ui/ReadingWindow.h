@@ -111,12 +111,13 @@ private:
     enum class NovelTheme { Paper, Sepia, Night };
     enum class HitKind {
         None,
-        Minimize, Maximize, Close, Toc, Settings,
+        Minimize, Maximize, Close, Toc, Settings, EpisodeMenu, SlackMode,
         ModeSingle, ModeDouble, ModeScroll,
-        ZoomOut, ZoomReset, ZoomIn, PageGap,
+        ZoomOut, ZoomReset, ZoomIn, PageGap, AutoTurn,
         ThemePaper, ThemeSepia, ThemeNight,
         FontDown, FontUp, LineHeight,
-        ProgressTrack, TocRow
+        BrightDown, BrightUp, ContrastDown, ContrastUp, BgColor, MarkAd,
+        ProgressTrack, TocRow, EpisodeRow
     };
     struct Hit
     {
@@ -164,10 +165,22 @@ private:
     void toggleChrome();
     void toggleSettings();
     void closeToc();
+    void toggleEpisodeMenu();
+    void closeEpisodeMenu();
+    void toggleSlackMode();
+    void openJumpOverlay();
+    void closeJumpOverlay();
+    void commitJump();
+    void restartAutoTimer();
+    void setAutoTurnSeconds(int seconds);
 
     // ---- 绘制 ----
     void paintChrome(QPainter &p, const Palette &pal);
     void paintPanel(QPainter &p, const Palette &pal);
+    void paintEpisodeMenu(QPainter &p, const Palette &pal);
+    void paintJumpOverlay(QPainter &p, const Palette &pal);
+    void paintSlackCover(QPainter &p);
+    void paintClockBattery(QPainter &p, const Palette &pal);
     QString bottomInfoText() const;
     void paintComic(QPainter &p, const Palette &pal);
     void paintNovel(QPainter &p, const Palette &pal);
@@ -199,7 +212,20 @@ private:
     void clampPan();
     void setComicMode(ComicMode mode, bool persist);
     void setComicPageGap(int gap);
+    void stepComicPageGap(int direction);
+    void setReadingBrightness(int percent);
+    void setReadingContrast(int percent);
+    void setStageBg(const QColor &color);
     void setComicPage(int pageIndex, bool resetPan);
+    int nextComicTarget(int from) const;
+    int prevComicTarget(int from) const;
+    void jumpToEpisode(int episode);
+    QRectF episodeListRect() const;
+    int episodeMaxScroll() const;
+    void scrollEpisodeBy(int delta);
+    bool isAdPage(int page) const;
+    bool currentSpreadIsAd() const;
+    void toggleAdPage();
     void nextComicStep();
     void prevComicStep();
     void scrollComicBy(double delta);
@@ -261,6 +287,7 @@ private:
     QRectF m_stageRect;           // 整个卡片都是舞台
     QRectF m_bottomBarRect;       // 浮层底条区域
     QRectF m_panelRect;           // 设置面板（漫画 / 小说各一套内容）
+    QRectF m_episodeRect;         // 底部浮层的选集弹层
     QRectF m_tocRect;
     QRectF m_progressRect;        // 视觉上的进度条轨道（高 3px）
     QRectF m_progressHitRect;     // 进度条命中区（高 22px）
@@ -273,7 +300,14 @@ private:
     // ---- 浮层状态 ----
     bool m_chromeVisible = false;
     bool m_settingsOpen = false;
+    bool m_episodeMenuOpen = false;
+    int m_episodeScroll = 0;
+    bool m_slackMode = false;
+    bool m_jumpOpen = false;
+    QString m_jumpBuffer;
     QTimer *m_chromeTimer = nullptr;   // 单次定时：到点自动隐藏浮层
+    QTimer *m_clockTimer = nullptr;    // 刷新顶栏时间 / 电量
+    QTimer *m_autoTimer = nullptr;     // 自动翻页
 
     // ---- 鼠标手势 ----
     bool m_draggingSlider = false;
@@ -288,6 +322,11 @@ private:
     // ---- 漫画状态 ----
     ComicMode m_comicMode = ComicMode::Single;
     int m_pageGap = 0;                 // 双页 / 卷轴页间距（逻辑像素）：默认 0，无缝贴合
+    int m_readingBrightness = 100;     // 亮度百分比 50~150
+    int m_readingContrast = 100;       // 对比度百分比 50~150
+    QColor m_stageBgColor = QColor(0x2b, 0x27, 0x23);
+    int m_autoTurnSec = 0;             // 自动翻页间隔秒数（0 = 关闭）
+    QSet<int> m_adPages;               // 被标为广告页的整本页号
     int m_pageIndex = 0;
     double m_zoom = 1.0;
     QPointF m_pan;

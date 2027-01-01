@@ -3,6 +3,7 @@
 #include "Models.h"
 
 #include <QList>
+#include <QSet>
 #include <QString>
 
 #include <optional>
@@ -29,6 +30,12 @@ public:
     // 返回 "single" / "double" / "scroll"；没有记录或非法值返回空串（调用方回退到全局默认）
     QString comicModeFor(qint64 bookId, QString *error = nullptr) const;
     bool saveComicMode(qint64 bookId, const QString &mode, QString *error = nullptr);
+
+    // ---- 广告页标记（schema v9：ad_pages）----
+    // 返回这本书所有被标为广告页的整本页号（0 起）
+    QSet<int> adPages(qint64 bookId, QString *error = nullptr) const;
+    bool setAdPage(qint64 bookId, int pageIndex, bool isAd, QString *error = nullptr);
+    bool clearAdPages(qint64 bookId, QString *error = nullptr);
 
     // ---- 历史 ----
     qint64 addHistory(const HistoryEntry &entry, QString *error = nullptr);

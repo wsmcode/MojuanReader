@@ -32,6 +32,16 @@
 
 #include <cmath>
 
+#ifdef Q_OS_WIN
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#endif
+
 namespace {
 
 constexpr int kShadowMargin = 18;      // 四周留给自绘阴影的透明边距（逻辑像素，与主窗口一致）
@@ -48,6 +58,14 @@ constexpr double kTocRowH = 44.0;
 constexpr double kTocWidth = 320.0;
 constexpr double kNovelTopPad = 64.0;
 constexpr double kNovelBottomPad = 66.0;
+constexpr double kEpisodeRowH = 42.0;
+constexpr double kEpisodeHeaderH = 46.0;
+constexpr double kEpisodePanelW = 326.0;
+const QString kStageBgPresets[4] = {
+    QStringLiteral("#2b2723"), QStringLiteral("#000000"),
+    QStringLiteral("#f4f0e6"), QStringLiteral("#e8d9bd")
+};
+const char *const kStageBgNames[4] = {"墨黑", "纯黑", "纸白", "米黄"};
 
 // Segoe MDL2 Assets 字符码（窗口按钮 / 浮层图标）
 const QString kGlyphMin = QStringLiteral("\uE921");
@@ -141,6 +159,56 @@ void drawBrokenPage(QPainter &p, const QRectF &rect, int page, const QColor &fg,
     p.restore();
 }
 
+QColor readingToneColor(const QColor &src, int brightnessPct, int contrastPct)
+{
+    const double b = brightnessPct / 100.0;
+    const double c = contrastPct / 100.0;
+    auto ch = [b, c](int v) {
+        const double x = ((double(v) / 255.0 - 0.5) * c + 0.5) * b * 255.0;
+        return qBound(0, qRound(x), 255);
+    };
+    return QColor(ch(src.red()), ch(src.green()), ch(src.blue()), src.alpha());
+}
+
+// 漫画页亮度 / 对比度：用 256 项 LUT 扫一遍像素即可，缩略后的页面通常不到 1MP，拖动调节也跟得上
+QImage applyReadingTone(const QImage &src, int brightnessPct, int contrastPct, const QColor &stageBg)
+{
+    if (src.isNull())
+        return src;
+    if (brightnessPct == 100 && contrastPct == 100)
+        return src;
+    QImage out = src.convertToFormat(QImage::Format_ARGB32);
+    uchar lut[256];
+    const double b = brightnessPct / 100.0;
+    const double c = contrastPct / 100.0;
+    for (int i = 0; i < 256; ++i) {
+        const double x = ((i / 255.0 - 0.5) * c + 0.5) * b * 255.0;
+        lut[i] = uchar(qBound(0, qRound(x), 255));
+    }
+    const int w = out.width();
+    const int h = out.height();
+    const QRgb bg = qRgb(stageBg.red(), stageBg.green(), stageBg.blue());
+    for (int y = 0; y < h; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(out.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const QRgb px = line[x];
+            const int a = qAlpha(px);
+            if (a == 0) {
+                line[x] = qRgb(qRed(bg), qGreen(bg), qBlue(bg));
+                continue;
+            }
+            int r = lut[qRed(px)], g = lut[qGreen(px)], bl = lut[qBlue(px)];
+            if (a < 255) {
+                r = (r * a + qRed(bg) * (255 - a)) / 255;
+                g = (g * a + qGreen(bg) * (255 - a)) / 255;
+                bl = (bl * a + qBlue(bg) * (255 - a)) / 255;
+            }
+            line[x] = qRgb(r, g, bl);
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 ReadingWindow::ReadingWindow(Database *database, AppSettings *settings, QWidget *parent)
@@ -176,6 +244,37 @@ ReadingWindow::ReadingWindow(Database *database, AppSettings *settings, QWidget 
     });
     m_tickTimer->start();
     m_openedAt.start();
+
+    // 顶栏时间 / 电量：每 15 秒刷新一次（电量变化不频繁，又不会让分钟显示过时）
+    m_clockTimer = new QTimer(this);
+    m_clockTimer->setInterval(15000);
+    connect(m_clockTimer, &QTimer::timeout, this, [this] {
+        if (m_ready && m_chromeVisible && !m_slackMode)
+            update();
+    });
+    m_clockTimer->start();
+
+    // 自动翻页：按设置的秒数循环；关闭时停住
+    m_autoTimer = new QTimer(this);
+    connect(m_autoTimer, &QTimer::timeout, this, [this] {
+        if (!m_ready || m_slackMode || m_tocOpen || m_jumpOpen || m_settingsOpen || m_episodeMenuOpen)
+            return;
+        if (m_isComic) {
+            if (m_comicMode == ComicMode::Scroll)
+                scrollComicBy(m_stageRect.height() * 0.86);
+            else
+                nextComicStep();
+        } else {
+            novelPageStep(true);
+        }
+    });
+
+    if (m_settings) {
+        m_readingBrightness = m_settings->readingBrightness();
+        m_readingContrast = m_settings->readingContrast();
+        m_stageBgColor = m_settings->readingStageBg();
+        m_autoTurnSec = m_settings->autoTurnSeconds();
+    }
 }
 
 ReadingWindow::~ReadingWindow() = default;
@@ -286,9 +385,13 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
         if (!m_comic.open(comicFiles, zipEncoding, &openErr))
             return fail(openErr);
         m_fileId = m_comic.fileIdOfPage(0);
+        m_adPages.clear();
+        if (m_database && m_database->isOpen())
+            m_adPages = ReadingDao(*m_database).adPages(bookId);
     } else {
         if (!m_novel.open(*readable, &openErr))
             return fail(openErr);
+        m_adPages.clear();
     }
 
     // ---- 偏好 ----
@@ -304,6 +407,12 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
             : modeStr == QLatin1String("scroll") ? ComicMode::Scroll : ComicMode::Single;
     m_pageGap = m_settings ? qBound(AppSettings::kMinComicPageGap, m_settings->comicPageGap(),
                                     AppSettings::kMaxComicPageGap) : 0;
+    m_readingBrightness = m_settings ? qBound(AppSettings::kMinReadingBrightness, m_settings->readingBrightness(),
+                                              AppSettings::kMaxReadingBrightness) : 100;
+    m_readingContrast = m_settings ? qBound(AppSettings::kMinReadingContrast, m_settings->readingContrast(),
+                                            AppSettings::kMaxReadingContrast) : 100;
+    m_stageBgColor = m_settings ? m_settings->readingStageBg() : QColor(0x2b, 0x27, 0x23);
+    m_autoTurnSec = m_settings ? m_settings->autoTurnSeconds() : 0;
     m_zoom = 1.0;
     m_pan = QPointF();
     m_scrollPanX = 0.0;
@@ -333,6 +442,11 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
     m_tocScroll = 0;
     m_tocOpen = false;
     m_settingsOpen = false;
+    m_episodeMenuOpen = false;
+    m_episodeScroll = 0;
+    m_slackMode = false;
+    m_jumpOpen = false;
+    m_jumpBuffer.clear();
     m_chromeVisible = true;      // 刚打开先亮一下浮层，2.6 秒后自己收起来
     m_hoverKind = HitKind::None;
     m_hoverArg = -1;
@@ -401,6 +515,7 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
     }
     rebuildHits();
     update();
+    restartAutoTimer();
     if (m_chromeTimer)
         m_chromeTimer->start();
     return true;
@@ -546,11 +661,20 @@ Qt::Edges ReadingWindow::edgesAt(const QPointF &pos) const
 void ReadingWindow::rebuildHits()
 {
     m_hits.clear();
+    const QRectF prevProgress = m_progressRect;
     m_progressRect = QRectF();
     m_progressHitRect = QRectF();
     m_panelRect = QRectF();
+    m_episodeRect = QRectF();
     if (m_cardRect.isEmpty())
         return;
+    // 摸鱼伪装 / 页码跳转输入时，底下所有控件都不响应鼠标；
+    // 跳页浮层下方仍画着浮层底条，保留进度条几何，避免左侧信息宽度被压扁、进度条消失
+    if (m_slackMode || m_jumpOpen) {
+        if (m_jumpOpen)
+            m_progressRect = prevProgress;
+        return;
+    }
 
     // 目录打开时：只有目录行可点，其余点击由 mousePress 处理（点抽屉外面就关目录）
     if (m_ready && !m_isComic && m_tocOpen) {
@@ -588,20 +712,33 @@ void ReadingWindow::rebuildHits()
     const qreal barH = m_isComic ? 64.0 : 54.0;
     const qreal cy = m_cardRect.bottom() + 1.0 - barH / 2.0;
     const qreal btnY = cy - 18.0;
+    const qreal chipY = cy - 15.0;
     qreal right = m_cardRect.right() - 16.0;
 
     if (m_isComic) {
         right -= 36.0;
         m_hits.append({QRectF(right, btnY, 36.0, 36.0), HitKind::Settings, -1});
+        // 多集漫画：底部浮层直接给「第 N / M 集 ▾」选集入口
+        if (m_comic.episodeCount() > 1) {
+            right -= 8.0;
+            right -= 110.0;
+            m_hits.append({QRectF(right, chipY, 110.0, 30.0), HitKind::EpisodeMenu, -1});
+        }
+        right -= 8.0;
+        right -= 58.0;
+        m_hits.append({QRectF(right, chipY, 58.0, 30.0), HitKind::SlackMode, -1});
     } else {
         right -= 36.0;
         m_hits.append({QRectF(right, btnY, 36.0, 36.0), HitKind::Settings, -1});
         right -= 6.0 + 36.0;
         m_hits.append({QRectF(right, btnY, 36.0, 36.0), HitKind::Toc, -1});
+        right -= 8.0;
+        right -= 58.0;
+        m_hits.append({QRectF(right, chipY, 58.0, 30.0), HitKind::SlackMode, -1});
     }
 
     // 进度条：左侧给两行信息（页码 + 模式 / 章节名）留位置
-    const qreal leftReserve = m_isComic ? 140.0 : 212.0;
+    const qreal leftReserve = m_isComic ? (m_comic.episodeCount() > 1 ? 172.0 : 140.0) : 212.0;
     const qreal sx = m_cardRect.left() + leftReserve;
     const qreal sw = qMax(60.0, right - 14.0 - sx);
     m_progressRect = QRectF(sx, cy - 2.0, sw, 4.0);
@@ -610,12 +747,23 @@ void ReadingWindow::rebuildHits()
 
     // ---- 设置面板（贴在底条右上方）----
     if (m_settingsOpen) {
-        const double pw = m_isComic ? 290.0 : 330.0;
-        const double ph = m_isComic ? 146.0 : 152.0;
+        const double pw = 380.0;
+        const double ph = m_isComic ? 356.0 : 272.0;
         m_panelRect = QRectF(m_cardRect.right() - 16.0 - pw, m_bottomBarRect.top() - 6.0 - ph, pw, ph);
         const double cx = m_panelRect.left() + 16.0 + 52.0;
         auto rowY = [this](int i) { return m_panelRect.top() + 16.0 + i * 42.0; };
         const double bh = 30.0;
+        auto addAutoTurn = [&](int row) {
+            const int secs[4] = {0, 3, 5, 10};
+            for (int i = 0; i < 4; ++i)
+                m_hits.append({QRectF(cx + i * 58.0, rowY(row), 50.0, bh), HitKind::AutoTurn, secs[i]});
+        };
+        auto addBrightContrast = [&](int brightRow, int contrastRow) {
+            m_hits.append({QRectF(cx, rowY(brightRow), 30.0, bh), HitKind::BrightDown, -1});
+            m_hits.append({QRectF(cx + 94.0, rowY(brightRow), 30.0, bh), HitKind::BrightUp, -1});
+            m_hits.append({QRectF(cx, rowY(contrastRow), 30.0, bh), HitKind::ContrastDown, -1});
+            m_hits.append({QRectF(cx + 94.0, rowY(contrastRow), 30.0, bh), HitKind::ContrastUp, -1});
+        };
         if (m_isComic) {
             m_hits.append({QRectF(cx, rowY(0), 58.0, bh), HitKind::ModeSingle, -1});
             m_hits.append({QRectF(cx + 62.0, rowY(0), 58.0, bh), HitKind::ModeDouble, -1});
@@ -625,6 +773,11 @@ void ReadingWindow::rebuildHits()
             m_hits.append({QRectF(cx + 94.0, rowY(1), 30.0, bh), HitKind::ZoomIn, -1});
             for (int i = 0; i < 4; ++i)
                 m_hits.append({QRectF(cx + i * 50.0, rowY(2), 44.0, bh), HitKind::PageGap, i});
+            addAutoTurn(3);
+            addBrightContrast(4, 5);
+            for (int i = 0; i < 4; ++i)
+                m_hits.append({QRectF(cx + i * 72.0, rowY(6), 66.0, bh), HitKind::BgColor, i});
+            m_hits.append({QRectF(cx, rowY(7), 184.0, bh), HitKind::MarkAd, -1});
         } else {
             m_hits.append({QRectF(cx, rowY(0), 30.0, bh), HitKind::FontDown, -1});
             m_hits.append({QRectF(cx + 68.0, rowY(0), 30.0, bh), HitKind::FontUp, -1});
@@ -634,6 +787,26 @@ void ReadingWindow::rebuildHits()
             m_hits.append({QRectF(cx, rowY(2), 74.0, bh), HitKind::ThemePaper, -1});
             m_hits.append({QRectF(cx + 80.0, rowY(2), 74.0, bh), HitKind::ThemeSepia, -1});
             m_hits.append({QRectF(cx + 160.0, rowY(2), 74.0, bh), HitKind::ThemeNight, -1});
+            addAutoTurn(3);
+            addBrightContrast(4, 5);
+        }
+    }
+
+    // ---- 选集弹层（贴在底条右上方，盖在设置面板同一位置；两者互斥）----
+    if (m_isComic && m_episodeMenuOpen && m_comic.episodeCount() > 1) {
+        const int n = m_comic.episodeCount();
+        const int visibleRows = qMin(n, 6);
+        const double ph = kEpisodeHeaderH + 8.0 + visibleRows * kEpisodeRowH;
+        m_episodeRect = QRectF(m_cardRect.right() - 16.0 - kEpisodePanelW,
+                               m_bottomBarRect.top() - 6.0 - ph, kEpisodePanelW, ph);
+        const QRectF list = episodeListRect();
+        const int firstRow = qMax(0, int((m_episodeScroll - 6) / kEpisodeRowH));
+        for (int i = firstRow; i < n; ++i) {
+            const double y = list.top() + 6.0 + i * kEpisodeRowH - m_episodeScroll;
+            if (y > list.bottom())
+                break;
+            m_hits.append({QRectF(m_episodeRect.left() + 10.0, y, m_episodeRect.width() - 20.0,
+                                  kEpisodeRowH - 6.0), HitKind::EpisodeRow, i});
         }
     }
 }
@@ -699,7 +872,12 @@ ReadingWindow::Palette ReadingWindow::palette() const
             c.stageText = QColor(0x26, 0x23, 0x1d);
             c.stageMuted = QColor(0x8c, 0x85, 0x78);
         }
-        // 小说的浮层用当前主题的实底条
+        // 小说的浮层用当前主题的实底条；正文底色 / 文字按亮度、对比度调整
+        if (m_readingBrightness != 100 || m_readingContrast != 100) {
+            c.stageBg = readingToneColor(c.stageBg, m_readingBrightness, m_readingContrast);
+            c.stageText = readingToneColor(c.stageText, m_readingBrightness, m_readingContrast);
+            c.stageMuted = readingToneColor(c.stageMuted, m_readingBrightness, m_readingContrast);
+        }
         c.chromeFg = c.barText;
         c.chromeMuted = c.barMuted;
         c.chromeHover = c.barHover;
@@ -726,6 +904,7 @@ ReadingWindow::Palette ReadingWindow::palette() const
     c.accentSoft = QColor(240, 228, 213, 30);
     c.accentSoftLine = QColor(240, 228, 213, 80);
     c.accentText = QColor(0xf0, 0xe4, 0xd5);
+    c.stageBg = m_stageBgColor;
     return c;
 }
 
@@ -748,11 +927,16 @@ void ReadingWindow::paintEvent(QPaintEvent *event)
     const Palette pal = palette();
     if (!m_shadow.isNull())
         p.drawPixmap(rect(), m_shadow);
-
     const QPainterPath card = roundedPath(QRectF(m_cardRect), m_rTL, m_rTR, m_rBR, m_rBL);
     p.fillPath(card, pal.barBg);
     p.save();
     p.setClipPath(card);
+
+    if (m_slackMode) {
+        paintSlackCover(p);
+        p.restore();
+        return;
+    }
 
     if (!m_ready) {
         paintError(p, pal);
@@ -764,6 +948,8 @@ void ReadingWindow::paintEvent(QPaintEvent *event)
         paintNovel(p, pal);
     }
     paintChrome(p, pal);
+    if (m_jumpOpen)
+        paintJumpOverlay(p, pal);
     p.restore();
 }
 
@@ -1058,7 +1244,7 @@ QString ReadingWindow::progressBubbleText(double ratio) const
 
 void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
 {
-    if (!m_ready || m_tocOpen || !m_chromeVisible)
+    if (!m_ready || m_tocOpen || !m_chromeVisible || m_slackMode)
         return;
     p.save();
 
@@ -1079,20 +1265,22 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
         gt.setColorAt(1.0, QColor(14, 12, 10, 0));
         p.fillRect(m_topBarRect, gt);
         QLinearGradient gb(m_bottomBarRect.bottomLeft(), m_bottomBarRect.topLeft());
-        gb.setColorAt(0.0, QColor(14, 12, 10, 215));
-        gb.setColorAt(0.55, QColor(14, 12, 10, 100));
+        gb.setColorAt(0.0, QColor(14, 12, 10, 232));
+        gb.setColorAt(0.55, QColor(14, 12, 10, 190));
+        gb.setColorAt(0.82, QColor(14, 12, 10, 110));
         gb.setColorAt(1.0, QColor(14, 12, 10, 0));
         p.fillRect(m_bottomBarRect, gb);
     }
 
-    // ---- 顶条：书名 ----
+    // ---- 顶条：书名（右侧给时间 / 电量与三个窗口按钮留位置）----
     const QFont titleFont = uiFont(13, true);
     const QRectF titleRect(m_cardRect.left() + 22.0, m_topBarRect.top(),
-                           qMax(40.0, m_cardRect.width() - 22.0 - 10.0 - 3 * 36.0 - 12.0), 46.0);
+                           qMax(40.0, m_cardRect.width() - 22.0 - 10.0 - 3 * 36.0 - 12.0 - 136.0), 46.0);
     p.setFont(titleFont);
     p.setPen(QColor(pal.chromeFg.red(), pal.chromeFg.green(), pal.chromeFg.blue(), 235));
     p.drawText(titleRect, Qt::AlignVCenter | Qt::AlignLeft,
                QFontMetricsF(titleFont).elidedText(m_book.title, Qt::ElideRight, titleRect.width()));
+    paintClockBattery(p, pal);
 
     // ---- 底条左侧：两行信息（漫画：当前页 + 模式；小说：章节序号 + 章节名）----
     const double barH = m_isComic ? 64.0 : 54.0;
@@ -1126,10 +1314,14 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
             totalStr = QStringLiteral(" / %1").arg(epCount);
             sub = QStringLiteral("单页");
         }
+        const QString subBase = sub;
         if (m_comic.episodeCount() > 1 && ep >= 0)
             sub += QStringLiteral(" · 第 %1 集 %2").arg(ep + 1).arg(m_comic.episodeTitle(ep));
         if (qAbs(m_zoom - 1.0) > 0.001)
             sub += QStringLiteral(" · %1%").arg(qRound(m_zoom * 100.0));
+        // 广告页标记优先放在行首，避免被长集名省略号吞掉
+        if (currentSpreadIsAd())
+            sub = QStringLiteral("广告页 · ") + subBase;
         const QFont f1 = uiFont(15, true);
         const QFont f2 = uiFont(12);
         p.setFont(f1);
@@ -1170,14 +1362,27 @@ void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
         case HitKind::Toc:
             drawIconButton(p, h.rect, h.kind, hover, pressed, pal);
             break;
+        case HitKind::EpisodeMenu: {
+            const int ep = qBound(0, m_comic.episodeOfPage(m_pageIndex), qMax(0, m_comic.episodeCount() - 1));
+            const QString label = m_comic.episodeCount() > 1
+                    ? QStringLiteral("第 %1 / %2 集 ▾").arg(ep + 1).arg(m_comic.episodeCount())
+                    : QStringLiteral("选集 ▾");
+            drawSegChip(p, h.rect, label, m_episodeMenuOpen, hover, pressed, true, pal);
+            break;
+        }
+        case HitKind::SlackMode:
+            drawSegChip(p, h.rect, QStringLiteral("摸鱼"), false, hover, pressed, true, pal);
+            break;
         default:
             break;
         }
     }
 
-    // ---- 设置面板 ----
+    // ---- 设置面板 / 选集弹层 ----
     if (m_settingsOpen)
         paintPanel(p, pal);
+    if (m_episodeMenuOpen)
+        paintEpisodeMenu(p, pal);
     p.restore();
 }
 
@@ -1195,8 +1400,11 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
 
     // 行标签
     const QStringList labels = m_isComic
-            ? QStringList{QStringLiteral("阅读模式"), QStringLiteral("缩放"), QStringLiteral("页间距")}
-            : QStringList{QStringLiteral("字号"), QStringLiteral("行距"), QStringLiteral("主题")};
+            ? QStringList{QStringLiteral("阅读模式"), QStringLiteral("缩放"), QStringLiteral("页间距"),
+                          QStringLiteral("自动翻页"), QStringLiteral("亮度"), QStringLiteral("对比度"),
+                          QStringLiteral("底色"), QStringLiteral("广告页")}
+            : QStringList{QStringLiteral("字号"), QStringLiteral("行距"), QStringLiteral("主题"),
+                          QStringLiteral("自动翻页"), QStringLiteral("亮度"), QStringLiteral("对比度")};
     p.setFont(uiFont(11));
     p.setPen(pal.barMuted);
     for (int i = 0; i < labels.size(); ++i) {
@@ -1207,6 +1415,7 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
     // 控件（矩形已经在 rebuildHits 里算好，这里只画）
     const double presets[3] = {1.4, 1.8, 2.2};
     QRectF fontDownRect, fontUpRect;
+    QRectF brightDownRect, brightUpRect, contrastDownRect, contrastUpRect;
     for (const Hit &h : m_hits) {
         const bool hover = (m_hoverKind == h.kind && m_hoverArg == h.arg);
         const bool pressed = (m_pressedKind == h.kind && m_pressedArg == h.arg);
@@ -1237,6 +1446,43 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
                         true, pal);
             break;
         }
+        case HitKind::AutoTurn: {
+            const int sec = qBound(0, h.arg, 10);
+            const QString label = sec == 0 ? QStringLiteral("关") : QStringLiteral("%1s").arg(sec);
+            drawSegChip(p, h.rect, label, m_autoTurnSec == sec, hover, pressed, true, pal);
+            break;
+        }
+        case HitKind::BrightDown:
+            drawSegChip(p, h.rect, QStringLiteral("−"), false, hover, pressed,
+                        m_readingBrightness > AppSettings::kMinReadingBrightness, pal);
+            brightDownRect = h.rect;
+            break;
+        case HitKind::BrightUp:
+            drawSegChip(p, h.rect, QStringLiteral("+"), false, hover, pressed,
+                        m_readingBrightness < AppSettings::kMaxReadingBrightness, pal);
+            brightUpRect = h.rect;
+            break;
+        case HitKind::ContrastDown:
+            drawSegChip(p, h.rect, QStringLiteral("−"), false, hover, pressed,
+                        m_readingContrast > AppSettings::kMinReadingContrast, pal);
+            contrastDownRect = h.rect;
+            break;
+        case HitKind::ContrastUp:
+            drawSegChip(p, h.rect, QStringLiteral("+"), false, hover, pressed,
+                        m_readingContrast < AppSettings::kMaxReadingContrast, pal);
+            contrastUpRect = h.rect;
+            break;
+        case HitKind::BgColor: {
+            const int idx = qBound(0, h.arg, 3);
+            const QColor c(kStageBgPresets[idx]);
+            drawThemeChip(p, h.rect, QString::fromUtf8(kStageBgNames[idx]), c,
+                          m_stageBgColor.name() == c.name(), hover, pressed, pal);
+            break;
+        }
+        case HitKind::MarkAd:
+            drawSegChip(p, h.rect, currentSpreadIsAd() ? QStringLiteral("取消广告标记") : QStringLiteral("标记当前页为广告"),
+                        currentSpreadIsAd(), hover, pressed, true, pal);
+            break;
         case HitKind::FontDown:
             drawSegChip(p, h.rect, QStringLiteral("A−"), false, hover, pressed,
                         m_novelFontPx > AppSettings::kMinNovelFontSize, pal);
@@ -1277,6 +1523,333 @@ void ReadingWindow::paintPanel(QPainter &p, const Palette &pal)
                           qMax(0.0, fontUpRect.left() - fontDownRect.right()), fontDownRect.height()),
                    Qt::AlignCenter, QString::number(m_novelFontPx));
     }
+    auto drawRangeValue = [&](const QRectF &minus, const QRectF &plus, int value) {
+        if (minus.isEmpty() || plus.isEmpty())
+            return;
+        p.setFont(uiFont(12, true));
+        p.setPen(pal.barText);
+        p.drawText(QRectF(minus.right(), minus.top(), qMax(0.0, plus.left() - minus.right()), minus.height()),
+                   Qt::AlignCenter, QStringLiteral("%1%").arg(value));
+    };
+    drawRangeValue(brightDownRect, brightUpRect, m_readingBrightness);
+    drawRangeValue(contrastDownRect, contrastUpRect, m_readingContrast);
+    p.restore();
+}
+
+void ReadingWindow::paintEpisodeMenu(QPainter &p, const Palette &pal)
+{
+    if (!m_episodeMenuOpen || m_episodeRect.isEmpty())
+        return;
+    p.save();
+    QPainterPath path;
+    path.addRoundedRect(m_episodeRect.adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+    p.fillPath(path, pal.panelBg);
+    p.setPen(QPen(pal.panelBorder, 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+
+    // 标题行：选集 + 共 N 集
+    p.setFont(uiFont(13, true));
+    p.setPen(pal.barText);
+    p.drawText(QRectF(m_episodeRect.left() + 16.0, m_episodeRect.top(), 120.0, kEpisodeHeaderH),
+               Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("选集"));
+    p.setFont(uiFont(11));
+    p.setPen(pal.barMuted);
+    p.drawText(QRectF(m_episodeRect.left(), m_episodeRect.top(), m_episodeRect.width() - 16.0, kEpisodeHeaderH),
+               Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("共 %1 集").arg(m_comic.episodeCount()));
+    p.fillRect(QRectF(m_episodeRect.left(), m_episodeRect.top() + kEpisodeHeaderH - 1.0,
+                      m_episodeRect.width(), 1.0), pal.panelBorder);
+
+    const QRectF list = episodeListRect();
+    p.save();
+    p.setClipRect(list);
+    const int curEp = m_comic.episodeOfPage(m_pageIndex);
+    const QFont titleFont = uiFont(13);
+    const QFont curTitleFont = uiFont(13, true);
+    const QFont smallFont = uiFont(11);
+    const QFontMetricsF titleFm(titleFont);
+    const QFontMetricsF smallFm(smallFont);
+    const int n = m_comic.episodeCount();
+    const int firstRow = qMax(0, int((m_episodeScroll - 6) / kEpisodeRowH));
+    for (int i = firstRow; i < n; ++i) {
+        const double y = list.top() + 6.0 + i * kEpisodeRowH - m_episodeScroll;
+        if (y > list.bottom())
+            break;
+        const QRectF row(m_episodeRect.left() + 10.0, y, m_episodeRect.width() - 20.0, kEpisodeRowH - 6.0);
+        const bool cur = (i == curEp);
+        const bool hov = (m_hoverKind == HitKind::EpisodeRow && m_hoverArg == i);
+        if (cur) {
+            QPainterPath rp;
+            rp.addRoundedRect(row, 8, 8);
+            p.fillPath(rp, pal.accentSoft);
+        } else if (hov) {
+            QPainterPath rp;
+            rp.addRoundedRect(row, 8, 8);
+            p.fillPath(rp, pal.barHover);
+        }
+        if (cur) {
+            QPainterPath bar;
+            bar.addRoundedRect(QRectF(row.left(), row.top() + 8.0, 2.5, row.height() - 16.0), 1.25, 1.25);
+            p.fillPath(bar, pal.accent);
+        }
+        // 左侧：第 N 集
+        const QString epNum = QStringLiteral("第 %1 集").arg(i + 1);
+        p.setFont(cur ? curTitleFont : titleFont);
+        p.setPen(cur ? pal.accentText : pal.barText);
+        p.drawText(QRectF(row.left() + 14.0, row.top(), 58.0, row.height()),
+                   Qt::AlignVCenter | Qt::AlignLeft, epNum);
+        // 右侧：页数
+        const QString pageText = QStringLiteral("%1 页").arg(m_comic.episodePageCount(i));
+        p.setFont(smallFont);
+        p.setPen(cur ? pal.accentText : pal.barMuted);
+        const double pageW = smallFm.horizontalAdvance(pageText);
+        p.drawText(QRectF(row.right() - pageW - 12.0, row.top(), pageW + 12.0, row.height()),
+                   Qt::AlignVCenter | Qt::AlignRight, pageText);
+        // 中间：集名
+        const double titleLeft = row.left() + 76.0;
+        const double titleRight = row.right() - pageW - 20.0;
+        const double titleW = qMax(10.0, titleRight - titleLeft);
+        const QString epTitle = m_comic.episodeTitle(i);
+        p.setFont(cur ? curTitleFont : titleFont);
+        p.setPen(cur ? pal.accentText : pal.barText);
+        p.drawText(QRectF(titleLeft, row.top(), titleW, row.height()),
+                   Qt::AlignVCenter | Qt::AlignLeft,
+                   (cur ? QFontMetricsF(curTitleFont) : titleFm).elidedText(epTitle, Qt::ElideRight, titleW));
+    }
+    p.restore();
+
+    const int maxS = episodeMaxScroll();
+    if (maxS > 0) {
+        const double listH = list.height();
+        const double total = listH + maxS;
+        const double thumbH = qMax(26.0, listH * listH / total);
+        const double thumbY = list.top() + (listH - thumbH) * (double(m_episodeScroll) / double(maxS));
+        QPainterPath sp;
+        sp.addRoundedRect(QRectF(m_episodeRect.right() - 9.0, thumbY, 3.0, thumbH), 1.5, 1.5);
+        p.fillPath(sp, QColor(pal.barMuted.red(), pal.barMuted.green(), pal.barMuted.blue(), 110));
+    }
+    p.restore();
+}
+
+void ReadingWindow::paintJumpOverlay(QPainter &p, const Palette &pal)
+{
+    if (!m_jumpOpen)
+        return;
+    p.save();
+    p.fillRect(m_cardRect, QColor(14, 12, 10, 128));
+    const QSizeF ps(qMin(340.0, m_cardRect.width() - 40.0), 168.0);
+    const QRectF panel(m_cardRect.center().x() - ps.width() / 2.0,
+                       m_cardRect.center().y() - ps.height() / 2.0, ps.width(), ps.height());
+    QPainterPath path;
+    path.addRoundedRect(panel, 14, 14);
+    p.fillPath(path, pal.panelBg);
+    p.setPen(QPen(pal.panelBorder, 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+
+    const int pc = m_comic.pageCount();
+    const int cur = qBound(0, m_pageIndex, qMax(0, pc - 1));
+    const int ep = m_comic.episodeOfPage(cur);
+    const int epCount = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+
+    p.setFont(uiFont(14, true));
+    p.setPen(pal.barText);
+    p.drawText(QRectF(panel.left(), panel.top() + 16.0, panel.width(), 24.0), Qt::AlignCenter,
+               QStringLiteral("跳到第几页"));
+    p.setFont(uiFont(11));
+    p.setPen(pal.barMuted);
+    const QString sub = m_comic.episodeCount() > 1 && ep >= 0
+            ? QStringLiteral("当前第 %1 集 · 共 %2 页").arg(ep + 1).arg(epCount)
+            : QStringLiteral("共 %1 页").arg(epCount);
+    p.drawText(QRectF(panel.left(), panel.top() + 42.0, panel.width(), 20.0), Qt::AlignCenter, sub);
+
+    const QRectF inputRect(panel.center().x() - 96.0, panel.top() + 72.0, 192.0, 40.0);
+    QPainterPath ip;
+    ip.addRoundedRect(inputRect, 9, 9);
+    p.fillPath(ip, pal.barHover);
+    p.setPen(QPen(pal.accentSoftLine, 1.2));
+    p.drawPath(ip);
+    if (m_jumpBuffer.isEmpty()) {
+        p.setFont(uiFont(13));
+        p.setPen(pal.barMuted);
+        p.drawText(inputRect.adjusted(12.0, 0.0, -12.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft,
+                   QStringLiteral("输入页码"));
+    } else {
+        p.setFont(uiFont(16, true));
+        p.setPen(pal.barText);
+        p.drawText(inputRect.adjusted(12.0, 0.0, -12.0, 0.0), Qt::AlignVCenter | Qt::AlignLeft,
+                   m_jumpBuffer + QStringLiteral("▏"));
+    }
+    p.setFont(uiFont(11));
+    p.setPen(pal.barMuted);
+    p.drawText(QRectF(panel.left(), panel.top() + 122.0, panel.width(), 20.0), Qt::AlignCenter,
+               QStringLiteral("Enter 跳转 · Esc 取消"));
+    p.restore();
+}
+
+void ReadingWindow::paintClockBattery(QPainter &p, const Palette &pal)
+{
+    int pct = -1;
+    bool charging = false;
+#ifdef Q_OS_WIN
+    SYSTEM_POWER_STATUS sps;
+    if (GetSystemPowerStatus(&sps)) {
+        if (sps.BatteryLifePercent <= 100)
+            pct = sps.BatteryLifePercent;
+        charging = (sps.ACLineStatus == 1) || ((sps.BatteryFlag & 8) != 0);
+    }
+#endif
+    const qreal areaRight = m_cardRect.right() - 10.0 - 3.0 * 36.0 - 12.0;
+    const QRectF area(areaRight - 136.0, m_topBarRect.top(), 136.0, 46.0);
+    const QString timeStr = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm"));
+    const QFont timeFont = uiFont(12, true);
+    p.setFont(timeFont);
+    p.setPen(QColor(pal.chromeFg.red(), pal.chromeFg.green(), pal.chromeFg.blue(), 225));
+    if (pct < 0) {
+        p.drawText(area, Qt::AlignVCenter | Qt::AlignRight, timeStr);
+        return;
+    }
+    const QString pctStr = QStringLiteral("%1%").arg(pct);
+    const QFont pctFont = uiFont(11);
+    const qreal pctW = QFontMetricsF(pctFont).horizontalAdvance(pctStr);
+    const qreal timeW = QFontMetricsF(timeFont).horizontalAdvance(timeStr);
+    const qreal contentW = timeW + 14.0 + 24.0 + 5.0 + pctW;
+    qreal x = area.right() - contentW;
+    const qreal cy = area.center().y();
+    p.drawText(QRectF(x, area.top(), timeW + 2.0, area.height()), Qt::AlignVCenter | Qt::AlignLeft, timeStr);
+    x += timeW + 14.0;
+    // 小电池图标：外框 + 正极凸起 + 按百分比填充
+    const QRectF body(x, cy - 5.5, 21.0, 11.0);
+    const QColor fg(pal.chromeFg.red(), pal.chromeFg.green(), pal.chromeFg.blue(), 220);
+    QColor fill = charging ? QColor(0xd9, 0xa3, 0x72) : fg;
+    if (!charging && pct <= 20)
+        fill = QColor(0xd8, 0x7a, 0x5e);
+    p.setPen(QPen(fg, 1.2));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(body, 2.5, 2.5);
+    p.fillRect(QRectF(body.right() + 0.8, cy - 2.8, 2.0, 5.6), fg);
+    const qreal innerMax = body.width() - 4.0;
+    const qreal innerW = qMax(1.5, innerMax * qBound(0, pct, 100) / 100.0);
+    p.fillRect(QRectF(body.left() + 2.0, body.top() + 2.0, innerW, body.height() - 4.0), fill);
+    x += 24.0 + 5.0;
+    p.setFont(pctFont);
+    p.setPen(QColor(pal.chromeMuted.red(), pal.chromeMuted.green(), pal.chromeMuted.blue(), 230));
+    p.drawText(QRectF(x, area.top(), pctW + 4.0, area.height()), Qt::AlignVCenter | Qt::AlignLeft, pctStr);
+}
+
+void ReadingWindow::paintSlackCover(QPainter &p)
+{
+    // 摸鱼模式：用一页“正在写的 Word 文档”把阅读画面遮住（Esc 或 ` 返回阅读）
+    const QRectF r = m_cardRect;
+    p.save();
+    p.setClipRect(r);
+    p.fillRect(r, QColor(0xee, 0xf1, 0xf5));
+
+    // 顶部标题栏
+    const QRectF top(r.left(), r.top(), r.width(), 30.0);
+    p.fillRect(top, QColor(0x2b, 0x57, 0x9a));
+    p.setFont(uiFont(11, true));
+    p.setPen(QColor(0xff, 0xff, 0xff, 235));
+    p.drawText(QRectF(top.left() + 16.0, top.top(), top.width() * 0.6, top.height()),
+               Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("季度工作总结.docx - Word"));
+    QFont mf(QStringLiteral("Segoe MDL2 Assets"));
+    mf.setPixelSize(11);
+    p.setFont(mf);
+    p.setPen(QColor(255, 255, 255, 200));
+    p.drawText(QRectF(top.right() - 96.0, top.top(), 86.0, top.height()), Qt::AlignVCenter | Qt::AlignRight,
+               QStringLiteral("\uE921   \uE922   \uE8BB"));
+
+    // 上方功能区
+    const QRectF ribbon(r.left(), top.bottom(), r.width(), 58.0);
+    p.fillRect(ribbon, QColor(0xf8, 0xf9, 0xfb));
+    p.fillRect(QRectF(ribbon.left(), ribbon.bottom() - 1.0, ribbon.width(), 1.0), QColor(0xdc, 0xe1, 0xe7));
+    const QStringList tabs = {QStringLiteral("文件"), QStringLiteral("开始"), QStringLiteral("插入"),
+                              QStringLiteral("布局"), QStringLiteral("引用"), QStringLiteral("审阅"), QStringLiteral("视图")};
+    const QFont tabFont = uiFont(11);
+    p.setFont(tabFont);
+    const QFontMetricsF tfm(tabFont);
+    qreal tx = ribbon.left() + 22.0;
+    for (int i = 0; i < tabs.size(); ++i) {
+        const qreal tw = tfm.horizontalAdvance(tabs.at(i));
+        const bool active = (i == 1);
+        p.setPen(active ? QColor(0x2b, 0x57, 0x9a) : QColor(0x5b, 0x64, 0x6e));
+        p.drawText(QRectF(tx, ribbon.top(), tw + 2.0, ribbon.height()), Qt::AlignVCenter | Qt::AlignLeft, tabs.at(i));
+        if (active)
+            p.fillRect(QRectF(tx, ribbon.bottom() - 4.0, tw, 2.0), QColor(0x2b, 0x57, 0x9a));
+        tx += tw + 18.0;
+    }
+    // 伪工具栏占位小条
+    p.setPen(Qt::NoPen);
+    for (int i = 0; i < 9; ++i) {
+        const QRectF b(ribbon.left() + 22.0 + i * 44.0, ribbon.top() + 34.0, 30.0, 10.0);
+        p.setBrush(QColor(0xc9, 0xd0, 0xd8));
+        p.drawRoundedRect(b, 3.0, 3.0);
+    }
+
+    // 纸张
+    const qreal pageW = qMin<qreal>(720.0, r.width() - 120.0);
+    const QRectF page(r.center().x() - pageW / 2.0, ribbon.bottom() + 26.0, pageW, r.height() - ribbon.height() - 76.0);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, 18));
+    p.drawRoundedRect(page.translated(0.0, 2.0), 2.0, 2.0);
+    p.setBrush(QColor(0xff, 0xff, 0xff));
+    p.drawRoundedRect(page, 2.0, 2.0);
+
+    const qreal padX = qMin<qreal>(64.0, pageW * 0.1);
+    qreal y = page.top() + 38.0;
+    const qreal textW = page.width() - 2.0 * padX;
+    p.setFont(uiFont(20, true));
+    p.setPen(QColor(0x22, 0x26, 0x2b));
+    p.drawText(QRectF(page.left() + padX, y, textW, 30.0), Qt::AlignHCenter | Qt::AlignVCenter,
+               QStringLiteral("2027 年度工作总结"));
+    y += 36.0;
+    p.setFont(uiFont(10));
+    p.setPen(QColor(0x7a, 0x82, 0x8c));
+    p.drawText(QRectF(page.left() + padX, y, textW, 18.0), Qt::AlignHCenter | Qt::AlignVCenter,
+               QStringLiteral("市场部 · 内部资料"));
+    y += 34.0;
+
+    auto drawSection = [&](const QString &heading, const QString &body) {
+        p.setFont(uiFont(13, true));
+        p.setPen(QColor(0x2b, 0x35, 0x40));
+        p.drawText(QRectF(page.left() + padX, y, textW, 22.0), Qt::AlignVCenter | Qt::AlignLeft, heading);
+        y += 26.0;
+        p.setFont(uiFont(11));
+        p.setPen(QColor(0x4d, 0x55, 0x5f));
+        const QRectF box(page.left() + padX, y, textW, 1000.0);
+        const QRectF br = p.boundingRect(box, Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, body);
+        p.drawText(QRectF(page.left() + padX, y, textW, qMin<qreal>(110.0, br.height() + 4.0)),
+                   Qt::TextWordWrap | Qt::AlignLeft | Qt::AlignTop, body);
+        y += qMin<qreal>(110.0, br.height() + 4.0) + 18.0;
+        if (y > page.bottom() - 80.0)
+            return;
+    };
+    if (y < page.bottom() - 80.0)
+        drawSection(QStringLiteral("一、本季度主要工作"),
+                    QStringLiteral("本季度围绕年度目标，持续推进重点项目落地，整体业务保持稳中向好。团队完成核心产品迭代 3 次，优化重点流程 5 项，客户满意度较上季度提升 6.8%。"));
+    if (y < page.bottom() - 80.0)
+        drawSection(QStringLiteral("二、存在的问题与不足"),
+                    QStringLiteral("部分项目复盘不够及时，跨部门协作的信息同步仍有提升空间；后续将通过周例会纪要和任务看板及时跟踪，确保问题闭环。"));
+    if (y < page.bottom() - 80.0)
+        drawSection(QStringLiteral("三、下季度工作计划"),
+                    QStringLiteral("继续聚焦核心业务，完善数据口径与过程管理，按计划推进重点版本上线，并做好人员分工与风险预案。"));
+    if (y < page.bottom() - 80.0)
+        drawSection(QStringLiteral("四、需要协调的事项"),
+                    QStringLiteral("请相关部门协助确认下季度预算与资源排期，便于项目按节点推进。"));
+    p.setFont(uiFont(11));
+    p.setPen(QColor(0x5b, 0x64, 0x6e));
+    p.drawText(QRectF(page.left() + padX, page.bottom() - 34.0, textW, 20.0), Qt::AlignVCenter | Qt::AlignRight,
+               QStringLiteral("2027 年 1 月"));
+
+    // 底部状态栏
+    const QRectF status(r.left(), r.bottom() - 24.0, r.width(), 24.0);
+    p.fillRect(status, QColor(0x2b, 0x57, 0x9a));
+    p.setFont(uiFont(10));
+    p.setPen(QColor(255, 255, 255, 220));
+    p.drawText(QRectF(status.left() + 16.0, status.top(), 360.0, status.height()), Qt::AlignVCenter | Qt::AlignLeft,
+               QStringLiteral("第 1 页，共 3 页       字数：1,286"));
+    p.drawText(QRectF(status.right() - 220.0, status.top(), 204.0, status.height()), Qt::AlignVCenter | Qt::AlignRight,
+               QStringLiteral("中文(中国)       100%"));
     p.restore();
 }
 
@@ -1508,8 +2081,9 @@ QPixmap ReadingWindow::scaledPage(int page, const QSize &target)
             return e.pix;
     }
     QPixmap pm;
-    const QImage img = imageFor(page);
+    QImage img = imageFor(page);
     if (!img.isNull()) {
+        img = applyReadingTone(img, m_readingBrightness, m_readingContrast, m_stageBgColor);
         const QSize px(qMax(1, qRound(target.width() * dpr)), qMax(1, qRound(target.height() * dpr)));
         pm = QPixmap::fromImage(img.scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
         pm.setDevicePixelRatio(dpr);
@@ -1629,6 +2203,7 @@ void ReadingWindow::setComicMode(ComicMode mode, bool persist)
     markProgressDirty();
     update();
     schedulePreload();
+    restartAutoTimer();
 }
 
 void ReadingWindow::setComicPageGap(int gap)
@@ -1654,6 +2229,247 @@ void ReadingWindow::setComicPageGap(int gap)
     rebuildHits();
     update();
     schedulePreload();
+}
+
+void ReadingWindow::stepComicPageGap(int direction)
+{
+    if (!m_isComic || !m_ready)
+        return;
+    int nearest = 0;
+    int best = 1 << 30;
+    for (int i = 0; i < 4; ++i) {
+        const int d = qAbs(kGapPresets[i] - m_pageGap);
+        if (d < best) {
+            best = d;
+            nearest = i;
+        }
+    }
+    const int next = qBound(0, nearest + direction, 3);
+    setComicPageGap(kGapPresets[next]);
+}
+
+void ReadingWindow::setReadingBrightness(int percent)
+{
+    const int v = qBound(AppSettings::kMinReadingBrightness, percent, AppSettings::kMaxReadingBrightness);
+    if (v == m_readingBrightness)
+        return;
+    m_readingBrightness = v;
+    if (m_settings)
+        m_settings->setReadingBrightness(v);
+    if (!m_isComic && m_ready) {
+        m_docDirty = true;
+        ensureNovelDoc();
+    }
+    invalidateScaledCache();
+    update();
+    if (m_isComic)
+        schedulePreload();
+}
+
+void ReadingWindow::setReadingContrast(int percent)
+{
+    const int v = qBound(AppSettings::kMinReadingContrast, percent, AppSettings::kMaxReadingContrast);
+    if (v == m_readingContrast)
+        return;
+    m_readingContrast = v;
+    if (m_settings)
+        m_settings->setReadingContrast(v);
+    if (!m_isComic && m_ready) {
+        m_docDirty = true;
+        ensureNovelDoc();
+    }
+    invalidateScaledCache();
+    update();
+    if (m_isComic)
+        schedulePreload();
+}
+
+void ReadingWindow::setStageBg(const QColor &color)
+{
+    if (!color.isValid() || color.name() == m_stageBgColor.name())
+        return;
+    m_stageBgColor = color;
+    if (m_settings)
+        m_settings->setReadingStageBg(color);
+    invalidateScaledCache();
+    update();
+    if (m_isComic)
+        schedulePreload();
+}
+
+bool ReadingWindow::isAdPage(int page) const
+{
+    return m_adPages.contains(page);
+}
+
+bool ReadingWindow::currentSpreadIsAd() const
+{
+    if (!m_isComic || !m_ready)
+        return false;
+    const int pc = m_comic.pageCount();
+    if (pc <= 0)
+        return false;
+    const int cur = qBound(0, m_pageIndex, pc - 1);
+    if (m_comicMode == ComicMode::Double) {
+        const auto sp = comicSpread(cur);
+        if (sp.second >= 0)
+            return m_adPages.contains(sp.first) && m_adPages.contains(sp.second);
+        return m_adPages.contains(sp.first);
+    }
+    return m_adPages.contains(cur);
+}
+
+void ReadingWindow::toggleAdPage()
+{
+    if (!m_isComic || !m_ready || m_bookId <= 0)
+        return;
+    const int pc = m_comic.pageCount();
+    if (pc <= 0)
+        return;
+    const int cur = m_comicMode == ComicMode::Scroll ? currentScrollPage()
+                                                     : qBound(0, m_pageIndex, pc - 1);
+    QVector<int> pages;
+    if (m_comicMode == ComicMode::Double) {
+        const auto sp = comicSpread(cur);
+        pages.append(sp.first);
+        if (sp.second >= 0)
+            pages.append(sp.second);
+    } else {
+        pages.append(cur);
+    }
+    bool allMarked = true;
+    for (int p : pages) {
+        if (!m_adPages.contains(p)) {
+            allMarked = false;
+            break;
+        }
+    }
+    const bool wantAd = !allMarked;
+    bool changed = false;
+    if (m_database && m_database->isOpen()) {
+        ReadingDao dao(*m_database);
+        QString err;
+        for (int p : pages) {
+            if (dao.setAdPage(m_bookId, p, wantAd, &err)) {
+                if (wantAd)
+                    m_adPages.insert(p);
+                else
+                    m_adPages.remove(p);
+                changed = true;
+            } else if (!err.isEmpty()) {
+                qWarning().noquote() << QStringLiteral("阅读窗口：保存广告页标记失败：%1").arg(err);
+            }
+        }
+    } else {
+        for (int p : pages) {
+            if (wantAd)
+                m_adPages.insert(p);
+            else
+                m_adPages.remove(p);
+        }
+        changed = true;
+    }
+    if (!changed)
+        return;
+    rebuildHits();
+    if (!m_chromeVisible)
+        showChrome();
+    else
+        update();
+}
+
+void ReadingWindow::jumpToEpisode(int episode)
+{
+    if (!m_isComic || !m_ready || episode < 0 || episode >= m_comic.episodeCount())
+        return;
+    setComicPage(m_comic.firstPageOfEpisode(episode), true);
+    restartAutoTimer();
+}
+
+QRectF ReadingWindow::episodeListRect() const
+{
+    if (m_episodeRect.isEmpty())
+        return QRectF();
+    return QRectF(m_episodeRect.left(), m_episodeRect.top() + kEpisodeHeaderH,
+                  m_episodeRect.width(), qMax(0.0, m_episodeRect.height() - kEpisodeHeaderH));
+}
+
+int ReadingWindow::episodeMaxScroll() const
+{
+    if (m_episodeRect.isEmpty())
+        return 0;
+    const int n = m_comic.episodeCount();
+    if (n <= 6)
+        return 0;
+    const QRectF list = episodeListRect();
+    return qMax(0, int(std::ceil(6.0 + n * kEpisodeRowH + 8.0 - list.height())));
+}
+
+void ReadingWindow::scrollEpisodeBy(int delta)
+{
+    const int next = qBound(0, m_episodeScroll + delta, episodeMaxScroll());
+    if (next == m_episodeScroll)
+        return;
+    m_episodeScroll = next;
+    rebuildHits();
+    update();
+}
+
+int ReadingWindow::nextComicTarget(int from) const
+{
+    if (!m_isComic || m_comic.pageCount() <= 0)
+        return -1;
+    const int pc = m_comic.pageCount();
+    from = qBound(0, from, pc - 1);
+    if (m_comicMode == ComicMode::Double) {
+        const auto sp = comicSpread(from);
+        const int ep = m_comic.episodeOfPage(sp.first);
+        if (ep < 0)
+            return -1;
+        const int start = m_comic.firstPageOfEpisode(ep);
+        const int count = qMax(1, m_comic.episodePageCount(ep));
+        const int local = sp.first - start;
+        const int nextLocal = ReaderMath::nextSpreadStart(local, count, true);
+        if (nextLocal != local)
+            return start + nextLocal;
+        if (ep + 1 < m_comic.episodeCount())
+            return m_comic.firstPageOfEpisode(ep + 1);
+        return -1;
+    }
+    if (m_comicMode == ComicMode::Single)
+        return from + 1 < pc ? from + 1 : -1;
+    return -1;
+}
+
+int ReadingWindow::prevComicTarget(int from) const
+{
+    if (!m_isComic || m_comic.pageCount() <= 0)
+        return -1;
+    const int pc = m_comic.pageCount();
+    from = qBound(0, from, pc - 1);
+    if (m_comicMode == ComicMode::Double) {
+        const auto sp = comicSpread(from);
+        const int ep = m_comic.episodeOfPage(sp.first);
+        if (ep < 0)
+            return -1;
+        const int start = m_comic.firstPageOfEpisode(ep);
+        const int count = qMax(1, m_comic.episodePageCount(ep));
+        const int local = sp.first - start;
+        const int prevLocal = ReaderMath::prevSpreadStart(local, count, true);
+        if (prevLocal != local)
+            return start + prevLocal;
+        if (ep > 0) {
+            const int prevEp = ep - 1;
+            const int pStart = m_comic.firstPageOfEpisode(prevEp);
+            const int pCount = qMax(1, m_comic.episodePageCount(prevEp));
+            const auto psp = ReaderMath::spreadForPage(pCount - 1, pCount, true);
+            return pStart + psp.first;
+        }
+        return -1;
+    }
+    if (m_comicMode == ComicMode::Single)
+        return from > 0 ? from - 1 : -1;
+    return -1;
 }
 
 void ReadingWindow::setComicPage(int pageIndex, bool resetPan)
@@ -1690,23 +2506,14 @@ void ReadingWindow::nextComicStep()
         scrollComicBy(m_stageRect.height() * 0.86);
         return;
     }
-    if (m_comicMode == ComicMode::Double) {
-        const auto sp = comicSpread(m_pageIndex);
-        const int ep = m_comic.episodeOfPage(sp.first);
-        if (ep < 0)
-            return;
-        const int start = m_comic.firstPageOfEpisode(ep);
-        const int count = qMax(1, m_comic.episodePageCount(ep));
-        const int local = sp.first - start;
-        const int nextLocal = ReaderMath::nextSpreadStart(local, count, true);
-        if (nextLocal != local)
-            setComicPage(start + nextLocal, true);
-        else if (ep + 1 < m_comic.episodeCount())
-            setComicPage(m_comic.firstPageOfEpisode(ep + 1), true);   // 这一集读完，进入下一集第一页
-        return;
-    }
-    if (m_pageIndex < pc - 1)
-        setComicPage(m_pageIndex + 1, true);
+    const int cur = m_comicMode == ComicMode::Double ? comicSpread(m_pageIndex).first : m_pageIndex;
+    int target = nextComicTarget(cur);
+    int guard = 0;
+    while (target >= 0 && isAdPage(target) && guard++ < pc)
+        target = nextComicTarget(target);
+    if (target >= 0)
+        setComicPage(target, true);
+    restartAutoTimer();
 }
 
 void ReadingWindow::prevComicStep()
@@ -1720,29 +2527,14 @@ void ReadingWindow::prevComicStep()
         scrollComicBy(-m_stageRect.height() * 0.86);
         return;
     }
-    if (m_comicMode == ComicMode::Double) {
-        const auto sp = comicSpread(m_pageIndex);
-        const int ep = m_comic.episodeOfPage(sp.first);
-        if (ep < 0)
-            return;
-        const int start = m_comic.firstPageOfEpisode(ep);
-        const int count = qMax(1, m_comic.episodePageCount(ep));
-        const int local = sp.first - start;
-        const int prevLocal = ReaderMath::prevSpreadStart(local, count, true);
-        if (prevLocal != local) {
-            setComicPage(start + prevLocal, true);
-        } else if (ep > 0) {
-            // 回到上一集的最后一屏
-            const int prevEp = ep - 1;
-            const int pStart = m_comic.firstPageOfEpisode(prevEp);
-            const int pCount = qMax(1, m_comic.episodePageCount(prevEp));
-            const auto psp = ReaderMath::spreadForPage(pCount - 1, pCount, true);
-            setComicPage(pStart + psp.first, true);
-        }
-        return;
-    }
-    if (m_pageIndex > 0)
-        setComicPage(m_pageIndex - 1, true);
+    const int cur = m_comicMode == ComicMode::Double ? comicSpread(m_pageIndex).first : m_pageIndex;
+    int target = prevComicTarget(cur);
+    int guard = 0;
+    while (target >= 0 && isAdPage(target) && guard++ < pc)
+        target = prevComicTarget(target);
+    if (target >= 0)
+        setComicPage(target, true);
+    restartAutoTimer();
 }
 
 void ReadingWindow::scrollComicBy(double delta)
@@ -1756,6 +2548,7 @@ void ReadingWindow::scrollComicBy(double delta)
     markProgressDirty();
     update();
     schedulePreload();
+    restartAutoTimer();
 }
 
 void ReadingWindow::setComicZoom(double zoom)
@@ -2147,12 +2940,14 @@ void ReadingWindow::novelScrollBy(double delta)
     if (delta > 0.0 && target > m_docMaxScroll + 0.5) {
         if (m_chapter + 1 < m_novel.chapterCount()) {
             setNovelChapter(m_chapter + 1, 0.0, true);
+            restartAutoTimer();
             return;
         }
         target = m_docMaxScroll;
     } else if (delta < 0.0 && target < -0.5) {
         if (m_chapter > 0) {
             setNovelChapter(m_chapter - 1, 1.0, true);
+            restartAutoTimer();
             return;
         }
         target = 0.0;
@@ -2160,6 +2955,7 @@ void ReadingWindow::novelScrollBy(double delta)
     m_scrollY = qBound(0.0, target, m_docMaxScroll);
     markProgressDirty();
     update();
+    restartAutoTimer();
 }
 
 void ReadingWindow::novelPageStep(bool forward)
@@ -2405,7 +3201,7 @@ void ReadingWindow::setHover(HitKind kind, int arg)
 
 void ReadingWindow::showChrome()
 {
-    if (!m_ready || m_tocOpen)
+    if (!m_ready || m_tocOpen || m_slackMode || m_jumpOpen)
         return;
     if (!m_chromeVisible) {
         m_chromeVisible = true;
@@ -2417,7 +3213,7 @@ void ReadingWindow::showChrome()
 
 void ReadingWindow::hideChrome()
 {
-    if (!m_ready || !m_chromeVisible || m_settingsOpen || m_tocOpen)
+    if (!m_ready || !m_chromeVisible || m_settingsOpen || m_tocOpen || m_episodeMenuOpen || m_jumpOpen)
         return;
     m_chromeVisible = false;
     m_hoverKind = HitKind::None;
@@ -2433,7 +3229,7 @@ void ReadingWindow::scheduleChromeHide()
 {
     if (!m_chromeTimer)
         return;
-    if (m_settingsOpen) {
+    if (m_settingsOpen || m_episodeMenuOpen || m_jumpOpen) {
         m_chromeTimer->stop();
         return;
     }
@@ -2442,10 +3238,12 @@ void ReadingWindow::scheduleChromeHide()
 
 void ReadingWindow::toggleChrome()
 {
-    if (!m_ready || m_tocOpen)
+    if (!m_ready || m_tocOpen || m_slackMode || m_jumpOpen)
         return;
     if (m_chromeVisible) {
         m_settingsOpen = false;
+        m_episodeMenuOpen = false;
+        m_episodeScroll = 0;
         m_chromeVisible = false;
         if (m_chromeTimer)
             m_chromeTimer->stop();
@@ -2465,6 +3263,8 @@ void ReadingWindow::toggleSettings()
         return;
     m_settingsOpen = !m_settingsOpen;
     if (m_settingsOpen) {
+        m_episodeMenuOpen = false;
+        m_episodeScroll = 0;
         m_chromeVisible = true;
         if (m_chromeTimer)
             m_chromeTimer->stop();
@@ -2475,6 +3275,161 @@ void ReadingWindow::toggleSettings()
     update();
 }
 
+void ReadingWindow::toggleEpisodeMenu()
+{
+    if (!m_isComic || !m_ready || m_comic.episodeCount() <= 1)
+        return;
+    m_episodeMenuOpen = !m_episodeMenuOpen;
+    if (m_episodeMenuOpen) {
+        m_settingsOpen = false;
+        m_chromeVisible = true;
+        if (m_chromeTimer)
+            m_chromeTimer->stop();
+        const int curEp = qMax(0, m_comic.episodeOfPage(m_pageIndex));
+        if (curEp >= 6) {
+            const double rowTop = 6.0 + curEp * kEpisodeRowH;
+            m_episodeScroll = qMax(0, int(std::ceil(rowTop - 2.0 * kEpisodeRowH)));
+        } else {
+            m_episodeScroll = 0;
+        }
+        // 先按当前目标集滚动到可见范围，再收一次上限（矩形还没算出来时用可见行数估算）
+        if (m_comic.episodeCount() > 6) {
+            const int visible = 6;
+            const double listH = 8.0 + visible * kEpisodeRowH;
+            const int maxS = qMax(0, int(std::ceil(6.0 + m_comic.episodeCount() * kEpisodeRowH + 8.0 - listH)));
+            const double rowTop2 = 6.0 + curEp * kEpisodeRowH;
+            if (rowTop2 < m_episodeScroll + 6.0)
+                m_episodeScroll = int(rowTop2 - 6.0);
+            else if (rowTop2 + kEpisodeRowH > m_episodeScroll + listH - 6.0)
+                m_episodeScroll = int(std::ceil(rowTop2 + kEpisodeRowH - listH + 6.0));
+            m_episodeScroll = qBound(0, m_episodeScroll, maxS);
+        }
+    } else {
+        m_episodeScroll = 0;
+        scheduleChromeHide();
+    }
+    rebuildHits();
+    update();
+}
+
+void ReadingWindow::closeEpisodeMenu()
+{
+    if (!m_episodeMenuOpen)
+        return;
+    m_episodeMenuOpen = false;
+    m_episodeScroll = 0;
+    m_hoverKind = HitKind::None;
+    m_hoverArg = -1;
+    rebuildHits();
+    scheduleChromeHide();
+    update();
+}
+
+void ReadingWindow::toggleSlackMode()
+{
+    if (!m_ready)
+        return;
+    m_slackMode = !m_slackMode;
+    if (m_slackMode) {
+        m_settingsOpen = false;
+        m_episodeMenuOpen = false;
+        m_episodeScroll = 0;
+        m_tocOpen = false;
+        m_jumpOpen = false;
+        m_jumpBuffer.clear();
+        m_chromeVisible = false;
+        m_hoverKind = HitKind::None;
+        m_hoverArg = -1;
+        m_pressedKind = HitKind::None;
+        m_pressedArg = -1;
+        m_draggingSlider = false;
+        if (m_chromeTimer)
+            m_chromeTimer->stop();
+        setWindowTitle(QStringLiteral("季度工作总结.docx - Word"));
+    } else {
+        setWindowTitle(QStringLiteral("《%1》 · 墨卷阅读").arg(m_book.title));
+    }
+    restartAutoTimer();
+    rebuildHits();
+    update();
+}
+
+void ReadingWindow::openJumpOverlay()
+{
+    if (!m_isComic || !m_ready || m_comic.pageCount() <= 0)
+        return;
+    m_jumpOpen = true;
+    m_jumpBuffer.clear();
+    m_settingsOpen = false;
+    m_episodeMenuOpen = false;
+    m_episodeScroll = 0;
+    if (m_chromeTimer)
+        m_chromeTimer->stop();
+    rebuildHits();
+    update();
+}
+
+void ReadingWindow::closeJumpOverlay()
+{
+    if (!m_jumpOpen)
+        return;
+    m_jumpOpen = false;
+    m_jumpBuffer.clear();
+    rebuildHits();
+    update();
+}
+
+void ReadingWindow::commitJump()
+{
+    if (!m_jumpOpen || !m_isComic || !m_ready)
+        return;
+    const int pc = m_comic.pageCount();
+    if (pc <= 0) {
+        closeJumpOverlay();
+        return;
+    }
+    const int cur = qBound(0, m_pageIndex, pc - 1);
+    const int ep = m_comic.episodeOfPage(cur);
+    const int start = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+    const int count = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+    bool ok = false;
+    const int num = m_jumpBuffer.toInt(&ok);
+    if (!ok || num < 1 || num > count) {
+        m_jumpBuffer.clear();     // 页码不合法：清空重输，不关闭弹层
+        update();
+        return;
+    }
+    m_jumpOpen = false;
+    m_jumpBuffer.clear();
+    setComicPage(start + num - 1, true);
+    rebuildHits();
+    update();
+    restartAutoTimer();
+}
+
+void ReadingWindow::restartAutoTimer()
+{
+    if (!m_autoTimer)
+        return;
+    if (!m_ready || m_autoTurnSec <= 0 || m_slackMode || m_tocOpen) {
+        m_autoTimer->stop();
+        return;
+    }
+    m_autoTimer->start(m_autoTurnSec * 1000);
+}
+
+void ReadingWindow::setAutoTurnSeconds(int seconds)
+{
+    const int normalized = (seconds == 3 || seconds == 5 || seconds == 10) ? seconds : 0;
+    if (normalized == m_autoTurnSec)
+        return;
+    m_autoTurnSec = normalized;
+    if (m_settings)
+        m_settings->setAutoTurnSeconds(normalized);
+    restartAutoTimer();
+    update();
+}
+
 void ReadingWindow::closeToc()
 {
     if (!m_tocOpen)
@@ -2482,6 +3437,7 @@ void ReadingWindow::closeToc()
     m_tocOpen = false;
     m_tocScroll = 0;
     rebuildHits();
+    restartAutoTimer();
     update();
 }
 
@@ -2500,6 +3456,39 @@ void ReadingWindow::activateHit(const Hit &hit)
     case HitKind::Settings:
         toggleSettings();
         break;
+    case HitKind::EpisodeMenu:
+        toggleEpisodeMenu();
+        break;
+    case HitKind::EpisodeRow:
+        jumpToEpisode(hit.arg);
+        closeEpisodeMenu();
+        break;
+    case HitKind::SlackMode:
+        toggleSlackMode();
+        break;
+    case HitKind::AutoTurn:
+        setAutoTurnSeconds(hit.arg);
+        break;
+    case HitKind::BrightDown:
+        setReadingBrightness(m_readingBrightness - 10);
+        break;
+    case HitKind::BrightUp:
+        setReadingBrightness(m_readingBrightness + 10);
+        break;
+    case HitKind::ContrastDown:
+        setReadingContrast(m_readingContrast - 10);
+        break;
+    case HitKind::ContrastUp:
+        setReadingContrast(m_readingContrast + 10);
+        break;
+    case HitKind::BgColor: {
+        const int idx = qBound(0, hit.arg, 3);
+        setStageBg(QColor(kStageBgPresets[idx]));
+        break;
+    }
+    case HitKind::MarkAd:
+        toggleAdPage();
+        break;
     case HitKind::Toc:
         if (!m_isComic) {
             if (m_tocOpen) {
@@ -2507,11 +3496,13 @@ void ReadingWindow::activateHit(const Hit &hit)
             } else {
                 m_tocOpen = true;
                 m_settingsOpen = false;
+                m_episodeMenuOpen = false;
                 m_chromeVisible = false;
                 if (m_chromeTimer)
                     m_chromeTimer->stop();
                 scrollTocToChapter();
                 rebuildHits();
+                restartAutoTimer();
                 update();
             }
         }
@@ -2662,6 +3653,10 @@ void ReadingWindow::closeEvent(QCloseEvent *event)
         m_saveTimer->stop();
     if (m_tickTimer)
         m_tickTimer->stop();
+    if (m_autoTimer)
+        m_autoTimer->stop();
+    if (m_clockTimer)
+        m_clockTimer->stop();
     if (m_ready) {
         saveProgressNow();
         addHistoryForSession();
@@ -2676,9 +3671,37 @@ void ReadingWindow::closeEvent(QCloseEvent *event)
 void ReadingWindow::keyPressEvent(QKeyEvent *event)
 {
     const int key = event->key();
+    if (m_slackMode) {
+        if (key == Qt::Key_Escape || key == Qt::Key_QuoteLeft || key == Qt::Key_AsciiTilde)
+            toggleSlackMode();
+        event->accept();
+        return;
+    }
+    if (m_jumpOpen) {
+        if (key == Qt::Key_Escape) {
+            closeJumpOverlay();
+        } else if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+            commitJump();
+        } else if (key == Qt::Key_Backspace) {
+            if (!m_jumpBuffer.isEmpty()) {
+                m_jumpBuffer.chop(1);
+                update();
+            }
+        } else {
+            const QString t = event->text();
+            if (t.size() == 1 && t.at(0).isDigit() && m_jumpBuffer.size() < 4) {
+                m_jumpBuffer.append(t.at(0));
+                update();
+            }
+        }
+        event->accept();
+        return;
+    }
     if (key == Qt::Key_Escape) {
         if (m_ready && m_settingsOpen) {
             toggleSettings();
+        } else if (m_ready && m_episodeMenuOpen) {
+            closeEpisodeMenu();
         } else if (m_ready && !m_isComic && m_tocOpen) {
             closeToc();
         } else if (isFullScreen()) {
@@ -2698,10 +3721,27 @@ void ReadingWindow::keyPressEvent(QKeyEvent *event)
         QWidget::keyPressEvent(event);
         return;
     }
+    if (key == Qt::Key_QuoteLeft || key == Qt::Key_AsciiTilde) {
+        toggleSlackMode();
+        event->accept();
+        return;
+    }
 
     if (m_isComic) {
         const int pc = m_comic.pageCount();
         switch (key) {
+        case Qt::Key_G:
+            openJumpOverlay();
+            break;
+        case Qt::Key_M:
+            toggleAdPage();
+            break;
+        case Qt::Key_BracketLeft:
+            stepComicPageGap(-1);
+            break;
+        case Qt::Key_BracketRight:
+            stepComicPageGap(1);
+            break;
         case Qt::Key_Left:
         case Qt::Key_PageUp:
         case Qt::Key_A:
@@ -2815,6 +3855,12 @@ void ReadingWindow::mousePressEvent(QMouseEvent *event)
     }
     const QPointF pos = event->position();
     m_mousePos = pos;
+    if (m_slackMode)
+        return;
+    if (m_jumpOpen) {
+        closeJumpOverlay();
+        return;
+    }
     rebuildHits();
 
     if (const Hit *h = hitAt(pos)) {
@@ -2832,6 +3878,14 @@ void ReadingWindow::mousePressEvent(QMouseEvent *event)
     if (m_ready && !m_isComic && m_tocOpen) {
         if (!m_tocRect.contains(pos))
             closeToc();
+        return;
+    }
+
+    // 选集弹层开着：点面板外关掉，点面板内空白不穿透到舞台
+    if (m_episodeMenuOpen) {
+        if (!m_episodeRect.contains(pos)) {
+            closeEpisodeMenu();
+        }
         return;
     }
 
@@ -2869,6 +3923,11 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
 {
     const QPointF pos = event->position();
     m_mousePos = pos;
+    if (m_slackMode || m_jumpOpen) {
+        setHover(HitKind::None, -1);
+        setCursor(Qt::ArrowCursor);
+        return;
+    }
 
     if (m_draggingSlider) {
         seekFromSliderX(pos.x());
@@ -2900,7 +3959,8 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
         const bool inBottom = pos.y() >= m_bottomBarRect.top();
         if (inTop || inBottom) {
             showChrome();
-        } else if (m_chromeVisible && !m_settingsOpen && !m_panelRect.contains(pos)) {
+        } else if (m_chromeVisible && !m_settingsOpen && !m_episodeMenuOpen
+                   && !m_panelRect.contains(pos) && !m_episodeRect.contains(pos)) {
             scheduleChromeHide();
         }
     }
@@ -2995,12 +4055,19 @@ void ReadingWindow::mouseDoubleClickEvent(QMouseEvent *event)
 
 void ReadingWindow::wheelEvent(QWheelEvent *event)
 {
-    if (!m_ready) {
+    if (!m_ready || m_slackMode || m_jumpOpen) {
         event->ignore();
         return;
     }
     const QPointF pos = event->position();
     const int dy = event->angleDelta().y();
+
+    if (m_episodeMenuOpen) {
+        if (m_episodeRect.contains(pos) && dy != 0)
+            scrollEpisodeBy(-dy / 120 * 72);
+        event->accept();
+        return;
+    }
 
     if (event->modifiers() & Qt::ControlModifier) {
         if (dy != 0) {
@@ -3052,6 +4119,6 @@ void ReadingWindow::leaveEvent(QEvent *event)
     QWidget::leaveEvent(event);
     setHover(HitKind::None, -1);
     setCursor(Qt::ArrowCursor);
-    if (m_chromeVisible && !m_settingsOpen && !m_tocOpen && m_chromeTimer)
+    if (m_chromeVisible && !m_settingsOpen && !m_episodeMenuOpen && !m_tocOpen && m_chromeTimer)
         m_chromeTimer->start(500);
 }

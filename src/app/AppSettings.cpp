@@ -25,6 +25,10 @@ const QString kNovelTheme = QStringLiteral("reading/novelTheme");
 const QString kNovelFontSize = QStringLiteral("reading/novelFontSize");
 const QString kNovelLineHeight = QStringLiteral("reading/novelLineHeight");
 const QString kPreloadPages = QStringLiteral("reading/preloadPages");
+const QString kReadingBrightness = QStringLiteral("reading/brightness");
+const QString kReadingContrast = QStringLiteral("reading/contrast");
+const QString kReadingStageBg = QStringLiteral("reading/stageBg");
+const QString kAutoTurnSeconds = QStringLiteral("reading/autoTurnSeconds");
 const QString kHistoryLimit = QStringLiteral("reading/historyLimit");
 const QString kMaxWindows = QStringLiteral("reading/maxWindows");
 const QString kFileTransferRule = QStringLiteral("import/fileTransferRule");
@@ -384,6 +388,66 @@ int AppSettings::comicPageGap() const
 void AppSettings::setComicPageGap(int px)
 {
     setRawIfChanged(kComicPageGap, clampInt(px, kMinComicPageGap, kMaxComicPageGap));
+}
+
+int AppSettings::readingBrightness() const
+{
+    bool ok = false;
+    int v = m_settings->value(kReadingBrightness, 100).toInt(&ok);
+    if (!ok)
+        v = 100;
+    return clampInt(v, kMinReadingBrightness, kMaxReadingBrightness);
+}
+
+void AppSettings::setReadingBrightness(int percent)
+{
+    setRawIfChanged(kReadingBrightness, clampInt(percent, kMinReadingBrightness, kMaxReadingBrightness));
+}
+
+int AppSettings::readingContrast() const
+{
+    bool ok = false;
+    int v = m_settings->value(kReadingContrast, 100).toInt(&ok);
+    if (!ok)
+        v = 100;
+    return clampInt(v, kMinReadingContrast, kMaxReadingContrast);
+}
+
+void AppSettings::setReadingContrast(int percent)
+{
+    setRawIfChanged(kReadingContrast, clampInt(percent, kMinReadingContrast, kMaxReadingContrast));
+}
+
+QColor AppSettings::readingStageBg() const
+{
+    const QColor fallback(0x2b, 0x27, 0x23);
+    const QVariant raw = m_settings->value(kReadingStageBg);
+    if (!raw.isValid())
+        return fallback;
+    const QColor c(raw.toString());
+    return c.isValid() ? c : fallback;
+}
+
+void AppSettings::setReadingStageBg(const QColor &color)
+{
+    if (!color.isValid())
+        return;
+    setRawIfChanged(kReadingStageBg, color.name(QColor::HexRgb));
+}
+
+int AppSettings::autoTurnSeconds() const
+{
+    bool ok = false;
+    int v = m_settings->value(kAutoTurnSeconds, 0).toInt(&ok);
+    if (!ok)
+        v = 0;
+    return (v == 3 || v == 5 || v == 10) ? v : 0;
+}
+
+void AppSettings::setAutoTurnSeconds(int seconds)
+{
+    const int normalized = (seconds == 3 || seconds == 5 || seconds == 10) ? seconds : 0;
+    setRawIfChanged(kAutoTurnSeconds, normalized);
 }
 
 QString AppSettings::novelTheme() const

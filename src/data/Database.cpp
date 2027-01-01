@@ -444,6 +444,37 @@ bool Database::migrate(QString *error)
         }
     }
 
+    // 迁移 8 -> 9：漫画广告页标记（阅读时自动跳过，可在阅读窗口标记 / 取消）
+    if (version < 9) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV9();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v9 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 9"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            const QString detail = d.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(detail));
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -676,6 +707,21 @@ QStringList Database::migrationV5()
     return {
         QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch_detail TEXT NOT NULL DEFAULT ''"),
         QStringLiteral("UPDATE books SET source_mismatch = 2 WHERE source_mismatch = 1"),
+    };
+}
+
+QStringList Database::migrationV9()
+{
+    // v9：广告页标记（按书籍的整本页号记录；删除书时级联清掉）
+    return {
+        QStringLiteral(R"SQL(
+            CREATE TABLE ad_pages (
+                book_id    INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                page_index INTEGER NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (book_id, page_index)
+            )
+        )SQL"),
     };
 }
 

@@ -44,6 +44,10 @@ public:
     static constexpr int kMaxMaxWindows = 5;
     static constexpr int kMinComicPageGap = 0;
     static constexpr int kMaxComicPageGap = 40;
+    static constexpr int kMinReadingBrightness = 50;
+    static constexpr int kMaxReadingBrightness = 150;
+    static constexpr int kMinReadingContrast = 50;
+    static constexpr int kMaxReadingContrast = 150;
 
     explicit AppSettings(QObject *parent = nullptr);
     explicit AppSettings(const QString &iniPath, QObject *parent = nullptr);
@@ -116,6 +120,14 @@ public:
     void setNovelLineHeight(double factor);
     int preloadPages() const;                    // 默认 4，范围 1~20
     void setPreloadPages(int pages);
+    int readingBrightness() const;               // 阅读亮度百分比：默认 100，范围 50~150
+    void setReadingBrightness(int percent);
+    int readingContrast() const;                 // 阅读对比度百分比：默认 100，范围 50~150
+    void setReadingContrast(int percent);
+    QColor readingStageBg() const;               // 漫画阅读底色：默认暖墨 #2b2723
+    void setReadingStageBg(const QColor &color);
+    int autoTurnSeconds() const;                 // 自动翻页间隔：0 关闭，可选 3 / 5 / 10 秒
+    void setAutoTurnSeconds(int seconds);
     int historyLimit() const;                    // 默认 1000，范围 100~10000
     void setHistoryLimit(int limit);
     int maxWindows() const;                      // 默认 1，范围 1~5

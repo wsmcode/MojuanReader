@@ -147,6 +147,68 @@ bool ReadingDao::saveComicMode(qint64 bookId, const QString &mode, QString *erro
     return true;
 }
 
+QSet<int> ReadingDao::adPages(qint64 bookId, QString *error) const
+{
+    QSet<int> out;
+    if (bookId <= 0)
+        return out;
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral("SELECT page_index FROM ad_pages WHERE book_id = ? ORDER BY page_index"));
+    q.addBindValue(bookId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return out;
+    }
+    while (q.next()) {
+        const int page = q.value(0).toInt();
+        if (page >= 0)
+            out.insert(page);
+    }
+    return out;
+}
+
+bool ReadingDao::setAdPage(qint64 bookId, int pageIndex, bool isAd, QString *error)
+{
+    if (bookId <= 0 || pageIndex < 0) {
+        DaoUtil::setError(error, QStringLiteral("无效的广告页参数"));
+        return false;
+    }
+    QSqlQuery q(m_db.db());
+    if (isAd) {
+        q.prepare(QStringLiteral(
+            "INSERT INTO ad_pages (book_id, page_index, created_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(book_id, page_index) DO NOTHING"));
+        q.addBindValue(bookId);
+        q.addBindValue(pageIndex);
+        q.addBindValue(DaoUtil::now());
+    } else {
+        q.prepare(QStringLiteral("DELETE FROM ad_pages WHERE book_id = ? AND page_index = ?"));
+        q.addBindValue(bookId);
+        q.addBindValue(pageIndex);
+    }
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
+    return true;
+}
+
+bool ReadingDao::clearAdPages(qint64 bookId, QString *error)
+{
+    if (bookId <= 0) {
+        DaoUtil::setError(error, QStringLiteral("无效的 book_id"));
+        return false;
+    }
+    QSqlQuery q(m_db.db());
+    q.prepare(QStringLiteral("DELETE FROM ad_pages WHERE book_id = ?"));
+    q.addBindValue(bookId);
+    if (!q.exec()) {
+        DaoUtil::setError(error, q);
+        return false;
+    }
+    return true;
+}
+
 qint64 ReadingDao::addHistory(const HistoryEntry &entry, QString *error)
 {
     if (entry.bookId <= 0) {
