@@ -395,7 +395,9 @@ void AppShell::applyStyle()
     Theme::setStyle(this, QStringLiteral(R"QSS(
 /* ---------- 页面滚动区 ---------- */
 QScrollArea#PageScroll { border: none; background: transparent; }
-#PageCanvas { background: #f1efe8; }
+/* 页面画布透明：露出 FramelessWindow 按 Theme::paper() 自绘的圆角纸面，
+   既让书架卡片底色与背板在纸白 / 暖纸 / 夜墨下完全一致，也避免矩形画布盖住窗口右下 / 右上圆角 */
+#PageCanvas { background: transparent; }
 #PageStack { background: transparent; border: none; }
 
 /* ---------- 页面文字 ---------- */
@@ -1669,10 +1671,6 @@ void AppShell::showOverflowMenu(const QPoint &globalPos)
 
     addActionRow(L10n::ui(QStringLiteral("导入漫画 / 小说…")), QStringLiteral("Ctrl+O"),
                  [this] { triggerImportShortcut(); });
-    addActionRow(L10n::ui(QStringLiteral("添加当前到待读")), QStringLiteral("Alt+W"),
-                 [this] { triggerAddWantRead(); });
-    addActionRow(L10n::ui(QStringLiteral("收藏当前书籍")), QStringLiteral("Ctrl+D"),
-                 [this] { triggerFavoriteShortcut(); });
     const bool privacyOn = m_settings && m_settings->privacyMode();
     addActionRow(privacyOn ? L10n::ui(QStringLiteral("关闭隐私模式")) : L10n::ui(QStringLiteral("开启隐私模式")),
                  QStringLiteral("Ctrl+Shift+P"), [this] { togglePrivacyShortcut(); });
