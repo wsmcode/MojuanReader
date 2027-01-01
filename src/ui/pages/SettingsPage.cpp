@@ -1,6 +1,7 @@
 #include "SettingsPage.h"
 
 #include "../FlowLayout.h"
+#include "../PaperDialog.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
 #include "../TopBar.h"
@@ -22,7 +23,6 @@
 #include <QLayout>
 #include <QLineEdit>
 #include <QList>
-#include <QMessageBox>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
@@ -505,16 +505,15 @@ void SettingsPage::showCategory(int index)
                 const QString clean = QDir::cleanPath(dir);
                 if (clean == QDir::cleanPath(current))
                     return;
-                const auto ret = QMessageBox::question(
-                    this, QStringLiteral("更改书库位置"),
-                    QStringLiteral("书库位置将改为：\n%1\n\n重启软件后生效；原书库里的书、进度不会被删除或移动（要迁移请自行把原目录复制到新位置）。\n\n确定保存吗？")
-                        .arg(QDir::toNativeSeparators(clean)),
-                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-                if (ret != QMessageBox::Yes)
+                if (!PaperDialog::confirm(
+                        this, QStringLiteral("更改书库位置"),
+                        QStringLiteral("书库位置将改为：\n%1").arg(QDir::toNativeSeparators(clean)),
+                        QStringLiteral("重启软件后生效；原书库里的书、进度不会被删除或移动（要迁移请自行把原目录复制到新位置）。"),
+                        QStringLiteral("保存")))
                     return;
                 m_settings->setLibraryRoot(clean);
                 showPath();
-                QMessageBox::information(this, QStringLiteral("已保存"),
+                PaperDialog::information(this, QStringLiteral("已保存"),
                                          QStringLiteral("书库位置已保存，重启软件后生效。"));
             });
             connect(resetBtn, &QPushButton::clicked, this, [this, showPath] {
@@ -524,7 +523,7 @@ void SettingsPage::showCategory(int index)
                     return;
                 m_settings->setLibraryRoot(QString());
                 showPath();
-                QMessageBox::information(
+                PaperDialog::information(
                     this, QStringLiteral("已恢复默认"),
                     QStringLiteral("已恢复默认书库位置：\n%1\n重启软件后生效。")
                         .arg(QDir::toNativeSeparators(QDir::cleanPath(LibraryPaths::defaultRoot()))));
@@ -778,15 +777,15 @@ void SettingsPage::showCategory(int index)
             connect(resetBtn, &QPushButton::clicked, this, [this] {
                 if (!m_settings)
                     return;
-                const auto ret = QMessageBox::warning(
-                    this, QStringLiteral("重置全部设置"),
-                    QStringLiteral("将把应用设置恢复默认：阅读偏好、导入选项、书库位置、窗口位置记忆、标签小池等都会清空；\n书库里的书、阅读进度与历史不受影响。\n\n确定重置吗？"),
-                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-                if (ret != QMessageBox::Yes)
+                if (!PaperDialog::confirm(
+                        this, QStringLiteral("重置全部设置"),
+                        QStringLiteral("将把应用设置恢复默认：阅读偏好、导入选项、书库位置、窗口位置记忆、标签小池等都会清空；"),
+                        QStringLiteral("书库里的书、阅读进度与历史不受影响。\n\n确定重置吗？"),
+                        QStringLiteral("重置"), true))
                     return;
                 m_settings->resetAll();
                 showCategory(m_current);
-                QMessageBox::information(this, QStringLiteral("已重置"),
+                PaperDialog::information(this, QStringLiteral("已重置"),
                                          QStringLiteral("应用设置已恢复默认，重启后全部生效。"));
             });
             addRow(QStringLiteral("重置应用设置"),

@@ -3,6 +3,7 @@
 #include "../CoverPlaceholder.h"
 #include "../FlowLayout.h"
 #include "../Glyphs.h"
+#include "../PaperDialog.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
 #include "../TopBar.h"
@@ -38,7 +39,6 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QImage>
-#include <QInputDialog>
 #include <functional>
 #include <memory>
 #include <QLabel>
@@ -173,28 +173,7 @@ void clearLayoutItems(QLayout *layout)
 
 QString promptText(QWidget *parent, const QString &title, const QString &label, bool *okOut = nullptr)
 {
-    QInputDialog dialog(parent);
-    dialog.setWindowTitle(title);
-    dialog.setStyleSheet(QStringLiteral(R"QSS(
-        QDialog, QInputDialog { background: #fbfaf6; }
-        QLabel { color: #1c1a15; font-size: 12px; }
-        QLineEdit {
-            border: 1px solid #e1dcd0; background: #fffdf8; color: #1c1a15;
-            border-radius: 6px; padding: 4px 8px; font-size: 12px; min-height: 20px;
-        }
-        QPushButton {
-            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
-            border-radius: 7px; padding: 5px 16px; font-size: 12px; min-width: 64px;
-        }
-        QPushButton:hover { background: #f1eee6; }
-    )QSS"));
-    dialog.setLabelText(label);
-    dialog.setOkButtonText(QStringLiteral("确定"));
-    dialog.setCancelButtonText(QStringLiteral("取消"));
-    const bool ok = dialog.exec() == QDialog::Accepted;
-    if (okOut)
-        *okOut = ok;
-    return ok ? dialog.textValue().trimmed() : QString();
+    return PaperDialog::getText(parent, title, label, okOut);
 }
 
 } // namespace

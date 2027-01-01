@@ -1,5 +1,6 @@
 #include "ShelfPage.h"
 
+#include "../PaperDialog.h"
 #include "../CoverPlaceholder.h"
 #include "../Theme.h"
 #include "../TitleBar.h"
@@ -19,6 +20,7 @@
 
 #include <QApplication>
 #include <QBoxLayout>
+#include <QCheckBox>
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QDesktopServices>
@@ -139,19 +141,19 @@ QString deriveMergedTitle(const QList<Book> &books)
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QHash>
-#include <QInputDialog>
 #include <QPropertyAnimation>
 #include <QRegularExpression>
 #include <QShowEvent>
 #include <QLabel>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -322,80 +324,88 @@ bool pathIsUnder(const QString &path, const QString &dir)
     return p.startsWith(d, Qt::CaseInsensitive);
 }
 
-QString paperDialogStyle()
-{
-    return QStringLiteral(R"QSS(
-        QDialog, QInputDialog { background: #fbfaf6; }
-        QLabel { color: #1c1a15; font-size: 12px; }
-        QLineEdit, QComboBox {
-            border: 1px solid #e1dcd0; background: #fffdf8; color: #1c1a15;
-            border-radius: 6px; padding: 4px 8px; font-size: 12px; min-height: 20px;
-        }
-        QPushButton {
-            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
-            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
-        }
-        QPushButton:hover { background: #f1eee6; }
-    )QSS");
-}
-
 /** 纸白风格的文本输入框；取消或空字符串返回空 */
 QString promptText(QWidget *parent, const QString &title, const QString &label, bool *okOut = nullptr)
 {
-    QInputDialog dialog(parent);
-    dialog.setWindowTitle(title);
-    dialog.setStyleSheet(paperDialogStyle());
-    dialog.setLabelText(label);
-    dialog.setOkButtonText(QStringLiteral("确定"));
-    dialog.setCancelButtonText(QStringLiteral("取消"));
-    const bool ok = dialog.exec() == QDialog::Accepted;
-    if (okOut)
-        *okOut = ok;
-    return ok ? dialog.textValue().trimmed() : QString();
+    return PaperDialog::getText(parent, title, label, okOut);
 }
 
 /** 纸白风格的二选一/列表选择框；返回 -1 表示取消 */
 int promptChoice(QWidget *parent, const QString &title, const QString &label, const QStringList &items)
 {
-    if (items.isEmpty())
-        return -1;
-    QInputDialog dialog(parent);
-    dialog.setWindowTitle(title);
-    dialog.setStyleSheet(paperDialogStyle());
-    dialog.setLabelText(label);
-    dialog.setComboBoxItems(items);
-    dialog.setComboBoxEditable(false);
-    dialog.setOkButtonText(QStringLiteral("确定"));
-    dialog.setCancelButtonText(QStringLiteral("取消"));
-    if (dialog.exec() != QDialog::Accepted)
-        return -1;
-    return items.indexOf(dialog.textValue());
+    return PaperDialog::getChoice(parent, title, label, items);
 }
 
 /** 纸白风格的确认弹窗；返回用户是否点了危险操作按钮 */
 bool confirmPaper(QWidget *parent, const QString &title, const QString &text,
                   const QString &informative, const QString &okText)
 {
-    QMessageBox box(parent);
-    box.setWindowTitle(title);
-    box.setIcon(QMessageBox::Question);
-    box.setText(text);
-    box.setInformativeText(informative);
-    QPushButton *okBtn = box.addButton(okText, QMessageBox::DestructiveRole);
-    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-    box.setDefaultButton(cancelBtn);
-    box.setStyleSheet(QStringLiteral(R"QSS(
-        QMessageBox { background: #fbfaf6; }
-        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
-        QMessageBox QPushButton {
-            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
-            border-radius: 7px; padding: 5px 16px; font-size: 12px; min-width: 64px;
-        }
-        QMessageBox QPushButton:hover { background: #f1eee6; }
-    )QSS"));
-    box.exec();
-    return box.clickedButton() == okBtn;
+    return PaperDialog::confirm(parent, title, text, informative, okText, true);
 }
+
+/** 纸白勾选行：自绘赭石棕圆角勾选框，替换系统原生复选框（原生外观与主题不统一） */
+class PaperCheckRow : public QCheckBox
+{
+public:
+    explicit PaperCheckRow(const QString &text, QWidget *parent = nullptr)
+        : QCheckBox(text, parent)
+    {
+        setCursor(Qt::PointingHandCursor);
+        setFixedHeight(34);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFocusPolicy(Qt::NoFocus);
+    }
+
+protected:
+    void enterEvent(QEnterEvent *event) override
+    {
+        update();
+        QCheckBox::enterEvent(event);
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        update();
+        QCheckBox::leaveEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        Q_UNUSED(event)
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        if (underMouse()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0xf4, 0xee, 0xe3));
+            p.drawRoundedRect(QRectF(rect()).adjusted(2.5, 2.5, -2.5, -2.5), 6, 6);
+        }
+
+        const QRectF box(12.5, (height() - 17.0) / 2.0, 17.0, 17.0);
+        QPainterPath boxPath;
+        boxPath.addRoundedRect(box, 4.5, 4.5);
+        if (isChecked()) {
+            p.fillPath(boxPath, QColor(0x9a, 0x5f, 0x2f));
+            p.setPen(QPen(QColor(0xff, 0xfb, 0xf4), 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            QPainterPath tick;
+            tick.moveTo(box.left() + 4.0, box.center().y() + 0.5);
+            tick.lineTo(box.center().x() - 0.5, box.bottom() - 4.2);
+            tick.lineTo(box.right() - 3.8, box.top() + 4.2);
+            p.drawPath(tick);
+        } else {
+            p.fillPath(boxPath, QColor(0xff, 0xfd, 0xf8));
+            p.setPen(QPen(QColor(0xc9, 0xc2, 0xb3), 1.0));
+            p.drawPath(boxPath);
+        }
+
+        QFont f = font();
+        f.setPixelSize(12);
+        p.setFont(f);
+        p.setPen(QColor(0x1c, 0x1a, 0x15));
+        const QRectF textRect = QRectF(rect()).adjusted(40, 0, -12, 0);
+        p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
+                   fontMetrics().elidedText(text(), Qt::ElideRight, qRound(textRect.width())));
+    }
+};
 
 /** 单行标题：自动在右侧加省略号（标题很长时不会硬截断），完整文字放到 tooltip */
 class ElidedLabel : public QLabel
@@ -2475,27 +2485,38 @@ void ShelfPage::splitSelectedEpisodes()
     }
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(bookId);
 
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("拆分分集"));
-    dialog.setStyleSheet(paperDialogStyle() +
-                         QStringLiteral(R"QSS(
-        QListWidget { border: 1px solid #e1dcd0; border-radius: 6px; background: #fffdf8; padding: 4px; font-size: 12px; color: #1c1a15; }
-        QListWidget::item { padding: 6px 4px; border-radius: 4px; }
-        QListWidget::item:hover { background: #f3ece0; }
-        )QSS"));
-    auto *dl = new QVBoxLayout(&dialog);
-    dl->setContentsMargins(18, 16, 18, 16);
-    dl->setSpacing(10);
-    auto *head = new QLabel(QStringLiteral("从《%1》中拆出分集").arg(found->title), &dialog);
-    head->setStyleSheet(QStringLiteral("font-size: 13px; font-weight: 600;"));
-    dl->addWidget(head);
-    auto *hint = new QLabel(QStringLiteral("勾选要拆出的分集，拆出后成为独立书籍；原文件不会删除。至少留下一集。"), &dialog);
-    hint->setWordWrap(true);
-    dl->addWidget(hint);
+    // 统一纸白弹窗：自绘标题行 / 勾选行 / 按钮，不出现系统原生标题栏与复选框
+    PaperDialog dialog(this, QStringLiteral("拆分分集"));
+    dialog.setFixedWidth(452);
 
-    auto *list = new QListWidget(&dialog);
-    list->setMinimumWidth(380);
-    list->setMaximumHeight(300);
+    auto *head = new QLabel(QStringLiteral("从《%1》中拆出分集").arg(found->title), &dialog);
+    head->setObjectName(QStringLiteral("DialogHeading"));
+    head->setWordWrap(true);
+    dialog.bodyLayout()->addWidget(head);
+
+    auto *hint = new QLabel(QStringLiteral("勾选要拆出的分集，拆出后成为独立书籍；原文件不会删除。至少留下一集。"), &dialog);
+    hint->setObjectName(QStringLiteral("DialogHint"));
+    hint->setWordWrap(true);
+    dialog.bodyLayout()->addWidget(hint);
+
+    auto *scroll = new QScrollArea(&dialog);
+    scroll->setObjectName(QStringLiteral("DialogScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFixedHeight(qMin(286, files.size() * 34 + 8));
+    scroll->viewport()->setObjectName(QStringLiteral("DialogScrollViewport"));
+    scroll->viewport()->setStyleSheet(QStringLiteral("#DialogScrollViewport { background: transparent; }"));
+    auto *content = new QWidget(scroll);
+    content->setObjectName(QStringLiteral("DialogScrollContent"));
+    content->setStyleSheet(QStringLiteral("#DialogScrollContent { background: transparent; }"));
+    auto *listLayout = new QVBoxLayout(content);
+    listLayout->setContentsMargins(4, 4, 4, 4);
+    listLayout->setSpacing(0);
+    scroll->setWidget(content);
+    dialog.bodyLayout()->addWidget(scroll);
+
+    QList<QPair<qint64, PaperCheckRow *>> checks;
     for (int i = 0; i < files.size(); ++i) {
         const BookFile &f = files.at(i);
         QString title;
@@ -2512,29 +2533,21 @@ void ShelfPage::splitSelectedEpisodes()
         }
         if (title.trimmed().isEmpty())
             title = QStringLiteral("第 %1 集").arg(i + 1);
-        auto *item = new QListWidgetItem(QStringLiteral("%1. %2").arg(i + 1).arg(title), list);
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(Qt::Unchecked);
-        item->setData(Qt::UserRole, f.id);
+        auto *row = new PaperCheckRow(QStringLiteral("%1. %2").arg(i + 1).arg(title), content);
+        listLayout->addWidget(row);
+        checks.append(qMakePair(f.id, row));
     }
-    dl->addWidget(list, 1);
+    listLayout->addStretch(1);
 
-    auto *btnRow = new QHBoxLayout;
-    btnRow->addStretch(1);
-    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
-    auto *okBtn = new QPushButton(QStringLiteral("拆出所选"), &dialog);
-    btnRow->addWidget(cancelBtn);
-    btnRow->addWidget(okBtn);
-    dl->addLayout(btnRow);
-    connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-    connect(okBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
+    auto *okBtn = dialog.addFooter(QStringLiteral("取消"), QStringLiteral("拆出所选"));
+    Q_UNUSED(okBtn)
     if (dialog.exec() != QDialog::Accepted)
         return;
 
     QList<qint64> chosenIds;
-    for (int i = 0; i < list->count(); ++i) {
-        if (list->item(i)->checkState() == Qt::Checked)
-            chosenIds.append(list->item(i)->data(Qt::UserRole).toLongLong());
+    for (const auto &entry : checks) {
+        if (entry.second->isChecked())
+            chosenIds.append(entry.first);
     }
     if (chosenIds.isEmpty()) {
         emit messageRequested(QStringLiteral("还没有勾选要拆出的分集"));
@@ -2705,25 +2718,10 @@ void ShelfPage::removeBookWithConfirm(qint64 bookId)
     if (!book)
         return;
 
-    QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("从书库移除"));
-    box.setIcon(QMessageBox::Question);
-    box.setText(QStringLiteral("要把《%1》从书库移除吗？").arg(book->title));
-    box.setInformativeText(QStringLiteral("书库内保存的副本和封面会一起删除；link 方式引用的原始文件不会被删除。"));
-    QPushButton *removeBtn = box.addButton(QStringLiteral("移除"), QMessageBox::DestructiveRole);
-    QPushButton *cancelBtn = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-    box.setDefaultButton(cancelBtn);
-    box.setStyleSheet(QStringLiteral(R"QSS(
-        QMessageBox { background: #fbfaf6; }
-        QMessageBox QLabel { color: #1c1a15; font-size: 12px; }
-        QMessageBox QPushButton {
-            border: 1px solid #e1dcd0; background: #fbfaf6; color: #1c1a15;
-            border-radius: 6px; padding: 5px 16px; font-size: 12px; min-width: 64px;
-        }
-        QMessageBox QPushButton:hover { background: #f1eee6; }
-    )QSS"));
-    box.exec();
-    if (box.clickedButton() != removeBtn)
+    if (!PaperDialog::confirm(this, QStringLiteral("从书库移除"),
+                              QStringLiteral("要把《%1》从书库移除吗？").arg(book->title),
+                              QStringLiteral("书库内保存的副本和封面会一起删除；link 方式引用的原始文件不会被删除。"),
+                              QStringLiteral("移除"), true))
         return;
 
     const QList<BookFile> files = FileDao(*m_database).listByBook(bookId);

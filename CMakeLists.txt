@@ -97,6 +97,8 @@ qt_add_executable(MojuanReader WIN32
     src/ui/CornerPath.h
     src/ui/Motion.h
     src/ui/Theme.h
+    src/ui/PaperDialog.h
+    src/ui/PaperDialog.cpp
     src/ui/Glyphs.h
     src/ui/FlowLayout.h
     src/ui/FramelessWindow.h
