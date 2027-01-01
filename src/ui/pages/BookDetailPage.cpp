@@ -51,6 +51,7 @@
 #include <QTimer>
 #include <QFutureWatcher>
 #include <QtConcurrent>
+#include <QVector>
 #include <QPixmap>
 #include <QProcess>
 #include <QPushButton>
@@ -213,10 +214,9 @@ BookDetailPage::BookDetailPage(Database *database, AppSettings *settings, QWidge
     viewport()->setObjectName(QStringLiteral("PageViewport"));
     viewport()->setStyleSheet(QStringLiteral("#PageViewport { background: transparent; }"));
 
-    m_previewTimer = new QTimer(this);
-    m_previewTimer->setSingleShot(true);
-    m_previewTimer->setInterval(0);
-    connect(m_previewTimer, &QTimer::timeout, this, &BookDetailPage::stepPreview);
+    // 缩略图与预览解码各用一条低并发后台线程，避免同时抢占所有核心拖慢界面
+    m_episodeThumbPool.setMaxThreadCount(1);
+    m_previewThumbPool.setMaxThreadCount(1);
     m_coverPickTimer = new QTimer(this);
     m_coverPickTimer->setSingleShot(true);
     m_coverPickTimer->setInterval(0);
@@ -313,7 +313,7 @@ void BookDetailPage::buildUi()
     auto *coverFrame = new QFrame(hero);
     coverFrame->setObjectName(QStringLiteral("CoverFrame"));
     auto *coverLay = new QVBoxLayout(coverFrame);
-    coverLay->setContentsMargins(10, 10, 10, 10);
+    coverLay->setContentsMargins(0, 0, 0, 0);
     coverLay->setSpacing(0);
     m_cover = new CoverPlaceholder(QString(), coverFrame);
     m_cover->setFixedSize(236, 332);
@@ -951,6 +951,14 @@ void BookDetailPage::buildUi()
     m_previewLayout = new FlowLayout(m_previewHost, 12, 12);
     m_previewLayout->setContentsMargins(0, 0, 0, 0);
     pv->addWidget(m_previewHost);
+    m_previewMoreBtn = new QPushButton(m_previewCard);
+    m_previewMoreBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_previewMoreBtn->setCursor(Qt::PointingHandCursor);
+    m_previewMoreBtn->setFocusPolicy(Qt::NoFocus);
+    m_previewMoreBtn->setFixedHeight(30);
+    m_previewMoreBtn->hide();
+    connect(m_previewMoreBtn, &QPushButton::clicked, this, &BookDetailPage::showAllPreviewPages);
+    pv->addWidget(m_previewMoreBtn, 0, Qt::AlignHCenter);
     m_previewCard->hide();
     root->addWidget(m_previewCard);
 
@@ -2331,19 +2339,22 @@ void BookDetailPage::removeCover(qint64 coverId)
 
 // ---------------- 全本缩略图预览 ----------------
 
+static constexpr int kPreviewInitialPages = 5;
+
 void BookDetailPage::clearPreview()
 {
     clearCoverPicker();
-    if (m_previewTimer)
-        m_previewTimer->stop();
+    ++m_previewGeneration;   // 让尚未结束的后台缩略图结果作废
     if (m_previewDoc) {
         delete m_previewDoc;
         m_previewDoc = nullptr;
     }
     if (m_previewLayout)
         clearLayoutItems(m_previewLayout);
-    m_previewNext = 0;
+    m_previewShown = 0;
     m_previewTotal = 0;
+    if (m_previewMoreBtn)
+        m_previewMoreBtn->hide();
 }
 
 void BookDetailPage::refreshPreview()
@@ -2355,14 +2366,14 @@ void BookDetailPage::refreshPreview()
         m_previewCard->hide();
         return;
     }
-    const BookFile *readable = nullptr;
+    bool hasReadable = false;
     for (const BookFile &file : m_files) {
         if (ImportService::sourceExists(file)) {
-            readable = &file;
+            hasReadable = true;
             break;
         }
     }
-    if (!readable) {
+    if (!hasReadable) {
         m_previewCard->hide();
         return;
     }
@@ -2376,62 +2387,123 @@ void BookDetailPage::refreshPreview()
     }
     m_previewDoc = doc;
     m_previewTotal = doc->pageCount();
-    m_previewNext = 0;
-    m_previewSummary->setText(m_files.size() > 1
-            ? QStringLiteral("共 %1 集 · %2 页 · 按分集顺序排列，点击任意一页直接开始阅读").arg(m_files.size()).arg(m_previewTotal)
-            : QStringLiteral("共 %1 页 · 缩略图铺满宽度并按页序排列，点击任意一页直接开始阅读").arg(m_previewTotal));
+    m_previewShown = 0;
+    const QString bookPart = m_files.size() > 1
+            ? QStringLiteral("共 %1 集 · %2 页").arg(m_files.size()).arg(m_previewTotal)
+            : QStringLiteral("共 %1 页").arg(m_previewTotal);
+    if (m_previewTotal > kPreviewInitialPages) {
+        m_previewSummary->setText(QStringLiteral("%1 · 默认只展示前 %2 页，其余页面点下方按钮后再加载")
+                                      .arg(bookPart).arg(kPreviewInitialPages));
+        m_previewMoreBtn->setText(QStringLiteral("显示其余 %1 页").arg(m_previewTotal - kPreviewInitialPages));
+        m_previewMoreBtn->show();
+    } else {
+        m_previewSummary->setText(QStringLiteral("%1 · 点击任意一页直接开始阅读").arg(bookPart));
+        m_previewMoreBtn->hide();
+    }
     m_previewCard->show();
-    stepPreview();   // 先立刻出第 1 页，其余页由 0ms 定时器逐页补齐，避免大书卡住界面
-    if (m_previewNext < m_previewTotal)
-        m_previewTimer->start();
+    loadPreviewPages(0, qMin(m_previewTotal, kPreviewInitialPages));
 }
 
-void BookDetailPage::stepPreview()
+void BookDetailPage::loadPreviewPages(int from, int toExclusive)
 {
-    if (!m_previewDoc || !m_previewLayout || !m_previewHost)
+    if (!m_previewDoc || !m_previewHost || !m_previewLayout)
         return;
-    if (m_previewNext >= m_previewTotal) {
-        m_previewTimer->stop();
+    const int begin = qBound(0, from, m_previewTotal);
+    const int end = qBound(begin, toExclusive, m_previewTotal);
+    if (begin >= end)
         return;
+
+    QVector<QPointer<QLabel>> thumbGuards;
+    thumbGuards.reserve(end - begin);
+    for (int index = begin; index < end; ++index) {
+        auto *tile = new QFrame(m_previewHost);
+        tile->setObjectName(QStringLiteral("PreviewTile"));
+        tile->setProperty("previewPage", index + 1);
+        tile->setAttribute(Qt::WA_Hover, true);
+        tile->setCursor(Qt::PointingHandCursor);
+        tile->setFixedWidth(142);
+        tile->setToolTip(QStringLiteral("第 %1 页 · 点击开始阅读").arg(index + 1));
+        tile->installEventFilter(this);
+        auto *tl = new QVBoxLayout(tile);
+        tl->setContentsMargins(6, 6, 6, 6);
+        tl->setSpacing(5);
+
+        auto *thumb = new QLabel(tile);
+        thumb->setObjectName(QStringLiteral("PreviewThumb"));
+        thumb->setFixedSize(128, 172);
+        thumb->setAlignment(Qt::AlignCenter);
+        thumb->setText(QStringLiteral("加载中…"));
+        thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        tl->addWidget(thumb);
+        thumbGuards.append(thumb);
+
+        auto *pageLabel = makeLabel(QStringLiteral("第 %1 页").arg(index + 1),
+                                    QStringLiteral("PreviewPage"), tile);
+        pageLabel->setAlignment(Qt::AlignCenter);
+        pageLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        tl->addWidget(pageLabel);
+
+        m_previewLayout->addWidget(tile);
     }
-    const int index = m_previewNext++;
-    QString error;
-    const QImage img = m_previewDoc->image(index, &error);
-
-    auto *tile = new QFrame(m_previewHost);
-    tile->setObjectName(QStringLiteral("PreviewTile"));
-    tile->setProperty("previewPage", index + 1);
-    tile->setAttribute(Qt::WA_Hover, true);
-    tile->setCursor(Qt::PointingHandCursor);
-    tile->setFixedWidth(142);
-    tile->setToolTip(QStringLiteral("第 %1 页 · 点击开始阅读").arg(index + 1));
-    tile->installEventFilter(this);
-    auto *tl = new QVBoxLayout(tile);
-    tl->setContentsMargins(6, 6, 6, 6);
-    tl->setSpacing(5);
-
-    auto *thumb = new QLabel(tile);
-    thumb->setObjectName(QStringLiteral("PreviewThumb"));
-    thumb->setFixedSize(128, 172);
-    thumb->setAlignment(Qt::AlignCenter);
-    thumb->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    const QPixmap pm = scaledCoverPixmap(img, 128, 172);
-    if (pm.isNull())
-        thumb->setText(QStringLiteral("无法读取"));
-    else
-        thumb->setPixmap(pm);
-    tl->addWidget(thumb);
-
-    auto *pageLabel = makeLabel(QStringLiteral("第 %1 页").arg(index + 1),
-                                QStringLiteral("PreviewPage"), tile);
-    pageLabel->setAlignment(Qt::AlignCenter);
-    pageLabel->setAttribute(Qt::WA_TransparentForMouseEvents, true);
-    tl->addWidget(pageLabel);
-
-    m_previewLayout->addWidget(tile);
     m_previewHost->updateGeometry();
-    if (m_previewNext < m_previewTotal)
-        m_previewTimer->start();
+    m_previewShown = qMax(m_previewShown, end);
+
+    // 后台单线程打开一次并解码这一批页面，只把 128×172 缩略图传回界面，主线程不碰压缩包
+    const QList<BookFile> files = m_files;
+    const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
+    const quint64 generation = m_previewGeneration;
+    auto *watcher = new QFutureWatcher<QVector<QImage>>(this);
+    connect(watcher, &QFutureWatcher<QVector<QImage>>::finished, this,
+            [this, watcher, thumbGuards, generation] {
+        const QVector<QImage> images = watcher->result();
+        watcher->deleteLater();
+        if (generation != m_previewGeneration)
+            return;
+        for (int i = 0; i < thumbGuards.size(); ++i) {
+            QLabel *label = thumbGuards.at(i);
+            if (!label)
+                continue;
+            const QImage img = i < images.size() ? images.at(i) : QImage();
+            if (img.isNull()) {
+                label->setText(QStringLiteral("无法读取"));
+            } else {
+                label->setText(QString());
+                label->setPixmap(QPixmap::fromImage(img));
+            }
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(&m_previewThumbPool, [files, zipEncoding, begin, end]() -> QVector<QImage> {
+        QVector<QImage> result;
+        ComicSeries series;
+        QString error;
+        if (!series.open(files, zipEncoding, &error))
+            return result;
+        result.reserve(end - begin);
+        for (int page = begin; page < end; ++page) {
+            const QImage raw = series.image(page, &error);
+            if (raw.isNull()) {
+                result.append(QImage());
+                continue;
+            }
+            const QImage scaled = raw.scaled(128, 172, Qt::KeepAspectRatioByExpanding,
+                                             Qt::SmoothTransformation);
+            const int x = qMax(0, (scaled.width() - 128) / 2);
+            const int y = qMax(0, (scaled.height() - 172) / 2);
+            result.append(scaled.copy(x, y, 128, 172));
+        }
+        return result;
+    }));
+}
+
+void BookDetailPage::showAllPreviewPages()
+{
+    if (!m_previewDoc || !m_previewMoreBtn)
+        return;
+    m_previewMoreBtn->hide();
+    m_previewSummary->setText(m_files.size() > 1
+            ? QStringLiteral("共 %1 集 · %2 页 · 点击任意一页直接开始阅读").arg(m_files.size()).arg(m_previewTotal)
+            : QStringLiteral("共 %1 页 · 点击任意一页直接开始阅读").arg(m_previewTotal));
+    loadPreviewPages(m_previewShown, m_previewTotal);
 }
 
 void BookDetailPage::setFavoriteLevel(int level)
@@ -2694,7 +2766,7 @@ void BookDetailPage::refreshEpisodePanel()
             if (guard)
                 applyPixmapToLabel(guard.data(), px, size);
         });
-        watcher->setFuture(QtConcurrent::run([file, thumbZipEncoding]() -> QImage {
+        watcher->setFuture(QtConcurrent::run(&m_episodeThumbPool, [file, thumbZipEncoding]() -> QImage {
             ComicDocument doc;
             QString err;
             if (doc.open(file, thumbZipEncoding, &err) && doc.pageCount() > 0)

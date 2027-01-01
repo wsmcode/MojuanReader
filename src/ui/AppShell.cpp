@@ -435,9 +435,9 @@ QLabel#TagMessage {
 }
 
 QFrame#CoverFrame {
-    background: #f5f2ea;
-    border: 1px solid #e6e1d6;
-    border-radius: 8px;
+    background: transparent;
+    border: none;
+    border-radius: 0;
 }
 
 QLineEdit#Field, QPlainTextEdit#DescEdit {

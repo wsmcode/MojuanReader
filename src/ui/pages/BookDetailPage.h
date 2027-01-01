@@ -8,6 +8,7 @@
 #include <QScrollArea>
 #include <QString>
 #include <QStringList>
+#include <QThreadPool>
 
 #include <optional>
 
@@ -103,10 +104,11 @@ private:
     void importEpisodeFile();
     void importEpisodeFolder();
     void detachEpisode(qint64 fileId);
-    // 预览区：单本漫画全本缩略图（定时器逐页加载，防止大书卡界面）
+    // 预览区：单本漫画全本缩略图（默认只加载前 5 页，其余页由用户点击后再后台加载）
     void refreshPreview();
     void clearPreview();
-    void stepPreview();
+    void loadPreviewPages(int from, int toExclusive);
+    void showAllPreviewPages();
     void autofillMetadataFromFilename();   // 按原始文件名补全标题 / 作者 / 出版年份（只补空字段）
     void useRawFilename();                 // 编辑态：把标题输入框换成完整原始文件名，供手动改回
     QString rawFilenameStem() const;       // 当前书文件记录的原始文件名（不带扩展名）
@@ -211,10 +213,13 @@ private:
     QLabel *m_previewSummary = nullptr;
     QWidget *m_previewHost = nullptr;
     QLayout *m_previewLayout = nullptr;
-    QTimer *m_previewTimer = nullptr;
+    QPushButton *m_previewMoreBtn = nullptr;
     ComicSeries *m_previewDoc = nullptr;
-    int m_previewNext = 0;
     int m_previewTotal = 0;
+    int m_previewShown = 0;
+    quint64 m_previewGeneration = 0;
+    QThreadPool m_episodeThumbPool;
+    QThreadPool m_previewThumbPool;
 
     // 文件信息区
     QLabel *m_infoType = nullptr;
