@@ -29,6 +29,7 @@
 #include <QDialog>
 #include <QListWidget>
 #include <QMenu>
+#include <QResizeEvent>
 #include "../L10n.h"
 namespace {
 
@@ -242,8 +243,6 @@ QString entryMetaText(const ShelfPage::ShelfEntry &entry)
     }
     if (book.favoriteLevel > 0)
         parts << QStringLiteral("★ %1").arg(book.favoriteLevel);
-    if (!entry.collectionLabel.isEmpty())
-        parts.prepend(L10n::ui(QStringLiteral("分组 · %1")).arg(entry.collectionLabel));
     return parts.join(QStringLiteral(" · "));
 }
 
@@ -261,6 +260,64 @@ public:
         setAttribute(Qt::WA_TranslucentBackground, true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
+};
+
+/** 分组堆叠封面：一本书占一个卡片位置，同组多本书叠在一起，右上角显示「N 本」 */
+class GroupCoverTile : public CoverTile
+{
+public:
+    GroupCoverTile(const QList<ShelfPage::ShelfEntry> &members, QWidget *parent = nullptr)
+        : CoverTile(parent)
+    {
+        const int layers = qMin(3, members.size());
+        // 从后往前创建：m_layers[0] 最底层、m_layers.last() 最前面（第一本的封面）
+        for (int i = layers - 1; i >= 0; --i) {
+            const Book &book = members.at(i).summary.book;
+            auto *cover = new CoverPlaceholder(book.title, this);
+            if (!book.coverPath.isEmpty()) {
+                const QPixmap pixmap = CoverCache::load(book.coverPath);
+                if (!pixmap.isNull())
+                    cover->setCoverPixmap(pixmap);
+            }
+            makeMouseTransparent(cover);
+            m_layers.append(cover);
+        }
+        m_badge = new QLabel(L10n::ui(QStringLiteral("%1 本")).arg(members.size()), this);
+        Theme::setStyle(m_badge, QStringLiteral(
+            "background: #9a5f2f; color: #fbfaf6; border-radius: 9px;"
+            "padding: 1px 8px; font-size: 11px; font-weight: 700;"));
+        m_badge->setAlignment(Qt::AlignCenter);
+        m_badge->adjustSize();
+        makeMouseTransparent(m_badge);
+        m_badge->raise();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        CoverTile::resizeEvent(event);
+        const int layers = m_layers.size();
+        if (layers <= 0)
+            return;
+        const int step = layers >= 3 ? 7 : 9;
+        const int off = (layers - 1) * step;
+        const int w = qMax(1, width() - off);
+        const int h = qMax(1, height() - off);
+        for (int j = 0; j < layers; ++j) {
+            const int shift = (layers - 1 - j) * step;
+            m_layers.at(j)->setGeometry(shift, shift, w, h);
+            m_layers.at(j)->raise();
+        }
+        if (m_badge) {
+            m_badge->adjustSize();
+            m_badge->move(width() - m_badge->width() - 6, 7);
+            m_badge->raise();
+        }
+    }
+
+private:
+    QList<CoverPlaceholder *> m_layers;
+    QLabel *m_badge = nullptr;
 };
 
 /** 封面角标 / 底部细进度条（网格视图用）：叠在封面同格里，不改原封面控件 */
@@ -890,6 +947,25 @@ void ShelfPage::toggleBatchSelection(qint64 bookId)
 {
     if (!m_batchMode)
         return;
+    if (bookId < 0) {
+        // 分组堆叠卡：一次勾选 / 取消组内全部书
+        if (!m_database || !m_database->isOpen())
+            return;
+        const QList<qint64> ids = OrganizationDao(*m_database).booksInCollection(-bookId);
+        bool allSelected = !ids.isEmpty();
+        for (qint64 id : ids)
+            if (!m_batchSelected.contains(id))
+                allSelected = false;
+        for (qint64 id : ids) {
+            if (allSelected)
+                m_batchSelected.remove(id);
+            else
+                m_batchSelected.insert(id);
+        }
+        refreshBatchBar();
+        refreshCardsBatchState();
+        return;
+    }
     if (m_batchSelected.contains(bookId))
         m_batchSelected.remove(bookId);
     else
@@ -949,7 +1025,17 @@ void ShelfPage::refreshCardsBatchState()
     const QList<BookCard *> cards = m_cardsHost->findChildren<BookCard *>();
     for (BookCard *card : cards) {
         card->setCheckable(m_batchMode);
-        card->setChecked(m_batchMode && m_batchSelected.contains(card->bookId()));
+        bool checked = false;
+        if (m_batchMode && card->bookId() < 0 && m_database && m_database->isOpen()) {
+            const QList<qint64> ids = OrganizationDao(*m_database).booksInCollection(-card->bookId());
+            checked = !ids.isEmpty();
+            for (qint64 id : ids)
+                if (!m_batchSelected.contains(id))
+                    checked = false;
+        } else if (m_batchMode) {
+            checked = m_batchSelected.contains(card->bookId());
+        }
+        card->setChecked(checked);
     }
 }
 
@@ -1453,46 +1539,7 @@ void ShelfPage::refreshSidebar()
         }
     }
 
-    // ---- 2.8 分组（书架分组，可嵌套；点击只看该组，默认视图同组书排在一起） ----
-    auto colSec = makeSection(m_sidebarExpanded);
-    addHeader(colSec.first, colSec.second, L10n::ui(QStringLiteral("分组")), L10n::ui(QStringLiteral("新建顶层分组")), [this] {
-        createCollectionPrompt(0);
-    });
-    if (dbOpen) {
-        OrganizationDao org(*m_database);
-        const QList<Collection> collections = org.listCollections();
-        if (collections.isEmpty()) {
-            auto *hint = new QLabel(L10n::ui(QStringLiteral("还没有分组，点右上角 ＋ 新建")), colSec.first);
-            hint->setWordWrap(true);
-            Theme::setStyle(hint, QStringLiteral(
-                "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
-            colSec.second->addWidget(hint);
-        } else {
-            std::function<void(qint64, int)> addCollectionTree = [&](qint64 parentId, int depth) {
-                for (const Collection &c : collections) {
-                    if (c.parentId != parentId)
-                        continue;
-                    const int count = org.booksInCollection(c.id).size();
-                    QPushButton *btn = makeItem(colSec.first,
-                                                QString(depth * 2, QChar(0x3000)) + c.name
-                                                    + QStringLiteral("（%1）").arg(count),
-                                                m_collectionFilter == c.id,
-                                                L10n::ui(QStringLiteral("左键只看该分组；右键新建子分组、改名、移动或删除")));
-                    btn->setContextMenuPolicy(Qt::CustomContextMenu);
-                    connect(btn, &QPushButton::clicked, this, [this, id = c.id] {
-                        setCollectionFilterInternal(m_collectionFilter == id ? 0 : id);
-                    });
-                    connect(btn, &QWidget::customContextMenuRequested, this, [this, id = c.id, btn](const QPoint &pos) {
-                        showCollectionSidebarMenu(id, btn->mapToGlobal(pos));
-                    });
-                    colSec.second->addWidget(btn);
-                    addCollectionTree(c.id, depth + 1);
-                }
-            };
-            addCollectionTree(0, 0);
-        }
-    }
-
+    // 分组不放进侧栏：书架默认视图里同组多本书直接合并成一张堆叠卡片
     // ---- 3. 收藏夹 ----
     auto favSec = makeSection(m_sidebarExpanded);
     addHeader(favSec.first, favSec.second, L10n::ui(QStringLiteral("收藏夹")), L10n::ui(QStringLiteral("新建顶层收藏夹")), [this] {
@@ -1678,8 +1725,6 @@ void ShelfPage::refreshSidebar()
     m_sidebarContentLayout->addWidget(makeHLine());
     m_sidebarContentLayout->addWidget(dynSec.first);
     m_sidebarContentLayout->addWidget(makeHLine());
-    m_sidebarContentLayout->addWidget(colSec.first);
-    m_sidebarContentLayout->addWidget(makeHLine());
     m_sidebarContentLayout->addWidget(favSec.first);
     m_sidebarContentLayout->addWidget(makeHLine());
     m_sidebarContentLayout->addWidget(catSec.first);
@@ -1702,8 +1747,15 @@ bool ShelfPage::addCurrentToReadingList()
     }
     qint64 bookId = 0;
     if (auto *focused = qobject_cast<BookCard *>(QApplication::focusWidget())) {
-        if (findEntry(focused->bookId()))
+        if (focused->bookId() < 0) {
+            if (m_database && m_database->isOpen()) {
+                const QList<qint64> ids = OrganizationDao(*m_database).booksInCollection(-focused->bookId());
+                if (!ids.isEmpty())
+                    bookId = ids.first();
+            }
+        } else if (findEntry(focused->bookId())) {
             bookId = focused->bookId();
+        }
     }
     if (bookId <= 0)
         bookId = m_entries.first().summary.book.id;
@@ -1745,30 +1797,7 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
     query.collectionId = m_collectionFilter;
     query.favoriteOnly = m_favoriteOnly;
     query.minFavoriteLevel = m_minFavoriteLevel;
-    // 分组：默认视图下把同一分组的书排在一起并带分组标记；进入某个分组视图时显示分组名
-    QHash<qint64, qint64> bookGroupId;
-    QHash<qint64, QString> groupNames;
-    QString filterGroupName;
-    if (m_collectionFilter > 0) {
-        QSqlQuery gq(m_database->db());
-        gq.prepare(QStringLiteral("SELECT name FROM collections WHERE id = ?"));
-        gq.addBindValue(m_collectionFilter);
-        if (gq.exec() && gq.next())
-            filterGroupName = gq.value(0).toString();
-    } else {
-        QSqlQuery gq(m_database->db());
-        if (gq.exec(QStringLiteral(
-                "SELECT cb.book_id, c.id, c.name FROM collection_books cb "
-                "JOIN collections c ON c.id = cb.collection_id ORDER BY c.id ASC, cb.rowid ASC"))) {
-            while (gq.next()) {
-                const qint64 bookId = gq.value(0).toLongLong();
-                if (!bookGroupId.contains(bookId)) {
-                    bookGroupId.insert(bookId, gq.value(1).toLongLong());
-                    groupNames.insert(gq.value(1).toLongLong(), gq.value(2).toString());
-                }
-            }
-        }
-    }
+    // 进入某个分组卡片后显示组内书籍（由 query.collectionId 过滤），默认视图则由 buildItems 合成堆叠卡片
     const QList<BookSummary> list = BookDao(*m_database).list(query, error);
     if (error && !error->isEmpty())
         return entries;
@@ -1778,7 +1807,6 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
     for (const BookSummary &summary : list) {
         ShelfEntry e;
         e.summary = summary;
-        e.collectionLabel = m_collectionFilter > 0 ? filterGroupName : QString();
         const QList<Chapter> chapters = chapterDao.listByBook(summary.book.id);
         if (!chapters.isEmpty())
             e.pageCount = chapters.first().wordCount;
@@ -1790,32 +1818,69 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
         }
         entries.append(e);
     }
-    if (m_collectionFilter == 0 && !bookGroupId.isEmpty()) {
-        // 把同组书聚到该组第一本出现的位置，保持组间原有排序；无组书保持原位
-        QHash<qint64, QList<ShelfEntry>> byGroup;
-        for (ShelfEntry &e : entries) {
-            const qint64 gid = bookGroupId.value(e.summary.book.id, 0);
-            if (gid > 0) {
-                e.collectionLabel = groupNames.value(gid);
-                byGroup[gid].append(e);
+    return entries;
+}
+
+QList<ShelfPage::ShelfItem> ShelfPage::buildItems(const QList<ShelfEntry> &entries) const
+{
+    QList<ShelfItem> items;
+    if (m_collectionFilter > 0 || entries.isEmpty()) {
+        for (const ShelfEntry &e : entries) {
+            ShelfItem it;
+            it.members.append(e);
+            items.append(it);
+        }
+        return items;
+    }
+    // 默认视图：每本书取所属的第一个分组；同一分组 ≥2 本时合并为一个堆叠卡片，位置在该组第一本书出现处
+    QHash<qint64, qint64> bookGroup;
+    QHash<qint64, QString> groupNames;
+    if (m_database && m_database->isOpen()) {
+        QSqlQuery gq(m_database->db());
+        if (gq.exec(QStringLiteral(
+                "SELECT cb.book_id, c.id, c.name FROM collection_books cb "
+                "JOIN collections c ON c.id = cb.collection_id ORDER BY c.id ASC, cb.rowid ASC"))) {
+            while (gq.next()) {
+                const qint64 bookId = gq.value(0).toLongLong();
+                if (!bookGroup.contains(bookId)) {
+                    const qint64 gid = gq.value(1).toLongLong();
+                    bookGroup.insert(bookId, gid);
+                    groupNames.insert(gid, gq.value(2).toString());
+                }
             }
         }
-        QList<ShelfEntry> arranged;
-        QSet<qint64> emitted;
-        for (const ShelfEntry &e : entries) {
-            const qint64 gid = bookGroupId.value(e.summary.book.id, 0);
-            if (gid <= 0) {
-                arranged.append(e);
-                continue;
-            }
+    }
+    QHash<qint64, int> groupCounts;
+    for (const ShelfEntry &e : entries) {
+        const qint64 gid = bookGroup.value(e.summary.book.id, 0);
+        if (gid > 0)
+            ++groupCounts[gid];
+    }
+    QHash<qint64, QList<ShelfEntry>> grouped;
+    for (const ShelfEntry &e : entries) {
+        const qint64 gid = bookGroup.value(e.summary.book.id, 0);
+        if (gid > 0 && groupCounts.value(gid) > 1)
+            grouped[gid].append(e);
+    }
+    QSet<qint64> emitted;
+    for (const ShelfEntry &e : entries) {
+        const qint64 gid = bookGroup.value(e.summary.book.id, 0);
+        if (gid > 0 && groupCounts.value(gid) > 1) {
             if (emitted.contains(gid))
                 continue;
             emitted.insert(gid);
-            arranged.append(byGroup.value(gid));
+            ShelfItem it;
+            it.groupId = gid;
+            it.groupName = groupNames.value(gid);
+            it.members = grouped.value(gid);
+            items.append(it);
+        } else {
+            ShelfItem it;
+            it.members.append(e);
+            items.append(it);
         }
-        entries = arranged;
     }
-    return entries;
+    return items;
 }
 
 QWidget *ShelfPage::makeCover(const ShelfEntry &entry, QWidget *parent, const QSize &size) const
@@ -1848,6 +1913,7 @@ void ShelfPage::reload()
         delete item;
     }
     m_entries.clear();
+    m_items.clear();
     m_batchSelected.clear();
     refreshBatchBar();
 
@@ -1894,14 +1960,18 @@ void ShelfPage::reload()
         return;
     }
 
-    if (m_entries.isEmpty()) {
+    m_items = buildItems(m_entries);
+    if (m_collectionFilter > 0)
+        m_cardsLayout->addWidget(buildGroupHeader(m_collectionFilter, m_cardsHost));
+
+    if (m_items.isEmpty()) {
         m_cardsLayout->addWidget(buildEmptyState(total, false, QString(), m_cardsHost));
         emit contentChanged();
         return;
     }
 
-    QWidget *cards = m_viewMode == ViewMode::Grid ? buildGrid(m_entries, m_cardsHost)
-                                                  : buildList(m_entries, m_cardsHost);
+    QWidget *cards = m_viewMode == ViewMode::Grid ? buildGrid(m_items, m_cardsHost)
+                                                  : buildList(m_items, m_cardsHost);
     m_cardsLayout->addWidget(cards);
     m_cardsLayout->activate();
     QTimer::singleShot(0, this, [this] { updateCoverHeights(); });
@@ -2005,7 +2075,56 @@ void ShelfPage::showEvent(QShowEvent *event)
     });
 }
 
-QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
+QWidget *ShelfPage::buildGroupHeader(qint64 groupId, QWidget *parent)
+{
+    auto *host = new QWidget(parent);
+    host->setObjectName(QStringLiteral("PageCanvas"));
+    auto *row = new QHBoxLayout(host);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(10);
+
+    auto *back = new QPushButton(L10n::ui(QStringLiteral("← 返回书架")), host);
+    back->setObjectName(QStringLiteral("GhostBtn"));
+    back->setCursor(Qt::PointingHandCursor);
+    back->setFixedHeight(30);
+    connect(back, &QPushButton::clicked, this, [this] { setCollectionFilterInternal(0); });
+    row->addWidget(back);
+
+    QString name;
+    int count = 0;
+    if (m_database && m_database->isOpen()) {
+        OrganizationDao org(*m_database);
+        const std::optional<Collection> found = org.findCollection(groupId);
+        if (found)
+            name = found->name;
+        count = org.booksInCollection(groupId).size();
+    }
+    auto *title = new QLabel(name.isEmpty() ? L10n::ui(QStringLiteral("分组")) : name, host);
+    title->setObjectName(QStringLiteral("CardTitle"));
+    row->addSpacing(4);
+    row->addWidget(title);
+    auto *meta = new QLabel(L10n::ui(QStringLiteral("分组 · %1 本")).arg(count), host);
+    meta->setObjectName(QStringLiteral("CardMeta"));
+    row->addWidget(meta);
+    row->addStretch(1);
+
+    auto *renameBtn = new QPushButton(L10n::ui(QStringLiteral("重命名…")), host);
+    renameBtn->setObjectName(QStringLiteral("GhostBtn"));
+    renameBtn->setCursor(Qt::PointingHandCursor);
+    renameBtn->setFixedHeight(30);
+    connect(renameBtn, &QPushButton::clicked, this, [this, groupId] { editCollectionName(groupId); });
+    row->addWidget(renameBtn);
+
+    auto *dissolveBtn = new QPushButton(L10n::ui(QStringLiteral("解散分组…")), host);
+    dissolveBtn->setObjectName(QStringLiteral("GhostBtn"));
+    dissolveBtn->setCursor(Qt::PointingHandCursor);
+    dissolveBtn->setFixedHeight(30);
+    connect(dissolveBtn, &QPushButton::clicked, this, [this, groupId] { deleteCollectionWithConfirm(groupId); });
+    row->addWidget(dissolveBtn);
+    return host;
+}
+
+QWidget *ShelfPage::buildGrid(const QList<ShelfItem> &items, QWidget *parent)
 {
     auto *host = new QWidget(parent);
     host->setObjectName(QStringLiteral("PageCanvas"));
@@ -2018,8 +2137,63 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
     for (int c = 0; c < cols; ++c)
         grid->setColumnStretch(c, 1);
 
-    for (int i = 0; i < entries.size(); ++i) {
-        const ShelfEntry &entry = entries.at(i);
+    for (int i = 0; i < items.size(); ++i) {
+        const ShelfItem &item = items.at(i);
+        if (item.isGroup()) {
+            QStringList memberTitles;
+            for (const ShelfEntry &m : item.members)
+                memberTitles << m.summary.book.title;
+            const QString groupTitle = item.groupName.isEmpty()
+                    ? memberTitles.value(0) : item.groupName;
+            auto *card = new BookCard(-item.groupId, host);
+            card->setAccessibleName(L10n::ui(QStringLiteral("打开分组：%1")).arg(groupTitle));
+            auto *cl = new QVBoxLayout(card);
+            cl->setContentsMargins(6, 6, 6, 8);
+            cl->setSpacing(8);
+            cl->addWidget(new GroupCoverTile(item.members, card));
+
+            auto *titleRow = new QHBoxLayout;
+            titleRow->setSpacing(6);
+            auto *title = new ElidedLabel(groupTitle, card);
+            title->setObjectName(QStringLiteral("ShelfTitle"));
+            title->setToolTip(groupTitle + QStringLiteral("\n") + memberTitles.join(QStringLiteral("\n")));
+            makeMouseTransparent(title);
+            titleRow->addWidget(title, 1);
+            const Book &firstBook = item.members.first().summary.book;
+            auto *badge = new QLabel(typeText(firstBook.type), card);
+            badge->setObjectName(firstBook.type == BookType::Novel ? QStringLiteral("TypeBadge")
+                                                                   : QStringLiteral("TypeBadgeMuted"));
+            badge->setAlignment(Qt::AlignCenter);
+            badge->setFixedHeight(20);
+            badge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            makeMouseTransparent(badge);
+            titleRow->addWidget(badge, 0, Qt::AlignVCenter);
+            cl->addLayout(titleRow);
+
+            const QString metaText = L10n::ui(QStringLiteral("%1 本 · %2"))
+                    .arg(item.members.size()).arg(memberTitles.join(QStringLiteral(" / ")));
+            auto *meta = new ElidedLabel(metaText, card);
+            meta->setObjectName(QStringLiteral("CardMeta"));
+            meta->setToolTip(memberTitles.join(QStringLiteral("\n")));
+            meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            makeMouseTransparent(meta);
+            cl->addWidget(meta);
+
+            connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
+            connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
+            connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+            if (m_batchMode) {
+                card->setCheckable(true);
+                bool allSelected = !item.members.isEmpty();
+                for (const ShelfEntry &m : item.members)
+                    if (!m_batchSelected.contains(m.summary.book.id))
+                        allSelected = false;
+                card->setChecked(allSelected);
+            }
+            grid->addWidget(card, i / cols, i % cols);
+            continue;
+        }
+        const ShelfEntry &entry = item.members.first();
         const Book &book = entry.summary.book;
 
         auto *card = new BookCard(book.id, host);
@@ -2081,7 +2255,7 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfEntry> &entries, QWidget *parent)
     return host;
 }
 
-QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
+QWidget *ShelfPage::buildList(const QList<ShelfItem> &items, QWidget *parent)
 {
     auto *host = new QWidget(parent);
     host->setObjectName(QStringLiteral("PageCanvas"));
@@ -2090,7 +2264,57 @@ QWidget *ShelfPage::buildList(const QList<ShelfEntry> &entries, QWidget *parent)
     list->setContentsMargins(0, 0, 0, 0);
     list->setSpacing(8);
 
-    for (const ShelfEntry &entry : entries) {
+    for (const ShelfItem &item : items) {
+        if (item.isGroup()) {
+            QStringList memberTitles;
+            for (const ShelfEntry &m : item.members)
+                memberTitles << m.summary.book.title;
+            const QString groupTitle = item.groupName.isEmpty()
+                    ? memberTitles.value(0) : item.groupName;
+            auto *card = new BookCard(-item.groupId, host);
+            card->setAccessibleName(L10n::ui(QStringLiteral("打开分组：%1")).arg(groupTitle));
+            card->setFixedHeight(104);
+            auto *row = new QHBoxLayout(card);
+            row->setContentsMargins(12, 8, 16, 8);
+            row->setSpacing(14);
+            auto *gc = new GroupCoverTile(item.members, card);
+            gc->setFixedSize(QSize(58, qRound(58 * kCoverHeightRatio)));
+            row->addWidget(gc, 0, Qt::AlignVCenter);
+
+            auto *col = new QVBoxLayout;
+            col->setSpacing(6);
+            col->addStretch(1);
+            auto *title = new ElidedLabel(groupTitle, card);
+            title->setObjectName(QStringLiteral("CardTitle"));
+            title->setToolTip(groupTitle + QStringLiteral("\n") + memberTitles.join(QStringLiteral("\n")));
+            makeMouseTransparent(title);
+            col->addWidget(title);
+            const QString metaText = L10n::ui(QStringLiteral("%1 本 · %2"))
+                    .arg(item.members.size()).arg(memberTitles.join(QStringLiteral(" / ")));
+            auto *meta = new ElidedLabel(metaText, card);
+            meta->setObjectName(QStringLiteral("CardMeta"));
+            meta->setToolTip(memberTitles.join(QStringLiteral("\n")));
+            meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            makeMouseTransparent(meta);
+            col->addWidget(meta);
+            col->addStretch(1);
+            row->addLayout(col, 1);
+
+            connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
+            connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
+            connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+            if (m_batchMode) {
+                card->setCheckable(true);
+                bool allSelected = !item.members.isEmpty();
+                for (const ShelfEntry &m : item.members)
+                    if (!m_batchSelected.contains(m.summary.book.id))
+                        allSelected = false;
+                card->setChecked(allSelected);
+            }
+            list->addWidget(card);
+            continue;
+        }
+        const ShelfEntry &entry = item.members.first();
         const Book &book = entry.summary.book;
 
         auto *card = new BookCard(book.id, host);
@@ -2220,12 +2444,21 @@ void ShelfPage::reloadKeepingScroll()
 
 void ShelfPage::openInfo(qint64 bookId)
 {
+    // 分组堆叠卡：点击进入分组视图；普通卡片开启简介页
+    if (bookId < 0) {
+        setCollectionFilterInternal(-bookId);
+        return;
+    }
     // 第 9 步起简介由 AppShell 切到 BookDetailPage“当前页”；ShelfPage 只负责发请求
     emit bookOpenRequested(bookId);
 }
 
 void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
 {
+    if (bookId < 0) {
+        showGroupCardMenu(-bookId, globalPos);
+        return;
+    }
     const ShelfEntry *entry = findEntry(bookId);
     if (!entry || !m_database || !m_database->isOpen())
         return;
@@ -2889,29 +3122,6 @@ void ShelfPage::addSelectedToCategory()
     reloadKeepingScroll();
 }
 
-void ShelfPage::createCollectionPrompt(qint64 parentId)
-{
-    if (!m_database || !m_database->isOpen())
-        return;
-    bool ok = false;
-    const QString name = promptText(this, L10n::ui(QStringLiteral("新建分组")),
-                                    L10n::ui(QStringLiteral("分组名称：")), &ok);
-    if (!ok || name.trimmed().isEmpty())
-        return;
-    Collection c;
-    c.name = name.trimmed();
-    c.kind = CollectionKind::Unordered;
-    c.parentId = parentId;
-    QString error;
-    const qint64 id = OrganizationDao(*m_database).createCollection(c, &error);
-    if (id <= 0) {
-        emit messageRequested(L10n::ui(QStringLiteral("新建分组失败：%1")).arg(error));
-        return;
-    }
-    emit messageRequested(L10n::ui(QStringLiteral("已新建分组「%1」")).arg(c.name));
-    refreshSidebar();
-}
-
 void ShelfPage::editCollectionName(qint64 collectionId)
 {
     if (!m_database || !m_database->isOpen())
@@ -2933,7 +3143,7 @@ void ShelfPage::editCollectionName(qint64 collectionId)
         return;
     }
     emit messageRequested(L10n::ui(QStringLiteral("分组已重命名为「%1」")).arg(updated.name));
-    refreshSidebar();
+    reloadKeepingScroll();
 }
 
 void ShelfPage::moveCollectionToParent(qint64 collectionId)
@@ -2983,7 +3193,7 @@ void ShelfPage::moveCollectionToParent(qint64 collectionId)
         return;
     }
     emit messageRequested(L10n::ui(QStringLiteral("分组「%1」已移动")).arg(found->name));
-    refreshSidebar();
+    reloadKeepingScroll();
 }
 
 void ShelfPage::deleteCollectionWithConfirm(qint64 collectionId)
@@ -3007,11 +3217,10 @@ void ShelfPage::deleteCollectionWithConfirm(qint64 collectionId)
     if (m_collectionFilter == collectionId)
         m_collectionFilter = 0;
     emit messageRequested(L10n::ui(QStringLiteral("已删除分组「%1」")).arg(found->name));
-    refreshSidebar();
     reloadKeepingScroll();
 }
 
-void ShelfPage::showCollectionSidebarMenu(qint64 collectionId, const QPoint &globalPos)
+void ShelfPage::showGroupCardMenu(qint64 collectionId, const QPoint &globalPos)
 {
     if (!m_database || !m_database->isOpen())
         return;
@@ -3021,28 +3230,22 @@ void ShelfPage::showCollectionSidebarMenu(qint64 collectionId, const QPoint &glo
         return;
     QMenu menu(this);
     Theme::polishMenu(&menu);
-    QAction *openAct = menu.addAction(m_collectionFilter == collectionId
-                                      ? L10n::ui(QStringLiteral("退出该分组视图"))
-                                      : L10n::ui(QStringLiteral("只看该分组")));
-    QAction *addChildAct = menu.addAction(L10n::ui(QStringLiteral("新建子分组…")));
-    QAction *renameAct = menu.addAction(L10n::ui(QStringLiteral("重命名…")));
+    QAction *openAct = menu.addAction(L10n::ui(QStringLiteral("打开分组")));
+    QAction *renameAct = menu.addAction(L10n::ui(QStringLiteral("重命名分组…")));
     QAction *moveAct = menu.addAction(L10n::ui(QStringLiteral("移动到其他分组下面…")));
     menu.addSeparator();
     QAction *deleteAct = menu.addAction(L10n::ui(QStringLiteral("删除分组…")));
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
         return;
-    if (chosen == openAct) {
-        setCollectionFilterInternal(m_collectionFilter == collectionId ? 0 : collectionId);
-    } else if (chosen == addChildAct) {
-        createCollectionPrompt(collectionId);
-    } else if (chosen == renameAct) {
+    if (chosen == openAct)
+        setCollectionFilterInternal(collectionId);
+    else if (chosen == renameAct)
         editCollectionName(collectionId);
-    } else if (chosen == moveAct) {
+    else if (chosen == moveAct)
         moveCollectionToParent(collectionId);
-    } else if (chosen == deleteAct) {
+    else if (chosen == deleteAct)
         deleteCollectionWithConfirm(collectionId);
-    }
 }
 
 void ShelfPage::addBooksToCollection(qint64 collectionId, const QList<qint64> &bookIds)
@@ -3404,6 +3607,7 @@ void ShelfPage::refreshEntriesInPlace()
     }
 
     if (m_sortMode == ShelfQuery::Sort::TitleAsc && !cards.isEmpty()) {
+        m_items = buildItems(m_entries);
         QWidget *host = cards.first()->parentWidget();
         QLayout *layout = host ? host->layout() : nullptr;
         if (auto *grid = qobject_cast<QGridLayout *>(layout)) {
@@ -3414,15 +3618,18 @@ void ShelfPage::refreshEntriesInPlace()
                 grid->setColumnStretch(c, 0);
             for (int c = 0; c < cols; ++c)
                 grid->setColumnStretch(c, 1);
-            for (int i = 0; i < m_entries.size(); ++i) {
-                if (BookCard *card = cardById.value(m_entries.at(i).summary.book.id))
+            for (int i = 0; i < m_items.size(); ++i) {
+                const ShelfItem &it = m_items.at(i);
+                const qint64 key = it.isGroup() ? -it.groupId : it.members.first().summary.book.id;
+                if (BookCard *card = cardById.value(key))
                     grid->addWidget(card, i / cols, i % cols);
             }
         } else if (auto *list = qobject_cast<QVBoxLayout *>(layout)) {
             while (QLayoutItem *item = list->takeAt(0))
                 delete item;
-            for (const ShelfEntry &entry : m_entries) {
-                if (BookCard *card = cardById.value(entry.summary.book.id))
+            for (const ShelfItem &it : m_items) {
+                const qint64 key = it.isGroup() ? -it.groupId : it.members.first().summary.book.id;
+                if (BookCard *card = cardById.value(key))
                     list->addWidget(card);
             }
         }

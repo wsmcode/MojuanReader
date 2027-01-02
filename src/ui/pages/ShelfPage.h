@@ -40,7 +40,15 @@ public:
         int fileCount = 0;       // 分集数量：>1 时书架卡片按“合集 · N 集”展示，不把页数相加
         FileKind fileKind = FileKind::Other;
         QString filePath;
-        QString collectionLabel;   // 当前分组名（书架默认视图用于把同组书排在一起并显示标记）
+    };
+
+    // 书架卡片模型：普通书一张卡片；同一分组的多本书合成一张堆叠卡片
+    struct ShelfItem
+    {
+        QList<ShelfEntry> members;
+        qint64 groupId = 0;
+        QString groupName;
+        bool isGroup() const { return groupId > 0 && members.size() > 1; }
     };
 
     explicit ShelfPage(Database *database, const QString &libraryRoot, AppSettings *settings,
@@ -125,8 +133,10 @@ signals:
 
 private:
     QList<ShelfEntry> queryEntries(QString *error) const;
-    QWidget *buildGrid(const QList<ShelfEntry> &entries, QWidget *parent);
-    QWidget *buildList(const QList<ShelfEntry> &entries, QWidget *parent);
+    QList<ShelfItem> buildItems(const QList<ShelfEntry> &entries) const;
+    QWidget *buildGrid(const QList<ShelfItem> &items, QWidget *parent);
+    QWidget *buildList(const QList<ShelfItem> &items, QWidget *parent);
+    QWidget *buildGroupHeader(qint64 groupId, QWidget *parent);
     QWidget *buildEmptyState(int totalBooks, bool failed, const QString &errorText, QWidget *parent);
     QWidget *makeCover(const ShelfEntry &entry, QWidget *parent, const QSize &size) const;
 
@@ -137,11 +147,10 @@ private:
     const ShelfEntry *findEntry(qint64 bookId) const;
 
     void refreshSidebar();               // 重建侧栏内容（展开 / 收起竖条）
-    void createCollectionPrompt(qint64 parentId);
     void editCollectionName(qint64 collectionId);
     void moveCollectionToParent(qint64 collectionId);
     void deleteCollectionWithConfirm(qint64 collectionId);
-    void showCollectionSidebarMenu(qint64 collectionId, const QPoint &globalPos);
+    void showGroupCardMenu(qint64 groupId, const QPoint &globalPos);
     void setCollectionFilterInternal(qint64 collectionId);
     void buildSidebarShell();            // 侧栏外壳：标题 + 收起按钮 + 展开内容 / 收起竖条
     void applySidebarLayout();           // 卡片在左、侧栏固定在右
@@ -195,6 +204,7 @@ private:
     QBoxLayout *m_collapsedLayout = nullptr;
     QList<QPushButton *> m_filterChips;
     QList<ShelfEntry> m_entries;
+    QList<ShelfItem> m_items;   // 实际渲染的卡片（分组 = 一张堆叠卡）
 
     // 批量编辑 / 分集管理（工具栏两个独立入口，共用勾选态）
     bool m_batchMode = false;
