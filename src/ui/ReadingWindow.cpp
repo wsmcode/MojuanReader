@@ -1401,95 +1401,57 @@ void ReadingWindow::drawSlider(QPainter &p, const QRectF &rect, double ratio, co
         return;
     }
 
-    // ---- 漫画：整本跨集的分段进度条（每集一段，段宽按该集页数占全书比例；段间留细缝）----
+    // ---- 漫画：当前集一条进度条，集内按页分段（每页一条小条，段间留细缝）----
     const QVector<ComicProgressSegment> segs = comicProgressSegments();
     if (segs.isEmpty()) {
         p.restore();
         return;
     }
-    const int pc = m_comic.pageCount();
-    int curPage = qBound(0, m_pageIndex, pc - 1);
-    if (m_comicMode == ComicMode::Scroll)
-        curPage = qBound(0, currentScrollPage(), pc - 1);
-    int curStart = curPage;
-    int curLast = curPage;
+    const ComicProgressSegment &firstSeg = segs.first();
+    const int epStart = firstSeg.start;
+    const int epCount = qMax(1, firstSeg.count);
+    const int curPage = progressCurrentPage();
+    int visibleLast = curPage;
     if (m_comicMode == ComicMode::Double) {
         const auto sp = comicSpread(curPage);
-        curStart = sp.first;
-        curLast = sp.second >= 0 ? sp.second : sp.first;
+        visibleLast = sp.second >= 0 ? sp.second : sp.first;
     }
-    const int curEp = m_comic.episodeOfPage(curStart);
-    int curSeg = 0;
-    for (int i = 0; i < segs.size(); ++i) {
-        if (segs.at(i).episode == curEp) {
-            curSeg = i;
-            break;
-        }
+    int fillUntilLocal = qBound(0, visibleLast - epStart, epCount - 1);
+    if (m_draggingSlider) {
+        const ComicProgressTarget tg = comicTargetFromSegments(segs, qBound(0.0, ratio, 1.0));
+        if (!tg.pages.isEmpty())
+            fillUntilLocal = qBound(0, tg.pages.last() - epStart, epCount - 1);
     }
-
-    QVector<double> fills(segs.size(), 0.0);
-    double knobX = segs.at(0).x;
     const double barLeft = segs.first().x;
     const double barRight = segs.last().x + segs.last().width;
+    double knobX = barRight;
     if (m_draggingSlider) {
-        const double dragRatio = qBound(0.0, ratio, 1.0);
-        const double x = barLeft + (barRight - barLeft) * dragRatio;
-        const ComicProgressTarget tg = comicTargetFromSegments(segs, dragRatio);
-        int hoverSeg = curSeg;
-        for (int i = 0; i < segs.size(); ++i) {
-            if (segs.at(i).episode == tg.episode) {
-                hoverSeg = i;
-                break;
-            }
-        }
-        for (int i = 0; i < segs.size(); ++i) {
-            if (i < hoverSeg)
-                fills[i] = 1.0;
-            else if (i == hoverSeg)
-                fills[i] = qBound(0.0, (x - segs.at(i).x) / qMax(1.0, segs.at(i).width), 1.0);
-        }
-        knobX = qBound(barLeft, x, barRight);
+        knobX = qBound(barLeft, barLeft + (barRight - barLeft) * qBound(0.0, ratio, 1.0), barRight);
     } else {
-        const ComicProgressSegment &cs = segs.at(curSeg);
-        const int localLast = qBound(0, qBound(curLast, cs.start, cs.start + cs.count - 1) - cs.start, cs.count - 1);
-        const double fraction = qBound(0.0, double(localLast + 1) / double(qMax(1, cs.count)), 1.0);
-        for (int i = 0; i < segs.size(); ++i) {
-            if (i < curSeg)
-                fills[i] = 1.0;
-            else if (i == curSeg)
-                fills[i] = fraction;
-        }
-        knobX = cs.x + cs.width * fraction;
-    }
-
-    // 悬停/拖动时高亮目标段
-    int hoverSegHint = -1;
-    if (active && !m_draggingSlider) {
-        const double hr = progressHoverRatio();
-        const ComicProgressTarget htg = comicTargetFromSegments(segs, hr);
-        for (int i = 0; i < segs.size(); ++i) {
-            if (segs.at(i).episode == htg.episode) {
-                hoverSegHint = i;
+        for (const ComicProgressSegment &sg : segs) {
+            if (sg.local == fillUntilLocal) {
+                knobX = sg.x + sg.width;
                 break;
             }
         }
+    }
+    QVector<int> hoverPages;
+    if (active && !m_draggingSlider) {
+        const ComicProgressTarget htg = comicTargetFromSegments(segs, progressHoverRatio());
+        hoverPages = htg.pages;
     }
 
     p.setPen(Qt::NoPen);
-    for (int i = 0; i < segs.size(); ++i) {
-        const ComicProgressSegment &sg = segs.at(i);
+    for (const ComicProgressSegment &sg : segs) {
         const QRectF tr(sg.x, cy - trackH / 2.0, sg.width, trackH);
+        const qreal rad = qMin(trackH / 2.0, qMax(0.5, sg.width / 2.0));
         QPainterPath tp;
-        tp.addRoundedRect(tr, trackH / 2.0, trackH / 2.0);
+        tp.addRoundedRect(tr, rad, rad);
         p.fillPath(tp, pal.chromeTrack);
-        if (hoverSegHint == i && i != curSeg) {
-            p.fillPath(tp, QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 40));
-        }
-        const double fw = sg.width * fills.at(i);
-        if (fw > 0.5) {
-            QPainterPath fp;
-            fp.addRoundedRect(QRectF(sg.x, tr.top(), fw, trackH), trackH / 2.0, trackH / 2.0);
-            p.fillPath(fp, pal.chromeFill);
+        if (sg.local <= fillUntilLocal) {
+            p.fillPath(tp, pal.chromeFill);
+        } else if (hoverPages.contains(sg.page)) {
+            p.fillPath(tp, QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 46));
         }
     }
 
@@ -1533,48 +1495,37 @@ double ReadingWindow::progressHoverRatio() const
 QVector<ReadingWindow::ComicProgressSegment> ReadingWindow::comicProgressSegments() const
 {
     QVector<ComicProgressSegment> segs;
-    if (!m_isComic)
+    if (!m_isComic || m_progressRect.width() <= 1.0)
         return segs;
     const int pc = m_comic.pageCount();
-    if (pc <= 0 || m_progressRect.width() <= 1.0)
+    if (pc <= 0)
         return segs;
-    struct RawSeg { int ep; int start; int count; };
-    QVector<RawSeg> raw;
-    const int epCount = m_comic.episodeCount();
-    if (epCount > 1) {
-        for (int e = 0; e < epCount; ++e) {
-            const int st = m_comic.firstPageOfEpisode(e);
-            const int rawCount = m_comic.episodePageCount(e);
-            if (st < 0 || rawCount <= 0 || st >= pc)
-                continue;
-            const int cnt = qBound(0, rawCount, pc - st);
-            if (cnt > 0)
-                raw.append({e, st, cnt});
-        }
-    }
-    if (raw.isEmpty())
-        raw.append({-1, 0, pc});
-    int totalPages = 0;
-    for (const RawSeg &r : raw)
-        totalPages += r.count;
-    if (totalPages <= 0)
-        return segs;
-    const int n = raw.size();
+    const int cur = progressCurrentPage();
+    const int ep = m_comic.episodeOfPage(cur);
+    int start = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+    int count = ep >= 0 ? m_comic.episodePageCount(ep) : pc;
+    start = qBound(0, start, pc - 1);
+    count = qBound(1, count, pc - start);
+
     const double totalW = m_progressRect.width();
+    const double rawW = totalW / double(count);
     double gap = 0.0;
-    if (n > 1) {
-        gap = (totalW / n >= 10.0) ? 3.0 : 1.5;
-        if (gap * (n - 1) > totalW * 0.45)
+    if (count > 1) {
+        if (rawW >= 4.0)
+            gap = qMin(3.0, qMax(1.0, rawW * 0.14));
+        else if (rawW >= 2.0)
+            gap = qMin(0.6, rawW * 0.15);
+        if (gap * double(count - 1) > totalW * 0.45)
             gap = 0.0;
     }
-    const double usable = qMax(1.0, totalW - gap * (n - 1));
-    double x = m_progressRect.left();
-    const double rightEdge = m_progressRect.left() + totalW;
-    for (int i = 0; i < n; ++i) {
-        const double w = usable * double(raw.at(i).count) / double(totalPages);
-        const double finalW = (i == n - 1) ? qMax(1.0, rightEdge - x) : qMax(1.0, w);
-        segs.append({raw.at(i).ep, raw.at(i).start, raw.at(i).count, x, finalW});
-        x += finalW + gap;
+    const double usable = qMax(1.0, totalW - gap * double(count - 1));
+    const double segW = usable / double(count);
+    const double left = m_progressRect.left();
+    const double rightEdge = left + totalW;
+    for (int i = 0; i < count; ++i) {
+        const double x = left + double(i) * (segW + gap);
+        const double w = (i == count - 1) ? qMax(0.5, rightEdge - x) : segW;
+        segs.append({ep, start, count, start + i, i, x, w});
     }
     return segs;
 }
@@ -1586,8 +1537,8 @@ ReadingWindow::ComicProgressTarget ReadingWindow::comicTargetFromSegments(
     if (segs.isEmpty())
         return t;
     ratio = qBound(0.0, ratio, 1.0);
-    const double barLeft = segs.first().x;
-    const double barRight = segs.last().x + segs.last().width;
+    const double barLeft = m_progressRect.left();
+    const double barRight = barLeft + m_progressRect.width();
     const double x = barLeft + (barRight - barLeft) * ratio;
     int best = 0;
     double bestDist = 1e9;
@@ -1606,18 +1557,18 @@ ReadingWindow::ComicProgressTarget ReadingWindow::comicTargetFromSegments(
         }
     }
     const ComicProgressSegment &sg = segs.at(best);
-    const double tnorm = qBound(0.0, (x - sg.x) / qMax(1.0, sg.width), 1.0);
     t.episode = sg.episode;
     t.start = sg.start;
     t.count = sg.count;
-    t.local = qBound(0, int(std::floor(tnorm * sg.count)), sg.count - 1);
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = ReaderMath::spreadForPage(t.local, t.count, true);
-        t.pages.append(t.start + sp.first);
+        const auto sp = ReaderMath::spreadForPage(sg.local, sg.count, true);
+        t.local = sp.first;
+        t.pages.append(sg.start + sp.first);
         if (sp.second >= 0)
-            t.pages.append(t.start + sp.second);
+            t.pages.append(sg.start + sp.second);
     } else {
-        t.pages.append(t.start + t.local);
+        t.local = sg.local;
+        t.pages.append(sg.page);
     }
     return t;
 }
@@ -1630,33 +1581,38 @@ ReadingWindow::ComicProgressTarget ReadingWindow::comicProgressTarget(double rat
     return comicTargetFromSegments(segs, ratio);
 }
 
+int ReadingWindow::progressCurrentPage() const
+{
+    const int pc = m_comic.pageCount();
+    if (pc <= 0)
+        return 0;
+    if (m_comicMode == ComicMode::Scroll && !m_scrollTops.isEmpty()) {
+        const double probe = m_scrollY + m_stageRect.height() * 0.35;
+        for (int i = 0; i < pc; ++i) {
+            if (m_scrollTops.value(i) + m_scrollHeights.value(i) > probe)
+                return qBound(0, i, pc - 1);
+        }
+        return pc - 1;
+    }
+    return qBound(0, m_pageIndex, pc - 1);
+}
+
 double ReadingWindow::comicProgressBarRatioForCurrent() const
 {
-    if (!m_isComic || m_progressRect.width() <= 1.0)
+    if (!m_isComic || m_comic.pageCount() <= 0)
         return 0.0;
-    const QVector<ComicProgressSegment> segs = comicProgressSegments();
     const int pc = m_comic.pageCount();
-    if (segs.isEmpty() || pc <= 0)
-        return 0.0;
-    const int curPg = qBound(0, m_pageIndex, pc - 1);
-    const int ep = m_comic.episodeOfPage(curPg);
-    int segIdx = 0;
-    for (int i = 0; i < segs.size(); ++i) {
-        if (segs.at(i).episode == ep) {
-            segIdx = i;
-            break;
-        }
-    }
-    const ComicProgressSegment &sg = segs.at(segIdx);
-    int last = curPg;
+    const int cur = progressCurrentPage();
+    const int ep = m_comic.episodeOfPage(cur);
+    const int epStart = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+    const int epCount = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
+    const int local = qBound(0, cur - epStart, epCount - 1);
+    int last = local;
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = comicSpread(curPg);
+        const auto sp = ReaderMath::spreadForPage(local, epCount, true);
         last = sp.second >= 0 ? sp.second : sp.first;
     }
-    const int localLast = qBound(0, qBound(last, sg.start, sg.start + sg.count - 1) - sg.start, sg.count - 1);
-    const double fraction = qBound(0.0, double(localLast + 1) / double(qMax(1, sg.count)), 1.0);
-    const double x = sg.x + sg.width * fraction;
-    return qBound(0.0, (x - m_progressRect.left()) / qMax(1.0, m_progressRect.width()), 1.0);
+    return qBound(0.0, double(last + 1) / double(epCount), 1.0);
 }
 
 QString ReadingWindow::pageLabelForSpread(int start) const
@@ -1685,17 +1641,16 @@ QString ReadingWindow::progressBubbleText(double ratio) const
         const ComicProgressTarget tg = comicProgressTarget(ratio);
         if (tg.pages.isEmpty())
             return QString();
-        const int pc = m_comic.pageCount();
-        const int globalPage = qBound(0, tg.pages.first(), qMax(0, pc - 1));
-        const int pct = qRound(ReaderMath::comicPercent(globalPage, pc));
         const QString prefix = m_comic.episodeCount() > 1 && tg.episode >= 0
                 ? L10n::ui(QStringLiteral("第 %1 集 · ")).arg(tg.episode + 1) : QString();
-        if (m_comicMode == ComicMode::Double) {
-            const auto sp = ReaderMath::spreadForPage(tg.local, tg.count, true);
-            if (sp.second >= 0)
-                return prefix + L10n::ui(QStringLiteral("第 %1–%2 页 · %3%")).arg(sp.first + 1).arg(sp.second + 1).arg(pct);
-        }
-        return prefix + L10n::ui(QStringLiteral("第 %1 页 · %2%")).arg(tg.local + 1).arg(pct);
+        const int epCount = qMax(1, tg.count);
+        const int firstLocal = qBound(0, tg.pages.first() - tg.start, epCount - 1);
+        const int lastLocal = tg.pages.size() >= 2
+                ? qBound(firstLocal, tg.pages.last() - tg.start, epCount - 1) : firstLocal;
+        const int pct = qRound(double(lastLocal + 1) / double(epCount) * 100.0);
+        if (lastLocal > firstLocal)
+            return prefix + L10n::ui(QStringLiteral("第 %1–%2 页 · %3%")).arg(firstLocal + 1).arg(lastLocal + 1).arg(pct);
+        return prefix + L10n::ui(QStringLiteral("第 %1 页 · %2%")).arg(firstLocal + 1).arg(pct);
     }
     const int cc = m_novel.chapterCount();
     if (cc <= 0)

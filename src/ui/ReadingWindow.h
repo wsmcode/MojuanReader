@@ -221,12 +221,14 @@ private:
         QImage image;
         bool failed = false;
     };
-    /** 分段进度条中的一集（一条一节：段宽按集内页数占全书页数的比例分配） */
+    /** 漫画进度条当前集内按页分段的其中一页（每页一条小段，段宽等分） */
     struct ComicProgressSegment
     {
         int episode = -1;
-        int start = 0;
-        int count = 0;
+        int start = 0;   // 当前集起始全局页号
+        int count = 0;   // 当前集总页数
+        int page = -1;   // 本段对应的全局页号
+        int local = 0;   // 本段对应的集内页号（0 起）
         double x = 0.0;
         double width = 0.0;
     };
@@ -301,6 +303,7 @@ private:
     QVector<ComicProgressSegment> comicProgressSegments() const;
     ComicProgressTarget comicTargetFromSegments(const QVector<ComicProgressSegment> &segs, double ratio) const;
     double comicProgressBarRatioForCurrent() const;
+    int progressCurrentPage() const;
     QString pageLabelForSpread(int start) const;
     void drawStageLoading(QPainter &p, bool withText, const Palette &pal) const;
     void drawLoadingIndicator(QPainter &p, const QString &text, const Palette &pal) const;
