@@ -6,11 +6,13 @@
 #include <QThread>
 
 ImportWorker::ImportWorker(const QStringList &paths, const QString &databasePath,
-                           const QString &libraryRoot, const ImportOptions &options)
+                           const QString &libraryRoot, const ImportOptions &options,
+                           const QString &episodeTitle)
     : m_paths(paths)
     , m_databasePath(databasePath)
     , m_libraryRoot(libraryRoot)
     , m_options(options)
+    , m_episodeTitle(episodeTitle)
 {
 }
 
@@ -25,9 +27,13 @@ void ImportWorker::run()
     }
 
     ImportService service(database, m_libraryRoot, m_options);
-    const ImportSummary summary = service.importPaths(m_paths, [this](int done, int total, const QString &path) {
-        emit progress(done, total, path);
-    });
+    const ImportSummary summary = m_episodeTitle.isEmpty()
+            ? service.importPaths(m_paths, [this](int done, int total, const QString &path) {
+                  emit progress(done, total, path);
+              })
+            : service.importEpisodeBundle(m_episodeTitle, m_paths, [this](int done, int total, const QString &path) {
+                  emit progress(done, total, path);
+              });
     emit finished(summary);
 }
 
@@ -53,7 +59,14 @@ ImportQueue::~ImportQueue()
 
 void ImportQueue::enqueue(const QStringList &paths)
 {
-    m_pending.append(paths);
+    m_pending.append({ paths, QString() });
+    if (!m_busy)
+        startNext();
+}
+
+void ImportQueue::enqueueEpisodes(const QString &bookTitle, const QStringList &paths)
+{
+    m_pending.append({ paths, bookTitle });
     if (!m_busy)
         startNext();
 }
@@ -67,11 +80,10 @@ void ImportQueue::startNext()
     }
 
     m_busy = true;
-    const QStringList batch = m_pending;
-    m_pending.clear();
+    const PendingBatch batch = m_pending.takeFirst();
 
     auto *thread = new QThread;
-    auto *worker = new ImportWorker(batch, m_databasePath, m_libraryRoot, m_options);
+    auto *worker = new ImportWorker(batch.paths, m_databasePath, m_libraryRoot, m_options, batch.episodeTitle);
     worker->moveToThread(thread);
     m_thread = thread;
 

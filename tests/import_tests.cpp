@@ -23,6 +23,7 @@
 #include "data/ReadingDao.h"
 #include "import/MetadataTools.h"
 #include "import/ArchiveExtract.h"
+#include "import/ImportFolderAnalyzer.h"
 #include "import/ImportQueue.h"
 #include "import/ImportService.h"
 #include "import/ZipArchive.h"
@@ -206,6 +207,7 @@ private slots:
     void backgroundQueueReportsProgress();
     void exportDirectAndDefault();
     void episodesAddReadAndDetach();
+    void folderImportAnalysisAndEpisodeBundle();
     void realSamplesCorpus();
 };
 
@@ -1209,6 +1211,149 @@ void ImportTests::episodesAddReadAndDetach()
     // 只剩一集不能再移出
     QVERIFY(!service.detachEpisode(imported.bookId, FileDao(db).listByBook(imported.bookId).first().id,
                                     nullptr, nullptr, &error));
+}
+
+void ImportTests::folderImportAnalysisAndEpisodeBundle()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QString root = tmp.filePath(QStringLiteral("library"));
+    Database db(tmp.filePath(QStringLiteral("library/mojuan.db")));
+    QString error;
+    QVERIFY2(db.open(&error), qPrintable(error));
+    ImportService service(db, root);
+
+    const QString src = tmp.filePath(QStringLiteral("importFolder"));
+    QVERIFY(writeBytes(src + QStringLiteral("/SeriesA/E01.cbz"),
+                       buildZip({ { QByteArray("1.png"), makePng(Qt::red), true },
+                                   { QByteArray("2.png"), makePng(Qt::green), true } })));
+    QVERIFY(writeBytes(src + QStringLiteral("/SeriesA/E02.cbz"),
+                       buildZip({ { QByteArray("1.png"), makePng(Qt::blue), true },
+                                   { QByteArray("2.png"), makePng(Qt::yellow), true },
+                                   { QByteArray("3.png"), makePng(Qt::gray), true } })));
+    QVERIFY(writeBytes(src + QStringLiteral("/SeriesA/extra.epub"), QByteArray("unsupported")));
+    QVERIFY(writeBytes(src + QStringLiteral("/SeriesB/Vol1/1.png"), makePng(Qt::cyan)));
+    QVERIFY(writeBytes(src + QStringLiteral("/SeriesB/Vol1/sub/2.png"), makePng(Qt::magenta)));
+    QVERIFY(writeBytes(src + QStringLiteral("/SeriesB/Vol1/notes.txt"), QByteArray("sidecar")));
+    QVERIFY(writeBytes(src + QStringLiteral("/Standalone.cbz"),
+                       buildZip({ { QByteArray("1.png"), makePng(Qt::darkRed), true } })));
+    QVERIFY(writeBytes(src + QStringLiteral("/Novel.txt"),
+                       QByteArray("第一章 开始\r\n内容甲。\r\n\r\n第二章 继续\r\n内容乙。\r\n")));
+    QVERIFY(writeBytes(src + QStringLiteral("/broken.cbz"), QByteArray("not a zip")));
+
+    const FolderImportAnalysis analysis = ImportFolderAnalyzer::analyze(src);
+    QCOMPARE(analysis.items.size(), 5);
+    QCOMPARE(analysis.comicCount(), 4);
+    QCOMPARE(analysis.novelCount(), 1);
+    QCOMPARE(analysis.totalComicPages(), 8);
+    QCOMPARE(analysis.totalNovelChapters(), 2);
+    QVERIFY(analysis.skippedCount >= 2);
+    QVERIFY(analysis.hasSubfolderGroups());
+    QVERIFY(!analysis.allComics());
+    QVERIFY(!analysis.canBundleEpisodes());
+
+    auto findItem = [&analysis](const QString &suffix) -> const FolderImportItem * {
+        for (const FolderImportItem &item : analysis.items) {
+            if (item.path.endsWith(suffix, Qt::CaseInsensitive))
+                return &item;
+        }
+        return nullptr;
+    };
+    const FolderImportItem *e01 = findItem(QStringLiteral("/SeriesA/E01.cbz"));
+    QVERIFY(e01);
+    QCOMPARE(e01->bookType, BookType::Comic);
+    QCOMPARE(e01->kind, FileKind::Cbz);
+    QCOMPARE(e01->format, QStringLiteral("CBZ"));
+    QCOMPARE(e01->unitCount, 2);
+    QVERIFY(e01->episodeCapable);
+    QCOMPARE(e01->groupName, QStringLiteral("SeriesA"));
+    QCOMPARE(e01->displayName, QStringLiteral("E01"));
+
+    const FolderImportItem *vol1 = findItem(QStringLiteral("/SeriesB/Vol1"));
+    QVERIFY(vol1);
+    QCOMPARE(vol1->kind, FileKind::Folder);
+    QCOMPARE(vol1->format, QStringLiteral("文件夹"));
+    QCOMPARE(vol1->unitCount, 2);   // 嵌套散图 + 子目录；notes.txt 按附件忽略
+    QVERIFY(vol1->episodeCapable);
+    QCOMPARE(vol1->groupName, QStringLiteral("SeriesB"));
+
+    const FolderImportItem *novel = findItem(QStringLiteral("/Novel.txt"));
+    QVERIFY(novel);
+    QCOMPARE(novel->bookType, BookType::Novel);
+    QCOMPARE(novel->format, QStringLiteral("TXT"));
+    QCOMPARE(novel->unitCount, 2);
+    QVERIFY(!novel->episodeCapable);
+
+    // 单独的纯图片文件夹：整包作为一本漫画（与 importFolder 既有规则一致）
+    const QString comicDir = tmp.filePath(QStringLiteral("comicDir"));
+    QVERIFY(writeBytes(comicDir + QStringLiteral("/p1.png"), makePng(Qt::red)));
+    QVERIFY(writeBytes(comicDir + QStringLiteral("/chapter2/p10.png"), makePng(Qt::green)));
+    QVERIFY(writeBytes(comicDir + QStringLiteral("/notes.txt"), QByteArray("not a novel")));
+    const FolderImportAnalysis dirAnalysis = ImportFolderAnalyzer::analyze(comicDir);
+    QCOMPARE(dirAnalysis.items.size(), 1);
+    QCOMPARE(dirAnalysis.items.first().kind, FileKind::Folder);
+    QCOMPARE(dirAnalysis.items.first().unitCount, 2);
+    QCOMPARE(dirAnalysis.items.first().groupName, QString());
+
+    // 同名规律的连载 CBZ：识别为可分集，并保持按页码自然排序
+    const QString seriesDir = tmp.filePath(QStringLiteral("series"));
+    QVERIFY(writeBytes(seriesDir + QStringLiteral("/Test_Series_E01.cbz"),
+                       buildZip({ { QByteArray("1.png"), makePng(Qt::red), true },
+                                   { QByteArray("2.png"), makePng(Qt::green), true } })));
+    QVERIFY(writeBytes(seriesDir + QStringLiteral("/Test_Series_E02.cbz"),
+                       buildZip({ { QByteArray("1.png"), makePng(Qt::blue), true },
+                                   { QByteArray("2.png"), makePng(Qt::yellow), true },
+                                   { QByteArray("3.png"), makePng(Qt::gray), true } })));
+    QVERIFY(writeBytes(seriesDir + QStringLiteral("/Test_Series_E10.cbz"),
+                       buildZip({ { QByteArray("1.png"), makePng(Qt::cyan), true } })));
+    const FolderImportAnalysis seriesAnalysis = ImportFolderAnalyzer::analyze(seriesDir);
+    QCOMPARE(seriesAnalysis.items.size(), 3);
+    QVERIFY(seriesAnalysis.allComics());
+    QVERIFY(seriesAnalysis.allEpisodeCapable());
+    QVERIFY(seriesAnalysis.canBundleEpisodes());
+    QVERIFY(seriesAnalysis.looksLikeEpisodeSeries());
+    QCOMPARE(seriesAnalysis.items.at(0).displayName, QStringLiteral("Test_Series_E01"));
+    QCOMPARE(seriesAnalysis.items.at(1).displayName, QStringLiteral("Test_Series_E02"));
+    QCOMPARE(seriesAnalysis.items.at(2).displayName, QStringLiteral("Test_Series_E10"));
+
+    // importEpisodeBundle：按顺序创建一本合集，每项成为一个分集，标题改成合集名
+    QStringList paths;
+    for (const FolderImportItem &item : seriesAnalysis.items)
+        paths << item.path;
+    QList<int> progressCalls;
+    const ImportSummary summary = service.importEpisodeBundle(
+            QStringLiteral("测试连载合集"), paths,
+            [&](int done, int total, const QString &) {
+                QCOMPARE(total, 3);
+                progressCalls << done;
+            });
+    QCOMPARE(progressCalls, QList<int>({ 1, 2, 3 }));
+    QCOMPARE(summary.imported(), 1);
+    QCOMPARE(summary.failed(), 0);
+    QCOMPARE(summary.results.size(), 1);
+    const qint64 bookId = summary.results.first().bookId;
+    QVERIFY(bookId > 0);
+    QCOMPARE(summary.results.first().title, QStringLiteral("测试连载合集"));
+    QCOMPARE(summary.results.first().pageCount, 6);
+    const std::optional<Book> bundle = BookDao(db).findById(bookId);
+    QVERIFY(bundle.has_value());
+    QCOMPARE(bundle->title, QStringLiteral("测试连载合集"));
+    QCOMPARE(bundle->type, BookType::Comic);
+    QCOMPARE(bundle->episodeKind, CollectionKind::Ordered);
+    const QList<BookFile> files = FileDao(db).listByBook(bookId);
+    QCOMPARE(files.size(), 3);
+    const QList<Chapter> chapters = ChapterDao(db).listByBook(bookId);
+    QCOMPARE(chapters.size(), 3);
+    QCOMPARE(chapters.at(0).title, QStringLiteral("Test_Series_E01"));
+    QCOMPARE(chapters.at(1).title, QStringLiteral("Test_Series_E02"));
+    QCOMPARE(chapters.at(2).title, QStringLiteral("Test_Series_E10"));
+    QCOMPARE(chapters.at(0).wordCount, 2);
+    QCOMPARE(chapters.at(1).wordCount, 3);
+    QCOMPARE(chapters.at(2).wordCount, 1);
+    ComicSeries series;
+    QVERIFY2(series.open(files, QStringLiteral("auto"), &error), qPrintable(error));
+    QCOMPARE(series.episodeCount(), 3);
+    QCOMPARE(series.pageCount(), 6);
 }
 
 void ImportTests::realSamplesCorpus()

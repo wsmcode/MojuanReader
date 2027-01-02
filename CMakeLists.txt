@@ -73,6 +73,8 @@ set(MOJUAN_IMPORT_SOURCES
     src/import/ArchiveExtract.cpp
     src/import/MetadataTools.h
     src/import/MetadataTools.cpp
+    src/import/ImportFolderAnalyzer.h
+    src/import/ImportFolderAnalyzer.cpp
     src/import/ImportService.h
     src/import/ImportService.cpp
     src/import/ImportQueue.h
@@ -102,6 +104,8 @@ qt_add_executable(MojuanReader WIN32
     src/ui/HelpDialogs.cpp
     src/ui/PaperDialog.h
     src/ui/PaperDialog.cpp
+    src/ui/ImportFolderDialog.h
+    src/ui/ImportFolderDialog.cpp
     src/ui/Glyphs.h
     src/ui/FlowLayout.h
     src/ui/FramelessWindow.h

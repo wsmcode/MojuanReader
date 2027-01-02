@@ -133,6 +133,10 @@ public:
     // ---- 第 15 步：分集 ----
     // 把本地漫画文件夹 / ZIP / CBZ 作为新的一集追加到当前漫画（复制进书库 files/，按导入顺序排在最后）
     EpisodeAddResult addEpisodeToBook(qint64 bookId, const QString &path) const;
+    // 导入文件夹时的「分集导入」：按 paths 顺序创建一个多集合集（第一项建书并改合集名，其余依次追加为分集）
+    // summary.results[0] 是合集主结果（Imported/Duplicate/Failed），后续失败项也会追加为 Failed 结果
+    ImportSummary importEpisodeBundle(const QString &bookTitle, const QStringList &paths,
+                                      const ProgressCallback &progress = ProgressCallback()) const;
     // 把某一集从当前漫画中移出为独立的漫画（保留文件、标题与自动封面，不丢内容）
     bool detachEpisode(qint64 bookId, qint64 fileId, qint64 *newBookIdOut = nullptr,
                        QString *message = nullptr, QString *error = nullptr) const;

@@ -2,6 +2,7 @@
 
 #include "ImportService.h"
 
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -17,7 +18,8 @@ class ImportWorker : public QObject
     Q_OBJECT
 public:
     ImportWorker(const QStringList &paths, const QString &databasePath,
-                 const QString &libraryRoot, const ImportOptions &options);
+                 const QString &libraryRoot, const ImportOptions &options,
+                 const QString &episodeTitle = QString());
 
 public slots:
     void run();
@@ -32,6 +34,7 @@ private:
     QString m_databasePath;
     QString m_libraryRoot;
     ImportOptions m_options;
+    QString m_episodeTitle;
 };
 
 /**
@@ -50,6 +53,7 @@ public:
     ~ImportQueue() override;
 
     void enqueue(const QStringList &paths);
+    void enqueueEpisodes(const QString &bookTitle, const QStringList &paths);
     bool isBusy() const { return m_busy; }
     int pendingCount() const { return m_pending.size(); }
 
@@ -62,10 +66,15 @@ signals:
 private:
     void startNext();
 
+    struct PendingBatch
+    {
+        QStringList paths;
+        QString episodeTitle;
+    };
     QString m_databasePath;
     QString m_libraryRoot;
     ImportOptions m_options;
-    QStringList m_pending;
+    QList<PendingBatch> m_pending;
     QThread *m_thread = nullptr;
     bool m_busy = false;
 };

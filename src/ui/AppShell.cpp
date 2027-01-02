@@ -7,6 +7,7 @@
 #include "TitleBar.h"
 #include "TopBar.h"
 #include "HelpDialogs.h"
+#include "ImportFolderDialog.h"
 #include "PaperDialog.h"
 #include "pages/BookDetailPage.h"
 #include "pages/ReadingPage.h"
@@ -19,6 +20,7 @@
 #include "data/FileDao.h"
 #include "data/OrganizationDao.h"
 #include "data/ReadingDao.h"
+#include "import/ImportFolderAnalyzer.h"
 #include "import/ImportQueue.h"
 #include "import/ImportService.h"
 
@@ -1298,11 +1300,107 @@ void AppShell::showImportMenu(const QPoint &globalPos)
         if (folder.isEmpty())
             return;
         m_lastImportDir = QFileInfo(folder).absolutePath();
-        startImport({ folder });
+        promptFolderImport(folder);
+    }
+}
+
+qint64 AppShell::ensureCollectionId(const QString &name, QString *error)
+{
+    const QString cleanName = name.trimmed();
+    if (cleanName.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("分组名称不能为空");
+        return -1;
+    }
+    if (!m_database || !m_database->isOpen()) {
+        if (error)
+            *error = QStringLiteral("书库数据库未打开");
+        return -1;
+    }
+    OrganizationDao org(*m_database);
+    const QList<Collection> existing = org.listCollections();
+    for (const Collection &c : existing) {
+        if (c.parentId == 0 && c.name.trimmed() == cleanName)
+            return c.id;
+    }
+    Collection collection;
+    collection.name = cleanName;
+    collection.kind = CollectionKind::Unordered;
+    return org.createCollection(collection, error);
+}
+
+void AppShell::promptFolderImport(const QString &folderPath)
+{
+    if (folderPath.trimmed().isEmpty())
+        return;
+    if (!m_database || !m_database->isOpen()) {
+        showToast(L10n::ui(QStringLiteral("导入失败：书库数据库未打开")), 6000);
+        return;
+    }
+    if (m_importRunning) {
+        showToast(L10n::ui(QStringLiteral("已有导入任务在进行，请稍候…")));
+        return;
+    }
+
+    const QString zipEncoding = m_settings ? m_settings->zipEncoding() : QStringLiteral("auto");
+    const FolderImportAnalysis analysis = ImportFolderAnalyzer::analyze(folderPath, zipEncoding);
+    FolderImportPlan plan;
+    if (!ImportFolderDialog::getPlan(this, analysis, &plan))
+        return;
+    const QStringList paths = plan.paths();
+    if (paths.isEmpty())
+        return;
+
+    switch (plan.mode) {
+    case FolderImportMode::Episodes:
+        startEpisodeImport(plan.name, paths);
+        break;
+    case FolderImportMode::Group: {
+        QString error;
+        const qint64 collectionId = ensureCollectionId(plan.name, &error);
+        if (collectionId <= 0) {
+            showToast(L10n::ui(QStringLiteral("新建分组失败：%1")).arg(error), 6000);
+            return;
+        }
+        startImport(paths, collectionId);
+        break;
+    }
+    case FolderImportMode::SubfolderGroups: {
+        QHash<QString, QString> groups;
+        for (const FolderImportItem &item : plan.items) {
+            const QString group = item.groupName.trimmed();
+            if (group.isEmpty())
+                continue;
+            groups.insert(QDir::cleanPath(QFileInfo(item.path).absoluteFilePath()), group);
+        }
+        startFolderGroupsImport(paths, groups);
+        break;
+    }
+    case FolderImportMode::Singles:
+    default:
+        startImport(paths);
+        break;
     }
 }
 
 void AppShell::startImport(const QStringList &paths, qint64 targetCollectionId)
+{
+    launchImport(paths, targetCollectionId, QHash<QString, QString>(), QString());
+}
+
+void AppShell::startEpisodeImport(const QString &title, const QStringList &paths)
+{
+    launchImport(paths, 0, QHash<QString, QString>(), title.trimmed());
+}
+
+void AppShell::startFolderGroupsImport(const QStringList &paths, const QHash<QString, QString> &groups)
+{
+    launchImport(paths, 0, groups, QString());
+}
+
+void AppShell::launchImport(const QStringList &paths, qint64 targetCollectionId,
+                            const QHash<QString, QString> &subfolderGroups,
+                            const QString &episodeTitle)
 {
     if (paths.isEmpty())
         return;
@@ -1335,9 +1433,20 @@ void AppShell::startImport(const QStringList &paths, qint64 targetCollectionId)
         showToast(L10n::ui(QStringLiteral("导入失败：%1")).arg(error), 6000);
     });
     connect(m_importQueue, &ImportQueue::batchFinished, this,
-            [this, targetCollectionId](const ImportSummary &summary) {
+            [this, targetCollectionId, subfolderGroups, episodeTitle](const ImportSummary &summary) {
         m_shelfDirty = false;
-        m_shelf->reload();
+        OrganizationDao org(*m_database);
+        QStringList groupErrors;
+        QSet<QString> assignedGroups;
+
+        auto addBooksToCollection = [&](qint64 collectionId, const QList<qint64> &bookIds) {
+            int nextOrder = org.booksInCollection(collectionId).size();
+            for (qint64 bookId : bookIds) {
+                if (org.addBookToCollection(collectionId, bookId, nextOrder))
+                    ++nextOrder;
+            }
+        };
+
         if (targetCollectionId > 0) {
             QList<qint64> importedIds;
             for (const ImportResult &r : summary.results) {
@@ -1345,13 +1454,57 @@ void AppShell::startImport(const QStringList &paths, qint64 targetCollectionId)
                     importedIds << r.bookId;
             }
             if (!importedIds.isEmpty())
-                m_shelf->addBooksToCollection(targetCollectionId, importedIds);
+                addBooksToCollection(targetCollectionId, importedIds);
         }
-        QString msg = L10n::ui(QStringLiteral("导入完成：新增 %1，重复 %2，不支持 %3，失败 %4"))
-                .arg(summary.imported()).arg(summary.duplicates())
-                .arg(summary.unsupported()).arg(summary.failed());
+
+        if (!subfolderGroups.isEmpty()) {
+            QHash<QString, qint64> collectionIds;
+            for (const ImportResult &r : summary.results) {
+                if (r.status != ImportStatus::Imported || r.bookId <= 0)
+                    continue;
+                const QString source = QDir::cleanPath(QFileInfo(r.sourcePath).absoluteFilePath());
+                const QString groupName = subfolderGroups.value(source).trimmed();
+                if (groupName.isEmpty())
+                    continue;
+                qint64 collectionId = collectionIds.value(groupName);
+                if (collectionId <= 0) {
+                    QString error;
+                    collectionId = ensureCollectionId(groupName, &error);
+                    if (collectionId <= 0) {
+                        groupErrors << L10n::ui(QStringLiteral("建立分组「%1」失败：%2")).arg(groupName, error);
+                        continue;
+                    }
+                    collectionIds.insert(groupName, collectionId);
+                }
+                const int nextOrder = org.booksInCollection(collectionId).size();
+                if (org.addBookToCollection(collectionId, r.bookId, nextOrder)) {
+                    assignedGroups.insert(groupName);
+                } else {
+                    groupErrors << L10n::ui(QStringLiteral("把《%1》加入分组「%2」失败")).arg(r.title, groupName);
+                }
+            }
+        }
+
+        m_shelf->reload();
+
+        QString msg;
+        if (!episodeTitle.isEmpty()) {
+            msg = summary.results.isEmpty()
+                    ? L10n::ui(QStringLiteral("导入结束，但没有产生可用的合集"))
+                    : summary.results.first().message;
+        } else {
+            msg = L10n::ui(QStringLiteral("导入完成：新增 %1，重复 %2，不支持 %3，失败 %4"))
+                    .arg(summary.imported()).arg(summary.duplicates())
+                    .arg(summary.unsupported()).arg(summary.failed());
+            if (!subfolderGroups.isEmpty() && !assignedGroups.isEmpty()) {
+                msg += L10n::ui(QStringLiteral("\n已按子文件夹建立 %1 个分组"))
+                        .arg(assignedGroups.size());
+            }
+        }
+        if (!groupErrors.isEmpty())
+            msg += L10n::ui(QStringLiteral("\n%1")).arg(groupErrors.first());
         for (const ImportResult &r : summary.results) {
-            if (r.status == ImportStatus::Failed) {
+            if (r.status == ImportStatus::Failed && episodeTitle.isEmpty()) {
                 msg += L10n::ui(QStringLiteral("\n失败：%1（%2）")).arg(QFileInfo(r.sourcePath).fileName(), r.message);
                 break;
             }
@@ -1367,7 +1520,10 @@ void AppShell::startImport(const QStringList &paths, qint64 targetCollectionId)
         }
         m_importRunning = false;
     });
-    m_importQueue->enqueue(paths);
+    if (episodeTitle.isEmpty())
+        m_importQueue->enqueue(paths);
+    else
+        m_importQueue->enqueueEpisodes(episodeTitle, paths);
 }
 
 void AppShell::showSortMenu(const QPoint &globalPos)
@@ -1753,7 +1909,10 @@ void AppShell::dropEvent(QDropEvent *event)
         return;
     }
     event->acceptProposedAction();
-    startImport(paths);
+    if (paths.size() == 1 && QFileInfo(paths.first()).isDir())
+        promptFolderImport(paths.first());
+    else
+        startImport(paths);
 }
 
 void AppShell::resizeEvent(QResizeEvent *event)

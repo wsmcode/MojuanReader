@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QPoint>
 #include <QPointer>
@@ -89,7 +90,13 @@ private:
     void showBookDetail(qint64 bookId);
     void onToolTriggered(const QString &id, const QPoint &globalPos);
     void showImportMenu(const QPoint &globalPos);
+    void promptFolderImport(const QString &folderPath);
     void startImport(const QStringList &paths, qint64 targetCollectionId = 0);
+    void startEpisodeImport(const QString &title, const QStringList &paths);
+    void startFolderGroupsImport(const QStringList &paths, const QHash<QString, QString> &groups);
+    void launchImport(const QStringList &paths, qint64 targetCollectionId,
+                      const QHash<QString, QString> &subfolderGroups, const QString &episodeTitle);
+    qint64 ensureCollectionId(const QString &name, QString *error = nullptr);
     void showSortMenu(const QPoint &globalPos);
     void showFilterMenu(const QPoint &globalPos);
     void showWantReadMenu(const QPoint &globalPos);

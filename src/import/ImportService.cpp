@@ -1461,6 +1461,69 @@ bool ImportService::insertNovel(const QString &title, const QString &storedPath,
 // 第 15 步：分集（一本书包含多个漫画文件 / 文件夹，每集一条 book_files + 一章）
 // =====================================================================
 
+ImportSummary ImportService::importEpisodeBundle(const QString &bookTitle, const QStringList &paths,
+                                                 const ProgressCallback &progress) const
+{
+    ImportSummary summary;
+    const int total = paths.size();
+    if (total <= 0)
+        return summary;
+
+    ImportResult first = importOne(paths.first());
+    if (progress)
+        progress(1, total, paths.first());
+    if (first.status != ImportStatus::Imported) {
+        first.message = QStringLiteral("第一集无法导入，未创建合集：%1").arg(first.message);
+        summary.results.append(first);
+        return summary;
+    }
+
+    const qint64 bookId = first.bookId;
+    const QString cleanTitle = bookTitle.trimmed();
+    QString finalTitle = first.title;
+    if (!cleanTitle.isEmpty()) {
+        if (const std::optional<Book> found = BookDao(m_db).findById(bookId)) {
+            Book book = *found;
+            book.title = cleanTitle;
+            QString error;
+            if (BookDao(m_db).update(book, &error))
+                finalTitle = cleanTitle;
+        }
+    }
+
+    int added = 1;
+    int failed = 0;
+    int totalPages = first.pageCount;
+    for (int i = 1; i < total; ++i) {
+        const QString &path = paths.at(i);
+        const EpisodeAddResult r = addEpisodeToBook(bookId, path);
+        if (r.ok) {
+            ++added;
+            totalPages += r.pageCount;
+        } else {
+            ++failed;
+            recordQuarantine(path, r.message);
+            ImportResult fr;
+            fr.sourcePath = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+            fr.status = ImportStatus::Failed;
+            fr.bookId = bookId;
+            fr.title = finalTitle;
+            fr.message = r.message;
+            summary.results.append(fr);
+        }
+        if (progress)
+            progress(i + 1, total, path);
+    }
+
+    first.title = finalTitle;
+    first.pageCount = totalPages;
+    first.message = failed == 0
+            ? QStringLiteral("已创建合集《%1》，共 %2 集（%3 页）").arg(finalTitle).arg(added).arg(totalPages)
+            : QStringLiteral("已创建合集《%1》，成功 %2 集，失败 %3 集").arg(finalTitle).arg(added).arg(failed);
+    summary.results.prepend(first);
+    return summary;
+}
+
 EpisodeAddResult ImportService::addEpisodeToBook(qint64 bookId, const QString &path) const
 {
     EpisodeAddResult res;
