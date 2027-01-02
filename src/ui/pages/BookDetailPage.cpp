@@ -24,6 +24,7 @@
 #include "import/MetadataTools.h"
 #include "reading/ComicSeries.h"
 
+#include <QCollator>
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QTextDocument>
@@ -630,7 +631,7 @@ void BookDetailPage::buildUi()
     {
         const QStringList kindNames = { L10n::ui(QStringLiteral("有序分集")), L10n::ui(QStringLiteral("无序分集")) };
         const QStringList kindTips = { L10n::ui(QStringLiteral("按集号/手动顺序排列，可上移下移")),
-                                       L10n::ui(QStringLiteral("不分先后，保持导入时的原始顺序")) };
+                                       L10n::ui(QStringLiteral("默认按文件名排序，同样可以上移下移")) };
         for (int i = 0; i < kindNames.size(); ++i) {
             auto *kb = new QPushButton(kindNames.at(i), m_episodePanel);
             kb->setObjectName(QStringLiteral("EpisodeViewBtn"));
@@ -653,10 +654,39 @@ void BookDetailPage::buildUi()
                     emit messageRequested(L10n::ui(QStringLiteral("保存分集排列方式失败：%1")).arg(error));
                     return;
                 }
+                if (kind == CollectionKind::Unordered && m_files.size() > 1) {
+                    // 无序分集默认按文件名自然排序（之后仍可手动上移 / 下移）
+                    QList<BookFile> sorted = m_files;
+                    QCollator collator;
+                    collator.setNumericMode(true);
+                    collator.setCaseSensitivity(Qt::CaseInsensitive);
+                    auto stemOf = [](const BookFile &f) {
+                        const QFileInfo fi(f.path);
+                        const QString n = f.kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
+                        return n.trimmed().isEmpty() ? fi.fileName() : n.trimmed();
+                    };
+                    std::stable_sort(sorted.begin(), sorted.end(), [&](const BookFile &a, const BookFile &b) {
+                        const int cmp = collator.compare(stemOf(a), stemOf(b));
+                        if (cmp != 0)
+                            return cmp < 0;
+                        return collator.compare(a.path, b.path) < 0;
+                    });
+                    QList<qint64> ids;
+                    for (const BookFile &f : sorted)
+                        ids.append(f.id);
+                    if (!ImportService(*m_database, m_settings ? m_settings->libraryRoot() : QString(), ImportOptions())
+                            .reorderEpisodes(m_bookId, ids, &error)) {
+                        emit messageRequested(L10n::ui(QStringLiteral("按文件名排序分集失败：%1")).arg(error));
+                    } else {
+                        m_files = FileDao(*m_database).listByBook(m_bookId);
+                    }
+                }
+                refreshPreview();
                 refreshEpisodePanel();
+                emit bookChanged(m_bookId);
                 emit messageRequested(kind == CollectionKind::Ordered
                                       ? L10n::ui(QStringLiteral("已设为有序分集，可调整集顺序"))
-                                      : L10n::ui(QStringLiteral("已设为无序分集，保持原始顺序")));
+                                      : L10n::ui(QStringLiteral("已设为无序分集，已按文件名排序，仍可手动调整")));
             });
         }
         epHead->addSpacing(4);
@@ -2821,17 +2851,35 @@ void BookDetailPage::refreshEpisodePanel()
     const bool episodesOrdered = m_book->episodeKind == CollectionKind::Ordered;
     for (int k = 0; k < m_episodeKindBtns.size(); ++k)
         m_episodeKindBtns.at(k)->setChecked((k == 0) == episodesOrdered);
+    // 无序分集：标题直接显示名称、不显示集号，也不需要胶囊「紧凑」视图
+    if (!episodesOrdered && m_episodeViewMode == 0) {
+        m_episodeViewMode = 1;
+        for (int k = 0; k < m_episodeViewBtns.size(); ++k)
+            m_episodeViewBtns.at(k)->setChecked(k == m_episodeViewMode);
+    }
+    if (!m_episodeViewBtns.isEmpty())
+        m_episodeViewBtns.at(0)->setVisible(episodesOrdered);
 
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(m_bookId);
-    auto titleFor = [chapters](const BookFile &file, int index) {
-        for (const Chapter &c : chapters) {
-            if (c.fileId == file.id && !c.title.trimmed().isEmpty()
-                    && c.title != QStringLiteral("全一话"))
-                return c.title.trimmed();
-        }
+    const QRegularExpression ordinalTitleRe(QStringLiteral("^(第\\s*\\d+\\s*[集话話卷]|\\d+)$"));
+    auto titleFor = [chapters, episodesOrdered, ordinalTitleRe](const BookFile &file, int index) {
         const QFileInfo fi(file.path);
         const QString name = file.kind == FileKind::Folder ? fi.fileName() : fi.completeBaseName();
-        return name.trimmed().isEmpty() ? L10n::ui(QStringLiteral("第 %1 集")).arg(index + 1) : name.trimmed();
+        const QString fileName = name.trimmed().isEmpty() ? fi.fileName().trimmed() : name.trimmed();
+        for (const Chapter &c : chapters) {
+            if (c.fileId == file.id && !c.title.trimmed().isEmpty()
+                    && c.title != QStringLiteral("全一话")) {
+                const QString ct = c.title.trimmed();
+                // 无序分集不显示「第 N 集」这类自动序号：直接用文件名标题
+                if (!episodesOrdered && ordinalTitleRe.match(ct).hasMatch() && !fileName.isEmpty())
+                    return fileName;
+                return ct;
+            }
+        }
+        if (!fileName.isEmpty())
+            return fileName;
+        return episodesOrdered ? L10n::ui(QStringLiteral("第 %1 集")).arg(index + 1)
+                               : L10n::ui(QStringLiteral("未命名"));
     };
     auto pagesFor = [chapters](const BookFile &file) {
         for (const Chapter &c : chapters) {
@@ -2958,11 +3006,15 @@ void BookDetailPage::refreshEpisodePanel()
         infoCol->setSpacing(2);
         auto *title = makeLabel(titleFor(sel, selectedIndex), QStringLiteral("EpisodeBarTitle"), bar);
         infoCol->addWidget(title);
-        auto *meta = makeLabel(L10n::ui(QStringLiteral("第 %1 集 · %2 · %3 页"))
-                                   .arg(selectedIndex + 1)
-                                   .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
-                                   .arg(pagesFor(sel)),
-                               QStringLiteral("EpisodeMeta"), bar);
+        const QString selMeta = episodesOrdered
+                ? L10n::ui(QStringLiteral("第 %1 集 · %2 · %3 页"))
+                      .arg(selectedIndex + 1)
+                      .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
+                      .arg(pagesFor(sel))
+                : L10n::ui(QStringLiteral("%1 · %2 页"))
+                      .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
+                      .arg(pagesFor(sel));
+        auto *meta = makeLabel(selMeta, QStringLiteral("EpisodeMeta"), bar);
         infoCol->addWidget(meta);
         auto *editRow = new QWidget(bar);
         editRow->setObjectName(QStringLiteral("EpisodeHost"));
@@ -2990,11 +3042,11 @@ void BookDetailPage::refreshEpisodePanel()
 
         auto *upBtn = makeBarBtn(L10n::ui(QStringLiteral("↑ 上移")), L10n::ui(QStringLiteral("与上一集交换顺序")), bar);
         upBtn->setProperty("episodeBarRole", QStringLiteral("up"));
-        upBtn->setVisible(episodesOrdered);
+        upBtn->setVisible(true);
         upBtn->setEnabled(selectedIndex > 0);
         auto *downBtn = makeBarBtn(L10n::ui(QStringLiteral("↓ 下移")), L10n::ui(QStringLiteral("与下一集交换顺序")), bar);
         downBtn->setProperty("episodeBarRole", QStringLiteral("down"));
-        downBtn->setVisible(episodesOrdered);
+        downBtn->setVisible(true);
         downBtn->setEnabled(selectedIndex + 1 < m_files.size());
         auto *renameBtn = makeBarBtn(L10n::ui(QStringLiteral("改名")), L10n::ui(QStringLiteral("修改这一集在列表中显示的名称")), bar);
         renameBtn->setProperty("episodeBarRole", QStringLiteral("rename"));
@@ -3142,6 +3194,7 @@ void BookDetailPage::refreshEpisodePanel()
             info->setSpacing(1);
             auto *idx = makeLabel(QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0')),
                                   QStringLiteral("EpisodeCardIndex"), card);
+            idx->setVisible(episodesOrdered);
             info->addWidget(idx);
             const QString rawTitle = titleFor(file, i);
             auto *title = makeLabel(QFontMetrics(font()).elidedText(rawTitle, Qt::ElideRight, 150),
@@ -3260,6 +3313,7 @@ void BookDetailPage::refreshEpisodePanel()
             auto *idx = makeLabel(QStringLiteral("%1").arg(i + 1, 2, 10, QLatin1Char('0')),
                                   QStringLiteral("EpisodeCoverIndex"), card);
             idx->setProperty("selected", selected);
+            idx->setVisible(episodesOrdered);
             if (selected)
                 Theme::setStyle(idx, QStringLiteral("color:#fbfaf6;background:transparent;"));
             cl->addWidget(idx);
@@ -3293,7 +3347,7 @@ void BookDetailPage::refreshEpisodePanel()
     }
 
     // 选中态刷新：只改现有控件属性 / 文字，不重建整个分集面板，单击不闪、双击也能稳定命中
-    m_applyEpisodeSelection = [this, currentSelectionIndex, titleFor, pagesFor]() {
+    m_applyEpisodeSelection = [this, currentSelectionIndex, titleFor, pagesFor, episodesOrdered]() {
         const int selIdx = currentSelectionIndex();
         if (selIdx < 0 || selIdx >= m_files.size())
             return;
@@ -3349,11 +3403,17 @@ void BookDetailPage::refreshEpisodePanel()
         if (auto *bar = m_episodePanel->findChild<QFrame *>(QStringLiteral("EpisodeSelectedBar"))) {
             if (auto *title = bar->findChild<QLabel *>(QStringLiteral("EpisodeBarTitle")))
                 title->setText(titleFor(sel, selIdx));
-            if (auto *meta = bar->findChild<QLabel *>(QStringLiteral("EpisodeMeta")))
-                meta->setText(L10n::ui(QStringLiteral("第 %1 集 · %2 · %3 页"))
-                                  .arg(selIdx + 1)
-                                  .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
-                                  .arg(pagesFor(sel)));
+            if (auto *meta = bar->findChild<QLabel *>(QStringLiteral("EpisodeMeta"))) {
+                const QString metaText = episodesOrdered
+                        ? L10n::ui(QStringLiteral("第 %1 集 · %2 · %3 页"))
+                              .arg(selIdx + 1)
+                              .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
+                              .arg(pagesFor(sel))
+                        : L10n::ui(QStringLiteral("%1 · %2 页"))
+                              .arg(sel.kind == FileKind::Folder ? L10n::ui(QStringLiteral("文件夹")) : QStringLiteral("CBZ"))
+                              .arg(pagesFor(sel));
+                meta->setText(metaText);
+            }
             QWidget *editRow = nullptr;
             if (auto *edit = bar->findChild<QLineEdit *>(QStringLiteral("EpisodeEdit"))) {
                 edit->setText(titleFor(sel, selIdx));

@@ -1887,6 +1887,62 @@ bool ImportService::renameEpisode(qint64 bookId, qint64 fileId, const QString &t
     return true;
 }
 
+bool ImportService::reorderEpisodes(qint64 bookId, const QList<qint64> &orderedFileIds, QString *error) const
+{
+    QList<BookFile> files = FileDao(m_db).listByBook(bookId);
+    if (files.size() <= 1)
+        return true;
+    QHash<qint64, BookFile> byId;
+    for (const BookFile &f : files)
+        byId.insert(f.id, f);
+    QList<BookFile> ordered;
+    ordered.reserve(files.size());
+    for (qint64 id : orderedFileIds) {
+        auto it = byId.find(id);
+        if (it != byId.end()) {
+            ordered.append(it.value());
+            byId.erase(it);
+        }
+    }
+    // 未出现在 orderedFileIds 里的分集保持原顺序补在末尾，避免漏掉
+    for (const BookFile &f : files) {
+        if (byId.contains(f.id))
+            ordered.append(f);
+    }
+    QSqlDatabase db = m_db.db();
+    if (!db.transaction()) {
+        setErr(error, QStringLiteral("调整分集顺序失败：%1").arg(db.lastError().text()));
+        return false;
+    }
+    QSqlQuery q(db);
+    for (int i = 0; i < ordered.size(); ++i) {
+        q.prepare(QStringLiteral("UPDATE book_files SET sort_order = ? WHERE id = ? AND book_id = ?"));
+        q.addBindValue(i);
+        q.addBindValue(ordered.at(i).id);
+        q.addBindValue(bookId);
+        if (!q.exec()) {
+            db.rollback();
+            setErr(error, QStringLiteral("调整分集顺序失败：%1").arg(q.lastError().text()));
+            return false;
+        }
+        q.prepare(QStringLiteral("UPDATE chapters SET index_no = ? WHERE book_id = ? AND file_id = ?"));
+        q.addBindValue(i + 1);
+        q.addBindValue(bookId);
+        q.addBindValue(ordered.at(i).id);
+        q.exec();
+    }
+    q.prepare(QStringLiteral("UPDATE books SET updated_at = ? WHERE id = ?"));
+    q.addBindValue(QDateTime::currentSecsSinceEpoch());
+    q.addBindValue(bookId);
+    q.exec();
+    if (!db.commit()) {
+        db.rollback();
+        setErr(error, QStringLiteral("保存分集顺序失败：%1").arg(db.lastError().text()));
+        return false;
+    }
+    return true;
+}
+
 bool ImportService::moveEpisode(qint64 bookId, qint64 fileId, int delta, QString *error) const
 {
     if (delta == 0)

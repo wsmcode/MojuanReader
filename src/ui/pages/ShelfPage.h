@@ -200,6 +200,8 @@ private:
     QPushButton *m_groupDissolveBtn = nullptr;
     QWidget *m_canvas = nullptr;
     QWidget *m_cardsHost = nullptr;
+    QScrollArea *m_cardsScroll = nullptr;      // 左侧书架独立滚动区（有自己的竖向滚动条）
+    QScrollArea *m_sidebarScroll = nullptr;    // 右侧书架导航独立滚动区（不影响左侧宽度与位置）
     QVBoxLayout *m_cardsLayout = nullptr;
     QBoxLayout *m_bodyLayout = nullptr;
 

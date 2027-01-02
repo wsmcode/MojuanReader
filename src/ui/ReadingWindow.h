@@ -169,6 +169,7 @@ private:
         int toneCt = 100;
         QColor toneBg;
         bool failed = false;
+        bool lowRes = false;    // 先到的模糊预览（低分辨率），清晰帧到达后原地替换
     };
     /** 进度条悬停 / 拖动时的缩略图预览（后台只解码拼图，调色延迟到绘制时） */
     struct ThumbEntry
@@ -196,6 +197,7 @@ private:
         qreal dpr = 1.0;
         bool failed = false;
         bool preload = false;
+        bool lowRes = false;    // true：快速低清预览任务
     };
     struct ScaledRenderResult
     {
@@ -218,6 +220,15 @@ private:
         QVector<QSize> nativeSizes;
         QImage image;
         bool failed = false;
+    };
+    /** 分段进度条中的一集（一条一节：段宽按集内页数占全书页数的比例分配） */
+    struct ComicProgressSegment
+    {
+        int episode = -1;
+        int start = 0;
+        int count = 0;
+        double x = 0.0;
+        double width = 0.0;
     };
     /** 进度条某个比例对应的目标页 / 双页跨页（气泡文案与缩略图预览共用同一套换算） */
     struct ComicProgressTarget
@@ -287,8 +298,9 @@ private:
                            const QString &valueText, const Palette &pal) const;
     QString progressBubbleText(double ratio) const;
     ComicProgressTarget comicProgressTarget(double ratio) const;
+    QVector<ComicProgressSegment> comicProgressSegments() const;
+    ComicProgressTarget comicTargetFromSegments(const QVector<ComicProgressSegment> &segs, double ratio) const;
     double comicProgressBarRatioForCurrent() const;
-    int progressCurrentPage() const;
     QString pageLabelForSpread(int start) const;
     void drawStageLoading(QPainter &p, bool withText, const Palette &pal) const;
     void drawLoadingIndicator(QPainter &p, const QString &text, const Palette &pal) const;
@@ -308,6 +320,7 @@ private:
     void applyThumbTone(ThumbEntry &e) const;
     void applyScaledTone(ScaledEntry &e) const;
     bool spreadReady(int start) const;
+    bool spreadPreviewReady(int start) const;
 
     // ---- 漫画 ----
     QSize pageSize(int page);
@@ -351,6 +364,7 @@ private:
     QSet<int> protectedSpreadStarts() const;
     void ensureSpreadRender(int start, bool foreground);
     void submitPagedRender(int start, bool preload);
+    void submitPagedJob(int start, bool preload, bool lowRes);
     void submitScaledRender(int page, const QSize &target, bool preload);
     void submitThumbRender(int key, const QVector<int> &pages);
     void releaseRenderPools();
@@ -501,6 +515,7 @@ private:
     QHash<int, SpreadEntry> m_spreadCache;
     QList<int> m_spreadOrder;
     QSet<int> m_pendingSpreadStarts;
+    QSet<int> m_pendingPreviewStarts;
     QSet<QString> m_pendingScaledKeys;
     quint64 m_preloadJobId = 0;
     QVector<int> m_preloadSpreads;

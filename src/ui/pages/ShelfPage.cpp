@@ -932,7 +932,8 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     setFrameShape(QFrame::NoFrame);
     setWidgetResizable(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    // 外层页面不再滚动：左书架、右侧导航各自拥有独立滚动条，两侧宽度与位置互不干扰
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     // 只让视口本身透明；裸 background 规则会级联到所有子控件，把主按钮 / 角标背景色盖掉
     viewport()->setObjectName(QStringLiteral("PageViewport"));
     viewport()->setStyleSheet(QStringLiteral("#PageViewport { background: transparent; }"));
@@ -951,7 +952,7 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     auto *inner = new QWidget(canvas);
     inner->setObjectName(QStringLiteral("PageCanvas"));
     inner->setMaximumWidth(kMaxContentWidth);
-    inner->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    inner->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     outer->addWidget(inner, 1000);
     outer->addStretch(1);
 
@@ -1041,11 +1042,26 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     m_bodyLayout->setSpacing(18);
     m_bodyLayout->setContentsMargins(0, 0, 0, 0);
 
-    m_sidebar = new QFrame(inner);
+    auto makeInnerScroll = [](QWidget *parent) {
+        auto *sa = new QScrollArea(parent);
+        sa->setObjectName(QStringLiteral("PageScroll"));
+        sa->setFrameShape(QFrame::NoFrame);
+        sa->setWidgetResizable(true);
+        sa->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        sa->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        sa->viewport()->setObjectName(QStringLiteral("PageViewport"));
+        sa->viewport()->setStyleSheet(QStringLiteral("#PageViewport { background: transparent; }"));
+        return sa;
+    };
+
+    m_sidebar = new QFrame;
     m_sidebar->setObjectName(QStringLiteral("ShelfSidebar"));
     buildSidebarShell();
+    m_sidebarScroll = makeInnerScroll(inner);
+    m_sidebarScroll->setWidget(m_sidebar);
 
-    m_cardsHost = new QWidget(inner);
+    m_cardsScroll = makeInnerScroll(inner);
+    m_cardsHost = new QWidget;
     m_cardsHost->setObjectName(QStringLiteral("PageCanvas"));
     m_cardsHost->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_cardsHost->installEventFilter(this);
@@ -1053,9 +1069,9 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     m_cardsLayout->setContentsMargins(0, 0, 0, 0);
     m_cardsLayout->setSpacing(12);
     m_cardsLayout->setAlignment(Qt::AlignTop);   // 组视图里返回栏 + 卡片紧贴顶部，不被侧栏高度拉散
+    m_cardsScroll->setWidget(m_cardsHost);
 
-    lay->addLayout(m_bodyLayout);
-    lay->addStretch(1);
+    lay->addLayout(m_bodyLayout, 1);
     applySidebarLayout();   // 卡片在左、侧栏固定在右侧
 
     reload();
@@ -1447,32 +1463,43 @@ void ShelfPage::buildSidebarShell()
 
 void ShelfPage::applySidebarLayout()
 {
-    if (!m_bodyLayout || !m_sidebar || !m_cardsHost)
+    if (!m_bodyLayout || !m_sidebar || !m_cardsHost || !m_cardsScroll || !m_sidebarScroll)
         return;
     m_bodyLayout->removeWidget(m_sidebar);
     m_bodyLayout->removeWidget(m_cardsHost);
+    m_bodyLayout->removeWidget(m_cardsScroll);
+    m_bodyLayout->removeWidget(m_sidebarScroll);
     while (QLayoutItem *item = m_bodyLayout->takeAt(0))
         delete item;
 
-    // 侧栏固定在右侧：卡片在左，侧栏在右
+    // 侧栏固定在右侧：卡片在左，侧栏在右；两列各自独立滚动
     m_bodyLayout->setDirection(QBoxLayout::LeftToRight);
-    m_bodyLayout->addWidget(m_cardsHost, 1);
-    m_bodyLayout->addWidget(m_sidebar, 0);
+    m_bodyLayout->addWidget(m_cardsScroll, 1);
+    m_bodyLayout->addWidget(m_sidebarScroll, 0);
     applySidebarGeometry();
     m_bodyLayout->invalidate();
     if (QWidget *parent = m_bodyLayout->parentWidget())
         parent->updateGeometry();
     viewport()->update();
+    m_cardsScroll->viewport()->update();
+    m_sidebarScroll->viewport()->update();
 }
 
 void ShelfPage::applySidebarGeometry()
 {
     if (!m_sidebar)
         return;
+    const int w = m_sidebarCollapsedFlag ? kSidebarCollapsedWidth : kSidebarWidth;
+    if (m_sidebarScroll) {
+        m_sidebarScroll->setFixedWidth(w);
+        m_sidebarScroll->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        m_sidebarScroll->updateGeometry();
+    }
     m_sidebar->setMinimumHeight(0);
     m_sidebar->setMaximumHeight(QWIDGETSIZE_MAX);
-    m_sidebar->setFixedWidth(m_sidebarCollapsedFlag ? kSidebarCollapsedWidth : kSidebarWidth);
-    m_sidebar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    m_sidebar->setMinimumWidth(0);
+    m_sidebar->setMaximumWidth(QWIDGETSIZE_MAX);
+    m_sidebar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_sidebar->updateGeometry();
 }
 void ShelfPage::refreshCollapsedBar()
@@ -2194,6 +2221,8 @@ void ShelfPage::reload()
     m_cardsLayout->activate();
     QTimer::singleShot(0, this, [this] { updateCoverHeights(); });
     viewport()->update();
+    if (m_cardsScroll)
+        m_cardsScroll->viewport()->update();
     emit contentChanged();
 }
 
@@ -2682,10 +2711,16 @@ QWidget *ShelfPage::buildEmptyState(int totalBooks, bool failed, const QString &
 
 void ShelfPage::reloadKeepingScroll()
 {
-    const int pos = verticalScrollBar()->value();
+    const int pos = m_cardsScroll ? m_cardsScroll->verticalScrollBar()->value() : verticalScrollBar()->value();
+    const int sidePos = m_sidebarScroll ? m_sidebarScroll->verticalScrollBar()->value() : 0;
     reload();
     // 等布局和滚动范围更新完，再把位置放回去（位置越界时 QScrollBar 会自动夹到最大值）
-    QTimer::singleShot(0, this, [this, pos] { verticalScrollBar()->setValue(pos); });
+    QTimer::singleShot(0, this, [this, pos, sidePos] {
+        if (m_cardsScroll)
+            m_cardsScroll->verticalScrollBar()->setValue(pos);
+        if (m_sidebarScroll)
+            m_sidebarScroll->verticalScrollBar()->setValue(sidePos);
+    });
 }
 
 void ShelfPage::openInfo(qint64 bookId)

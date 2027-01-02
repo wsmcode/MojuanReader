@@ -23,7 +23,8 @@ constexpr qint64 kMaxReadBytes = 256LL * 1024 * 1024;   // 单页解压上限，
 QImage readThumb(QImageReader &reader, const QSize &box, QSize *nativeSize, QString *error)
 {
     QSize native = reader.size();
-    if (native.isValid() && !native.isEmpty() && box.isValid() && !box.isEmpty()) {
+    if (native.isValid() && !native.isEmpty() && box.isValid() && !box.isEmpty()
+            && (native.width() > box.width() || native.height() > box.height())) {
         const QSize want = native.scaled(box, Qt::KeepAspectRatio);
         if (want.isValid() && !want.isEmpty())
             reader.setScaledSize(want);

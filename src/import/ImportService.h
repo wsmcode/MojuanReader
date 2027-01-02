@@ -140,6 +140,8 @@ public:
     bool renameEpisode(qint64 bookId, qint64 fileId, const QString &title, QString *error = nullptr) const;
     // 调整分集顺序：delta = -1 上移一集，+1 下移一集
     bool moveEpisode(qint64 bookId, qint64 fileId, int delta, QString *error = nullptr) const;
+    // 按给定文件 id 顺序重排分集（无序分集切换时按文件名自然排序用）
+    bool reorderEpisodes(qint64 bookId, const QList<qint64> &orderedFileIds, QString *error = nullptr) const;
 
 private:
     ImportResult importOneCore(const QString &path) const;
