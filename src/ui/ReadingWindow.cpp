@@ -1424,56 +1424,40 @@ void ReadingWindow::drawSlider(QPainter &p, const QRectF &rect, double ratio, co
     }
     const double barLeft = segs.first().x;
     const double barRight = segs.last().x + segs.last().width;
-    double knobX = barRight;
-    if (m_draggingSlider) {
-        knobX = qBound(barLeft, barLeft + (barRight - barLeft) * qBound(0.0, ratio, 1.0), barRight);
-    } else {
-        for (const ComicProgressSegment &sg : segs) {
-            if (sg.local == fillUntilLocal) {
-                knobX = sg.x + sg.width;
-                break;
+
+    // 悬停到某一段时高亮该段（不画圆点滑块）
+    int hoverSegIdx = -1;
+    if (active && !m_draggingSlider && rect.width() > 1.0) {
+        const double hx = qBound(barLeft, barLeft + (barRight - barLeft) * progressHoverRatio(), barRight);
+        double bestDist = 1e9;
+        for (int i = 0; i < segs.size(); ++i) {
+            const double l = segs.at(i).x;
+            const double r = l + segs.at(i).width;
+            const double d = (hx >= l && hx <= r) ? 0.0 : (hx < l ? l - hx : hx - r);
+            if (d < bestDist) {
+                bestDist = d;
+                hoverSegIdx = i;
+                if (d == 0.0)
+                    break;
             }
         }
     }
-    QVector<int> hoverPages;
-    if (active && !m_draggingSlider) {
-        const ComicProgressTarget htg = comicTargetFromSegments(segs, progressHoverRatio());
-        hoverPages = htg.pages;
-    }
 
     p.setPen(Qt::NoPen);
-    for (const ComicProgressSegment &sg : segs) {
-        const QRectF tr(sg.x, cy - trackH / 2.0, sg.width, trackH);
-        const qreal rad = qMin(trackH / 2.0, qMax(0.5, sg.width / 2.0));
+    for (int i = 0; i < segs.size(); ++i) {
+        const ComicProgressSegment &sg = segs.at(i);
+        const bool isHover = (i == hoverSegIdx);
+        const double h = trackH + (isHover ? 3.0 : 0.0);
+        const QRectF tr(sg.x, cy - h / 2.0, sg.width, h);
+        const qreal rad = qMin(h / 2.0, qMax(0.5, sg.width / 2.0));
         QPainterPath tp;
         tp.addRoundedRect(tr, rad, rad);
         p.fillPath(tp, pal.chromeTrack);
         if (sg.local <= fillUntilLocal) {
             p.fillPath(tp, pal.chromeFill);
-        } else if (hoverPages.contains(sg.page)) {
-            p.fillPath(tp, QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 46));
+        } else if (isHover) {
+            p.fillPath(tp, QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 84));
         }
-    }
-
-    // 悬停但未拖动：在指针处画一个淡淡的落点提示（非填充）
-    if (active && !m_draggingSlider && rect.width() > 1.0) {
-        const double hx = qBound(barLeft, barLeft + (barRight - barLeft) * progressHoverRatio(), barRight);
-        p.setBrush(QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 165));
-        p.drawEllipse(QPointF(hx, cy), 3.0, 3.0);
-    }
-
-    // 圆点：悬停 / 拖动时放大，外面加一圈淡淡的光晕
-    const QPointF knob(knobX, cy);
-    if (active) {
-        p.setBrush(QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 46));
-        p.drawEllipse(knob, 12.0, 12.0);
-    }
-    p.setBrush(pal.chromeFill);
-    p.drawEllipse(knob, active ? 6.5 : 5.0, active ? 6.5 : 5.0);
-    if (active) {
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 150), 1.0));
-        p.drawEllipse(knob, 3.0, 3.0);
     }
 
     // 缩略图预览卡片（悬停停留后 / 拖动时立刻出现）
