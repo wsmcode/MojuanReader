@@ -221,8 +221,10 @@ private:
     // ---- 浮层（自动隐藏的工具条 / 设置面板 / 目录）----
     void showChrome();
     void hideChrome();
-    void scheduleChromeHide();
+    void scheduleChromeHide(int delayMs = 0);
     void toggleChrome();
+    bool inChromeHotZone(const QPointF &pos) const;
+    void noteReadingNavigation();
     void toggleSettings();
     void closeToc();
     void toggleEpisodeMenu();
@@ -399,6 +401,7 @@ private:
 
     // ---- 浮层状态 ----
     bool m_chromeVisible = false;
+    bool m_chromeHotEdge = false;       // 指针当前是否停在唤出浮层的顶 / 底边缘热区（用于迟滞，避免隐藏后原地又弹出）
     bool m_settingsOpen = false;
     bool m_episodeMenuOpen = false;
     int m_episodeScroll = 0;
@@ -425,9 +428,8 @@ private:
 
     // ---- 翻页过渡动画 ----
     bool m_flipActive = false;
-    bool m_flipJumpStyle = false;   // true：跨页大跳 / 首次载入，淡入 + 轻微缩放；false：相邻翻页滑动
-    int m_flipFromPage = -1;        // 过渡起始跨页起点（-1 表示没有旧页，直接淡入新页）
-    int m_flipDirection = 1;
+    bool m_flipJumpStyle = false;   // true：跨页大跳（时长稍长）；false：相邻翻页；两者都只做原地交叉淡入，不位移不缩放
+    int m_flipFromPage = -1;        // 过渡起始跨页起点（-1 表示没有旧页）
     double m_flipProgress = 0.0;
     QElapsedTimer m_flipClock;
     QTimer *m_flipTimer = nullptr;

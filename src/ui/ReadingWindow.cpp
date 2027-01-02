@@ -52,10 +52,11 @@ constexpr int kShadowMargin = 18;      // 四周留给自绘阴影的透明边�
 constexpr int kCornerRadius = 10;
 constexpr int kTopChromeH = 56;        // 浮层顶条（含底部渐隐余量）
 constexpr int kBottomChromeH = 64;     // 浮层底条
-constexpr int kChromeHideMs = 2600;    // 鼠标静止多久后浮层自动隐藏
-constexpr int kFlipMs = 200;            // 相邻页翻页过渡时长（毫秒）
-constexpr int kJumpMs = 300;            // 跨页大跳 / 首次载入的「淡出 → 淡入」过场时长
-constexpr double kFlipSlideRatio = 0.06; // 翻页过渡时旧 / 新页最大横向位移（相对舞台宽度）
+constexpr int kChromeHideMs = 2600;    // 浮层无操作多久后自动隐藏
+constexpr int kChromeLeaveMs = 420;    // 指针离开浮层回到画面 / 翻页时，浮层多快收起
+constexpr int kChromeHotZoneH = 28;    // 浮层隐藏时，鼠标抵达顶 / 底边缘多深才唤出浮层
+constexpr int kFlipMs = 90;             // 相邻页：很短的原位交叉淡入，几乎不拖影
+constexpr int kJumpMs = 160;            // 跨页大跳：同样原位淡入，只比相邻翻页稍慢一点
 constexpr int kWaitHintDelayMs = 140;   // 远页解码超过这个时间才显示「载入中」，避免瞬时闪烁
 constexpr int kThumbHoverDelayMs = 130; // 进度条悬停多久后弹出缩略图预览（拖动时立即出现）
 constexpr int kSpreadCacheLimit = 6;    // 单页 / 双页跨页缓存（含前后相邻预加载）
@@ -518,7 +519,8 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
     m_slackMode = false;
     m_jumpOpen = false;
     m_jumpBuffer.clear();
-    m_chromeVisible = true;      // 刚打开先亮一下浮层，2.6 秒后自己收起来
+    m_chromeVisible = true;      // 刚打开先亮一下浮层，操作提示看得见，静止 2.6 秒后自己收起来
+    m_chromeHotEdge = false;
     m_hoverKind = HitKind::None;
     m_hoverArg = -1;
     m_pressedKind = HitKind::None;
@@ -2232,6 +2234,7 @@ void ReadingWindow::drawStageLoading(QPainter &p, bool withText, const Palette &
 
 void ReadingWindow::startFlipAnimation(int fromPage, int direction, bool jumpStyle)
 {
+    Q_UNUSED(direction);
     if (m_comicMode == ComicMode::Scroll || m_stageRect.isEmpty()) {
         stopFlipAnimation();
         return;
@@ -2247,8 +2250,11 @@ void ReadingWindow::startFlipAnimation(int fromPage, int direction, bool jumpSty
         return;
     }
     m_flipFromPage = fromPage < 0 ? -1 : canonicalSpreadStart(fromPage);
-    m_flipJumpStyle = jumpStyle || m_flipFromPage < 0 || m_flipFromPage == target;
-    m_flipDirection = direction < 0 ? -1 : 1;
+    if (m_flipFromPage < 0 || m_flipFromPage == target) {
+        stopFlipAnimation();
+        return;
+    }
+    m_flipJumpStyle = jumpStyle;
     m_flipProgress = 0.0;
     m_flipActive = true;
     m_flipClock.restart();
@@ -2258,8 +2264,12 @@ void ReadingWindow::startFlipAnimation(int fromPage, int direction, bool jumpSty
 
 void ReadingWindow::startEnterAnimation(int targetStart)
 {
+    // 首次出现直接落定：打开书籍 / 重新布局时不播整屏淡入，避免一打开就晃一下
     Q_UNUSED(targetStart);
-    startFlipAnimation(-1, 0, true);
+    stopFlipAnimation();
+    if (m_ready && m_isComic && m_comicMode != ComicMode::Scroll)
+        m_pagedShownStart = canonicalSpreadStart(m_pageIndex);
+    update();
 }
 
 void ReadingWindow::stopFlipAnimation()
@@ -2380,25 +2390,14 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
                 v = qBound(0.0, v, 1.0);
                 return v * v * (3.0 - 2.0 * v);
             };
-            if (m_flipJumpStyle) {
-                // 跨页大跳 / 首次载入：用「淡出 → 淡入」的过场（类似 Material fade-through），
-                // 旧页轻轻放大淡出、新页从 98% 柔和放大淡入，页宽不同时也不会在结尾突然露出旧页边缘
-                const qreal out = smoothStep(t / 0.45);
-                const qreal in = smoothStep((t - 0.30) / 0.70);
-                if (oldE && !oldE->failed)
-                    drawSpreadEntry(p, *oldE, QPointF(), 1.0 - out, 1.0 + 0.022 * out, pal);
-                drawSpreadEntry(p, *newE, QPointF(), in, 0.980 + 0.020 * in, pal);
-            } else {
-                // 相邻翻页：旧页按方向轻轻让位并逐渐淡出，新页滑入 + 淡入；
-                // 旧页也淡出可避免单双页宽高比不同（封面 / 尾页）时结尾硬切
-                const qreal e = 1.0 - std::pow(1.0 - t, 3.0);
-                const qreal oldOpacity = 1.0 - t * t;
-                const qreal slide = stage.width() * kFlipSlideRatio;
-                const qreal dir = qreal(m_flipDirection >= 0 ? 1 : -1);
-                if (oldE && !oldE->failed)
-                    drawSpreadEntry(p, *oldE, QPointF(-slide * e * dir, 0.0), oldOpacity, 1.0, pal);
-                drawSpreadEntry(p, *newE, QPointF(slide * (1.0 - e) * dir, 0.0), e, 1.0, pal);
-            }
+            // 参考 CDisplayEx 的 In-place 与电子墨水阅读器的建议：翻页不位移、不缩放、不经过空背景，
+            // 旧页原位垫底，新页在原位快速交叉淡入（ease-out），明暗不先降后升，长时间连续阅读不晃眼。
+            const qreal in = 1.0 - std::pow(1.0 - t, 3.0);
+            // 旧页一直保持到新页几乎完全覆盖，只在最后 22% 收尾淡出，避免不同宽高比（封面 / 双页）时边缘硬切
+            const qreal out = 1.0 - smoothStep((t - 0.78) / 0.22);
+            if (oldE && !oldE->failed && out > 0.001)
+                drawSpreadEntry(p, *oldE, QPointF(), out, 1.0, pal);
+            drawSpreadEntry(p, *newE, QPointF(), in, 1.0, pal);
         } else if (oldE && !oldE->failed) {
             drawSpreadEntry(p, *oldE, QPointF(), 1.0, 1.0, pal);
         } else {
@@ -3505,7 +3504,7 @@ void ReadingWindow::setComicPage(int pageIndex, bool resetPan, int flipDir)
         m_showWaitHint = false;
         centerScrollOnPage(pageIndex);
     } else {
-        // 单页 / 双页：相邻页做滑动过渡，跨页大跳做柔和淡入；目标没渲染好时先保留旧页，由后台完成后再过渡
+        // 单页 / 双页：相邻页 / 跨页大跳都做原位交叉淡入（不位移不缩放）；目标没渲染好时先保留旧页，由后台完成后再过渡
         showCurrentPagedSpread(flipDir);
     }
     markProgressDirty();
@@ -3520,6 +3519,7 @@ void ReadingWindow::nextComicStep()
     const int pc = m_comic.pageCount();
     if (pc <= 0)
         return;
+    noteReadingNavigation();
     if (m_comicMode == ComicMode::Scroll) {
         scrollComicBy(m_stageRect.height() * 0.86);
         return;
@@ -3541,6 +3541,7 @@ void ReadingWindow::prevComicStep()
     const int pc = m_comic.pageCount();
     if (pc <= 0)
         return;
+    noteReadingNavigation();
     if (m_comicMode == ComicMode::Scroll) {
         scrollComicBy(-m_stageRect.height() * 0.86);
         return;
@@ -3559,6 +3560,7 @@ void ReadingWindow::scrollComicBy(double delta)
 {
     if (!m_isComic || m_comicMode != ComicMode::Scroll || delta == 0.0)
         return;
+    noteReadingNavigation();
     ensureScrollMetrics();
     const double maxY = qMax(0.0, m_scrollTotalH - m_stageRect.height());
     const double base = m_smoothScrollActive ? m_smoothScrollTarget : m_scrollY;
@@ -4045,6 +4047,7 @@ void ReadingWindow::novelScrollBy(double delta)
 {
     if (!m_novel.isOpen() || delta == 0.0)
         return;
+    noteReadingNavigation();
     ensureNovelDoc();
     const double base = m_smoothScrollActive ? m_smoothScrollTarget : m_scrollY;
     double target = base + delta;
@@ -4319,6 +4322,23 @@ void ReadingWindow::setHover(HitKind kind, int arg)
 // 浮层：显示 / 隐藏 / 设置面板 / 目录
 // =====================================================================
 
+bool ReadingWindow::inChromeHotZone(const QPointF &pos) const
+{
+    if (m_stageRect.isEmpty())
+        return false;
+    // 浮层收起时，只有鼠标真正贴到窗口顶 / 底边缘（ComicRack 底部导航、沉浸式阅读器的边缘唤出）才显示浮层，
+    // 不再在画面上下各一大片区域里一划过就弹出来。
+    return pos.y() <= m_cardRect.top() + kChromeHotZoneH
+            || pos.y() >= m_cardRect.bottom() - kChromeHotZoneH;
+}
+
+void ReadingWindow::noteReadingNavigation()
+{
+    if (!m_chromeVisible || m_settingsOpen || m_episodeMenuOpen || m_tocOpen || m_jumpOpen || m_draggingSlider)
+        return;
+    scheduleChromeHide(kChromeLeaveMs);
+}
+
 void ReadingWindow::showChrome()
 {
     if (!m_ready || m_tocOpen || m_slackMode || m_jumpOpen)
@@ -4334,10 +4354,12 @@ void ReadingWindow::showChrome()
 void ReadingWindow::hideChrome()
 {
     if (!m_ready || !m_chromeVisible || m_settingsOpen || m_tocOpen || m_episodeMenuOpen || m_jumpOpen
-            || m_draggingSlider || (m_isComic && m_hoverKind == HitKind::ProgressTrack))
+            || m_draggingSlider || m_stagePanning)
         return;
     stopThumbPreview();
     m_chromeVisible = false;
+    // 记录指针此刻是否仍在边缘热区：若在，必须先把鼠标移出热区再回来才会重新弹出
+    m_chromeHotEdge = inChromeHotZone(m_mousePos);
     m_hoverKind = HitKind::None;
     m_hoverArg = -1;
     m_pressedKind = HitKind::None;
@@ -4347,7 +4369,7 @@ void ReadingWindow::hideChrome()
     update();
 }
 
-void ReadingWindow::scheduleChromeHide()
+void ReadingWindow::scheduleChromeHide(int delayMs)
 {
     if (!m_chromeTimer)
         return;
@@ -4355,7 +4377,7 @@ void ReadingWindow::scheduleChromeHide()
         m_chromeTimer->stop();
         return;
     }
-    m_chromeTimer->start(kChromeHideMs);
+    m_chromeTimer->start(delayMs > 0 ? delayMs : kChromeHideMs);
 }
 
 void ReadingWindow::toggleChrome()
@@ -4370,6 +4392,7 @@ void ReadingWindow::toggleChrome()
         m_chromeVisible = false;
         if (m_chromeTimer)
             m_chromeTimer->stop();
+        m_chromeHotEdge = inChromeHotZone(m_mousePos);
         m_hoverKind = HitKind::None;
         m_hoverArg = -1;
         m_draggingSlider = false;
@@ -5087,6 +5110,15 @@ void ReadingWindow::mousePressEvent(QMouseEvent *event)
         return;
     }
 
+    // 设置面板开着：点在面板外（非按钮命中）只收起面板，不穿透去翻页
+    if (m_settingsOpen && !m_panelRect.contains(pos)) {
+        m_settingsOpen = false;
+        rebuildHits();
+        scheduleChromeHide();
+        update();
+        return;
+    }
+
     // 浮层露出来时：顶条（非按钮处）拖动窗口，底条 / 面板空白处不翻页
     if (m_ready && m_chromeVisible) {
         if (m_settingsOpen && m_panelRect.contains(pos))
@@ -5148,16 +5180,27 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
         return;
     }
 
-    // 鼠标靠近顶边 / 底边 → 浮层出现；停在中部就开始倒计时
+    // 浮层显隐（参考 CDisplayEx / ComicRack 等沉浸式阅读器）：
+    //  · 隐藏时：鼠标真正进入顶 / 底 28px 边缘热区才唤出，且需要离开热区再进入才会再次唤出；
+    //  · 显示时：在浮层 / 设置面板上移动会重新计时；回到阅读画面则经过短暂宽限（420ms）后收起；
+    //  · 静止 2.6 秒也会自动收起；阅读翻页（点击两侧、滚轮、方向键）同样会让浮层尽快退场。
     if (m_ready && !m_tocOpen) {
-        const bool inTop = pos.y() <= m_topBarRect.bottom();
-        const bool inBottom = pos.y() >= m_bottomBarRect.top();
-        if (inTop || inBottom) {
-            showChrome();
-        } else if (m_chromeVisible && !m_settingsOpen && !m_episodeMenuOpen
-                   && !m_panelRect.contains(pos) && !m_episodeRect.contains(pos)) {
-            scheduleChromeHide();
+        const bool hot = inChromeHotZone(pos);
+        const bool inTop = m_topBarRect.contains(pos);
+        const bool inBottom = m_bottomBarRect.contains(pos);
+        if (!m_chromeVisible) {
+            if (hot && !m_chromeHotEdge && !m_settingsOpen && !m_episodeMenuOpen && !m_jumpOpen)
+                showChrome();
+        } else if (!m_settingsOpen && !m_episodeMenuOpen && !m_jumpOpen && !m_stagePanning) {
+            if (inTop || inBottom) {
+                scheduleChromeHide();          // 在顶栏 / 底栏上操作：重新计时空闲隐藏
+            } else if (m_stageRect.contains(pos)) {
+                if (!(m_chromeTimer && m_chromeTimer->isActive()
+                      && m_chromeTimer->remainingTime() <= kChromeLeaveMs))
+                    scheduleChromeHide(kChromeLeaveMs);   // 离开浮层回到画面：稍等片刻收起
+            }
         }
+        m_chromeHotEdge = hot;
     }
 
     const Hit *h = hitAt(pos);
@@ -5229,8 +5272,6 @@ void ReadingWindow::mouseReleaseEvent(QMouseEvent *event)
             } else {
                 novelPageStep(false);
             }
-            if (m_chromeVisible)
-                scheduleChromeHide();
         } else if (rel > 0.72) {
             if (m_isComic) {
                 if (m_comicMode != ComicMode::Scroll)
@@ -5238,8 +5279,6 @@ void ReadingWindow::mouseReleaseEvent(QMouseEvent *event)
             } else {
                 novelPageStep(true);
             }
-            if (m_chromeVisible)
-                scheduleChromeHide();
         } else {
             toggleChrome();     // 画面中间点一下：显示 / 收起浮层（也能收起设置面板）
         }
@@ -5344,9 +5383,10 @@ void ReadingWindow::wheelEvent(QWheelEvent *event)
 void ReadingWindow::leaveEvent(QEvent *event)
 {
     QWidget::leaveEvent(event);
+    m_chromeHotEdge = false;
     stopThumbPreview();
     setHover(HitKind::None, -1);
     setCursor(Qt::ArrowCursor);
     if (m_chromeVisible && !m_settingsOpen && !m_episodeMenuOpen && !m_tocOpen && m_chromeTimer)
-        m_chromeTimer->start(500);
+        m_chromeTimer->start(kChromeLeaveMs);
 }
