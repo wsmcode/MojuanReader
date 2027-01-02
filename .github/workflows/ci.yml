@@ -40,4 +40,13 @@ jobs:
       - name: Run tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build-ci --output-on-failure
+        run: |
+          rm -f build-ci/*_tests.log
+          if ! ctest --test-dir build-ci --output-on-failure; then
+            for f in build-ci/*_tests.log; do
+              [ -f "$f" ] || continue
+              echo "===== $f ====="
+              cat "$f"
+            done
+            exit 1
+          fi

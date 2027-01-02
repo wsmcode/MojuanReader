@@ -148,7 +148,7 @@ qt_add_executable(MojuanDataTests
 target_include_directories(MojuanDataTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(MojuanDataTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test)
 
-add_test(NAME data_tests COMMAND MojuanDataTests)
+add_test(NAME data_tests COMMAND MojuanDataTests -o data_tests.log,txt)
 
 # ---------- 自动化测试（第 7 步：导入链路 + 后台队列） ----------
 qt_add_executable(MojuanImportTests
@@ -160,7 +160,7 @@ qt_add_executable(MojuanImportTests
 target_include_directories(MojuanImportTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(MojuanImportTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test ZLIB::ZLIB)
 
-add_test(NAME import_tests COMMAND MojuanImportTests)
+add_test(NAME import_tests COMMAND MojuanImportTests -o import_tests.log,txt)
 
 # ---------- 自动化测试（第 11 步：阅读内核，跨页 / 进度 / TXT 解码与切章） ----------
 qt_add_executable(MojuanReadingTests
@@ -172,7 +172,7 @@ qt_add_executable(MojuanReadingTests
 target_include_directories(MojuanReadingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(MojuanReadingTests PRIVATE Qt6::Sql Qt6::Gui Qt6::Test ZLIB::ZLIB)
 
-add_test(NAME reading_tests COMMAND MojuanReadingTests)
+add_test(NAME reading_tests COMMAND MojuanReadingTests -o reading_tests.log,txt)
 
 # ---------- 自动化测试（第 22 步：封面内存缓存与失效） ----------
 qt_add_executable(MojuanCacheTests
@@ -183,7 +183,12 @@ qt_add_executable(MojuanCacheTests
 target_include_directories(MojuanCacheTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(MojuanCacheTests PRIVATE Qt6::Gui Qt6::Test)
 
-add_test(NAME cache_tests COMMAND MojuanCacheTests)
+add_test(NAME cache_tests COMMAND MojuanCacheTests -o cache_tests.log,txt)
+
+# 测试程序统一走控制台子系统：CI / ctest 才能捕获 QTest 的失败输出（qt_add_executable 在 Windows 默认按 GUI 程序链接，stdout 会被丢弃）
+foreach(_mojuan_test MojuanDataTests MojuanImportTests MojuanReadingTests MojuanCacheTests)
+    set_target_properties(${_mojuan_test} PROPERTIES WIN32_EXECUTABLE FALSE)
+endforeach()
 
 # ---------- 命令行导入工具（第 7 步：界面导入按钮未接前的验收 / 批量导入入口） ----------
 qt_add_executable(MojuanImportTool

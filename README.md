@@ -637,6 +637,8 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
 
 - 第 16 步分组系统整体重构（交互统一，参考微信读书「选择→分组到」弹窗、Mihon「Set categories」、Apple Books「Add to Collection」的成熟心智）：分组改为扁平、单归属——一本书同时只属于一个分组，`OrganizationDao::setBookCollection(bookId, collectionId)` 在一个事务里先清旧归属再加入目标分组末尾（`collectionId <= 0` 表示移出不分组）；移走后空分组自动清理。所有分组入口收敛为同一个纸白单选弹窗 `chooseGroupDialog`（自绘 `PaperChoiceRow` 单选行，列出「不分组（移出分组）」+ 分组列表 +「新建分组…」，当前归属预选；批量选中归属不一致时默认不预选，必须明确选择才能移动；支持滚动与重名复用）：卡片右键第一屏直接是「移到分组…」，不再有「分组 ›」嵌套子菜单；批量编辑栏按钮改为「移到分组… / 加入收藏夹… / 加入分类…」，批量移动完成自动退出勾选态并回到书架；拖拽整理复用同一套 `assignBooksToGroup` 单归属语义（单书拖入分组、两本单书互拖新建/复用同名分组、分组互拖合并、分组拖到单书收编），不再出现「追加式加入导致一本书挂在多个分组、书架却只显示第一个」的数据/界面不一致。删除「移动到其他分组下面… / 新建子分组」等旧嵌套分组入口，堆叠卡右键只保留打开 / 重命名 / 解散分组，解散文案明确「只解散分组，不删除书，书回到普通书架」；`PaperDialog` 补充主/次按钮 disabled 样式。测试新增 `setBookCollection` 独占归属与移出断言。
 
+- CI 修复：`NovelDocument::decodeText` 的 GBK 回退原来依赖 `QStringConverter::System`，结果随 Windows 区域设置变化，英文 runner（GitHub Actions windows-latest）上把 GBK 测例解成乱码导致 `reading_tests` 失败；Windows 下改为显式 `MultiByteToWideChar` 走 GB18030（54936）/ GBK（936），不再依赖系统区域。另把测试目标设为控制台子系统并在 `add_test` 中用 QTest `-o *_tests.log,txt` 落盘，CI `Run tests` 失败时自动 `cat` 各测试日志（此前 QTest 输出在 CI 日志里为空，只看到 `reading_tests Failed` 没有失败详情）。
+
 ## 下一步（一步一审批）
 
 > 阅读对象同时支持**漫画**和**小说**：数据层已预留 `comic / novel` 类型、小说章节、文件与进度字段；**漫画源 / 小说源设置与多平台接入放在最后做**。

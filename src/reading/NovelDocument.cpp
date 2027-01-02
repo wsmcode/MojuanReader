@@ -6,7 +6,36 @@
 #include <QStringConverter>
 #include <QVector>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace {
+
+#ifdef Q_OS_WIN
+/** 按 Windows 代码页解码（GB18030 = 54936，GBK = 936），不依赖当前系统区域设置 */
+QString decodeCodePage(const QByteArray &bytes, UINT codePage)
+{
+    if (bytes.isEmpty() || bytes.size() > INT_MAX)
+        return QString();
+    const int size = static_cast<int>(bytes.size());
+    const int need = MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, bytes.constData(), size,
+                                         nullptr, 0);
+    if (need <= 0)
+        return QString();
+    QString out;
+    out.resize(need);
+    const int got = MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, bytes.constData(), size,
+                                        reinterpret_cast<wchar_t *>(out.data()), need);
+    if (got <= 0)
+        return QString();
+    out.resize(got);
+    return out;
+}
+#endif
 
 void setErr(QString *error, const QString &message)
 {
@@ -75,7 +104,14 @@ QString NovelDocument::decodeText(const QByteArray &bytes)
         return s;
     }
 
-    // 3) 兜底：系统编码（中文 Windows 是 GBK / CP936）
+    // 3) 兜底：中文旧文本 GB18030 / GBK。Windows 上显式指定代码页，英文系统区域设置也能正确解码，
+    //    不再依赖 QStringConverter::System（它的结果取决于当前 Windows 区域，CI 英文 runner 上会变成乱码）
+#ifdef Q_OS_WIN
+    if (const QString gb18030 = decodeCodePage(bytes, 54936); !gb18030.isEmpty())
+        return gb18030;
+    if (const QString gbk = decodeCodePage(bytes, 936); !gbk.isEmpty())
+        return gbk;
+#endif
     QStringDecoder sys(QStringConverter::System);
     s = sys(bytes);
     if (sys.hasError())
