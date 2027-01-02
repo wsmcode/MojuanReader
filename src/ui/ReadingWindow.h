@@ -297,6 +297,8 @@ private:
     double comicProgressBarRatioForCurrent() const;
     QString pageLabelForSpread(int start) const;
     void drawStageLoading(QPainter &p, bool withText, const Palette &pal) const;
+    void drawLoadingIndicator(QPainter &p, const QString &text, const Palette &pal) const;
+    void syncLoadingSpinner(bool visible);
 
     // ---- 命中与交互 ----
     void activateHit(const Hit &hit);
@@ -341,7 +343,8 @@ private:
     void nextComicStep();
     void prevComicStep();
     void scrollComicBy(double delta);
-    void setComicZoom(double zoom);
+    void setComicZoom(double zoom);    // 以舞台中心为锚点（设置面板滑条 / 复位）
+    void setComicZoomAt(double zoom, const QPointF &anchor); // 以指定舞台坐标（鼠标位置）为锚点
     QPixmap scrollScaledPage(int page, const QSize &target);
     void invalidateScaledCache();
     void resetComicRendering();       // 换书时清空缓存、在途任务与预览状态
@@ -489,6 +492,8 @@ private:
     int m_pagedShownStart = -1;     // 画面上当前显示的跨页起点（等待远页载入时保留旧页）
     QTimer *m_waitHintTimer = nullptr;
     bool m_showWaitHint = false;    // 远页渲染较慢时，延迟显示的轻量「载入中」提示
+    QTimer *m_spinTimer = nullptr;  // 画面中央载入转圈的 16ms 动画定时器
+    QElapsedTimer m_spinClock;
 
     // ---- 后台漫画页面渲染 ----
     std::shared_ptr<const ComicSeries> m_renderSeries;

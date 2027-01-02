@@ -293,8 +293,20 @@ ReadingWindow::ReadingWindow(Database *database, AppSettings *settings, QWidget 
         if (!m_ready || !m_isComic || m_comicMode == ComicMode::Scroll)
             return;
         const int cur = canonicalSpreadStart(m_pageIndex);
-        if (!m_spreadCache.contains(cur) || m_spreadCache.value(cur).failed)
+        if (!spreadReady(cur))
             m_showWaitHint = true;
+        update();
+    });
+
+    // 切页等待时的中央转圈：只在真正显示载入指示时运行，16ms 刷新一帧角度
+    m_spinTimer = new QTimer(this);
+    m_spinTimer->setTimerType(Qt::PreciseTimer);
+    m_spinTimer->setInterval(16);
+    connect(m_spinTimer, &QTimer::timeout, this, [this] {
+        if (!m_ready || !m_isComic || m_comicMode == ComicMode::Scroll) {
+            m_spinTimer->stop();
+            return;
+        }
         update();
     });
 
@@ -1031,6 +1043,7 @@ void ReadingWindow::paintEvent(QPaintEvent *event)
     p.setClipPath(card);
 
     if (m_slackMode) {
+        syncLoadingSpinner(false);
         paintSlackCover(p);
         p.restore();
         return;
@@ -1047,6 +1060,19 @@ void ReadingWindow::paintEvent(QPaintEvent *event)
         p.fillRect(m_stageRect, pal.stageBg);
         paintNovel(p, pal);
     }
+    // 只有真正显示载入转圈时才跑 16ms 动画定时器；正常阅读 / 翻页过渡 / 模式过渡快照都不耗电
+    bool spin = false;
+    if (m_ready && m_isComic && m_comicMode != ComicMode::Scroll
+            && !m_flipActive && !m_modeGhostActive) {
+        const int cur = canonicalSpreadStart(m_pageIndex);
+        if (!spreadReady(cur)) {
+            const bool curEntry = m_spreadCache.contains(cur);
+            const bool oldEntry = m_pagedShownStart >= 0 && m_pagedShownStart != cur
+                    && m_spreadCache.contains(m_pagedShownStart);
+            spin = m_showWaitHint || (!curEntry && !oldEntry);
+        }
+    }
+    syncLoadingSpinner(spin);
     paintChrome(p, pal);
     if (m_jumpOpen)
         paintJumpOverlay(p, pal);
@@ -2543,18 +2569,22 @@ void ReadingWindow::drawSpreadEntry(QPainter &p, const SpreadEntry &entry, const
         return;
     const QRectF stage = m_stageRect;
     const QSizeF sz = entry.logicalSize;
-    const QPointF topLeft(stage.left() + (stage.width() - sz.width()) / 2.0 + m_pan.x() + offset.x(),
-                          stage.top() + (stage.height() - sz.height()) / 2.0 + m_pan.y() + offset.y());
+    const double sc = qMax(0.05, scale);
+    const QSizeF shown(sz.width() * sc, sz.height() * sc);
+    // 缩放预览时以「内容中心 + pan」为基准缩放，pan 保持逻辑像素不随预览比例漂移，
+    // 这样鼠标锚点缩放与设置面板中心缩放在拖动过程中和清晰版落定后位置一致
+    const QPointF topLeft(stage.left() + (stage.width() - shown.width()) / 2.0 + m_pan.x() + offset.x(),
+                          stage.top() + (stage.height() - shown.height()) / 2.0 + m_pan.y() + offset.y());
     p.save();
     p.setOpacity(qBound(0.0, opacity, 1.0));
-    if (std::abs(scale - 1.0) > 0.0001) {
-        const QPointF c = stage.center();
-        p.translate(c);
-        p.scale(scale, scale);
-        p.translate(-c);
-    }
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    p.drawPixmap(QPointF(qRound(topLeft.x()), qRound(topLeft.y())), entry.pix);
+    if (std::abs(sc - 1.0) > 0.0001) {
+        p.translate(qRound(topLeft.x()), qRound(topLeft.y()));
+        p.scale(sc, sc);
+        p.drawPixmap(QPointF(0.0, 0.0), entry.pix);
+    } else {
+        p.drawPixmap(QPointF(qRound(topLeft.x()), qRound(topLeft.y())), entry.pix);
+    }
     p.restore();
 }
 
@@ -2562,11 +2592,75 @@ void ReadingWindow::drawStageLoading(QPainter &p, bool withText, const Palette &
 {
     if (!withText || m_stageRect.isEmpty())
         return;
+    const int cur = canonicalSpreadStart(m_pageIndex);
+    const QString label = pageLabelForSpread(cur);
+    const QString tip = label.isEmpty()
+            ? L10n::ui(QStringLiteral("正在载入…"))
+            : L10n::ui(QStringLiteral("正在载入 %1…")).arg(label);
+    drawLoadingIndicator(p, tip, pal);
+}
+
+void ReadingWindow::drawLoadingIndicator(QPainter &p, const QString &text, const Palette &pal) const
+{
+    Q_UNUSED(pal);
+    if (m_stageRect.isEmpty())
+        return;
+    const QString shown = text.trimmed().isEmpty() ? L10n::ui(QStringLiteral("正在载入…")) : text;
+    const QFont f = uiFont(12, true);
+    const QFontMetricsF fm(f);
+    const qreal maxTextW = qMax(40.0, qMin(280.0, m_stageRect.width() - 150.0));
+    const QString elided = fm.elidedText(shown, Qt::ElideRight, maxTextW);
+    const qreal textW = fm.horizontalAdvance(elided);
+    const qreal spinnerD = 18.0;
+    const qreal padLeft = 18.0;
+    const qreal padRight = 18.0;
+    const qreal gap = 9.0;
+    const qreal pillW = padLeft + spinnerD + gap + textW + padRight;
+    const qreal pillH = 44.0;
+    const QRectF pill(m_stageRect.center().x() - pillW / 2.0,
+                      m_stageRect.center().y() - pillH / 2.0, pillW, pillH);
     p.save();
-    p.setFont(uiFont(12));
-    p.setPen(pal.stageMuted);
-    p.drawText(m_stageRect, Qt::AlignCenter, L10n::ui(QStringLiteral("正在载入…")));
+    QPainterPath plate;
+    plate.addRoundedRect(pill, pillH / 2.0, pillH / 2.0);
+    p.fillPath(plate, QColor(0x20, 0x1d, 0x1a, 214));
+    p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(plate);
+
+    // 转圈：淡色底环 + 一段亮色弧，约 0.9 秒一圈，顺时针匀速旋转
+    const qint64 elapsed = m_spinClock.isValid() ? m_spinClock.elapsed() : 0;
+    const qreal angle = (double(elapsed % 900) / 900.0) * 360.0;
+    const QPointF sc(pill.left() + padLeft + spinnerD / 2.0, pill.center().y());
+    const QRectF ring(-spinnerD / 2.0, -spinnerD / 2.0, spinnerD, spinnerD);
+    p.save();
+    p.translate(sc);
+    p.rotate(angle);
+    p.setPen(QPen(QColor(255, 255, 255, 46), 2.3, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(ring, 0, 360 * 16);
+    p.setPen(QPen(QColor(0xf4, 0xf0, 0xe6, 245), 2.4, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(ring, 0, -250 * 16);
     p.restore();
+
+    const QRectF textRect(pill.left() + padLeft + spinnerD + gap, pill.top(),
+                          textW + 2.0, pill.height());
+    p.setFont(f);
+    p.setPen(QColor(0xf4, 0xf0, 0xe6, 240));
+    p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+    p.restore();
+}
+
+void ReadingWindow::syncLoadingSpinner(bool visible)
+{
+    if (!m_spinTimer)
+        return;
+    if (visible) {
+        if (!m_spinTimer->isActive()) {
+            m_spinClock.restart();
+            m_spinTimer->start();
+        }
+    } else if (m_spinTimer->isActive()) {
+        m_spinTimer->stop();
+    }
 }
 
 void ReadingWindow::startFlipAnimation(int fromPage, int direction, bool jumpStyle)
@@ -2822,6 +2916,7 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
 
     // ---- 单页 / 双页：画面贴满舞台，上下 / 左右都不留白边 ----
     const int curStart = canonicalSpreadStart(m_pageIndex);
+    bool loadingDrawn = false;
     if (m_flipActive) {
         const SpreadEntry *newE = spreadEntry(curStart);
         const SpreadEntry *oldE = m_flipFromPage >= 0 ? spreadEntry(m_flipFromPage) : nullptr;
@@ -2843,6 +2938,7 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
             drawSpreadEntry(p, *oldE, QPointF(), 1.0, 1.0, pal);
         } else {
             drawStageLoading(p, true, pal);
+            loadingDrawn = true;
         }
     } else if (const SpreadEntry *curE = spreadEntry(curStart)) {
         if (curE->failed) {
@@ -2852,7 +2948,7 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
             p.drawText(stage, Qt::AlignCenter, L10n::ui(QStringLiteral("这一页无法显示")));
             p.restore();
         } else {
-            // 缩放滑条拖动时不等后台重渲染：先用当前底图按缩放比例原位缩放预览，松手后再出清晰版
+            // 缩放滑条拖动 / 快捷键缩放时不等后台重渲染：先用当前底图按缩放比例原位缩放预览，松手后再出清晰版
             double previewScale = 1.0;
             if (curE->zoom > 0.01 && std::abs(m_zoom - curE->zoom) > 0.002)
                 previewScale = qBound(0.2, m_zoom / curE->zoom, 5.0);
@@ -2863,35 +2959,23 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
         const SpreadEntry *oldE = spreadEntry(m_pagedShownStart);
         if (oldE && !oldE->failed)
             drawSpreadEntry(p, *oldE, QPointF(), 1.0, 1.0, pal);
-        else
+        else {
             drawStageLoading(p, true, pal);
+            loadingDrawn = true;
+        }
     } else {
         drawStageLoading(p, true, pal);
+        loadingDrawn = true;
     }
 
-    // 解压 / 解码较慢时（>140ms）才浮现的轻量提示，避免短暂卡顿被误认为无响应；
-    // 已有任何可显示的旧帧时不再叠加提示，避免设置重渲染时闪烁
-    const bool hasVisibleFrame = (m_spreadCache.contains(curStart) && !m_spreadCache.value(curStart).failed)
-            || (m_pagedShownStart >= 0 && m_spreadCache.contains(m_pagedShownStart)
-                && !m_spreadCache.value(m_pagedShownStart).failed);
-    if (!m_flipActive && m_showWaitHint && !hasVisibleFrame) {
-        QString label = pageLabelForSpread(curStart);
+    // 切页等远页解码超过延迟阈值后，在画面正中央叠一个转圈 + 页码提示（旧页仍留在下面作过渡）；
+    // 设置重渲染 / 缩放已有旧 epoch 底图时不会进入这里，因此不会闪提示
+    if (!m_flipActive && !loadingDrawn && m_showWaitHint && !spreadReady(curStart)) {
+        const QString label = pageLabelForSpread(curStart);
         const QString tip = label.isEmpty()
                 ? L10n::ui(QStringLiteral("正在载入…"))
                 : L10n::ui(QStringLiteral("正在载入 %1…")).arg(label);
-        const QFont f = uiFont(11, true);
-        const QFontMetricsF fm(f);
-        const qreal w = fm.horizontalAdvance(tip) + 26.0;
-        const qreal h = 28.0;
-        const QRectF pill(stage.center().x() - w / 2.0, stage.bottom() - 96.0, w, h);
-        QPainterPath pp;
-        pp.addRoundedRect(pill, h / 2.0, h / 2.0);
-        p.fillPath(pp, QColor(0x20, 0x1d, 0x1a, 224));
-        p.setPen(QPen(QColor(255, 255, 255, 30), 1.0));
-        p.drawPath(pp);
-        p.setFont(f);
-        p.setPen(QColor(0xf2, 0xee, 0xe5, 238));
-        p.drawText(pill, Qt::AlignCenter, tip);
+        drawLoadingIndicator(p, tip, pal);
     }
     p.restore();
 }
@@ -2913,18 +2997,21 @@ QSizeF ReadingWindow::comicContentSize()
     if (!m_isComic || m_comic.pageCount() <= 0 || m_stageRect.isEmpty())
         return QSizeF();
     if (m_comicMode != ComicMode::Scroll) {
-        // 单页 / 双页的显示尺寸已经由后台渲染结果给出，不再为了排版在 GUI 线程解压取尺寸
+        // 单页 / 双页的显示尺寸已经由后台渲染结果给出，不再为了排版在 GUI 线程解压取尺寸；
+        // 若底图仍是上一轮尺寸（缩放 / 重新布局的过渡预览期），按 m_zoom / entry.zoom 换算成当前显示尺寸
+        auto scaledLogical = [this](const SpreadEntry *e, QSizeF *out) {
+            if (!e || e->logicalSize.isEmpty())
+                return false;
+            const double s = e->zoom > 0.01 ? (m_zoom / e->zoom) : 1.0;
+            *out = e->logicalSize * s;
+            return true;
+        };
         const int start = canonicalSpreadStart(m_pageIndex);
-        if (const SpreadEntry *e = spreadEntry(start)) {
-            if (!e->logicalSize.isEmpty())
-                return e->logicalSize;
-        }
-        if (m_pagedShownStart >= 0) {
-            if (const SpreadEntry *e = spreadEntry(m_pagedShownStart)) {
-                if (!e->logicalSize.isEmpty())
-                    return e->logicalSize;
-            }
-        }
+        QSizeF out;
+        if (scaledLogical(spreadEntry(start), &out))
+            return out;
+        if (m_pagedShownStart >= 0 && scaledLogical(spreadEntry(m_pagedShownStart), &out))
+            return out;
         return QSizeF(m_stageRect.width() * m_zoom, m_stageRect.height() * m_zoom);
     }
     QVector<int> pages;
@@ -3026,6 +3113,7 @@ void ReadingWindow::resetComicRendering()
     m_preloadSpreads.clear();
     if (m_waitHintTimer)
         m_waitHintTimer->stop();
+    syncLoadingSpinner(false);
     m_showWaitHint = false;
     clearThumbCache();
 }
@@ -3045,6 +3133,7 @@ void ReadingWindow::invalidateScaledCache()
     m_preloadSpreads.clear();
     if (m_waitHintTimer)
         m_waitHintTimer->stop();
+    syncLoadingSpinner(false);
     m_showWaitHint = false;
     m_flipFromPage = -1;
     if (m_isComic && m_comic.pageCount() > 0 && m_comicMode != ComicMode::Scroll) {
@@ -3643,6 +3732,10 @@ void ReadingWindow::setComicMode(ComicMode mode, bool persist)
         update();
         return;
     }
+    if (m_waitHintTimer)
+        m_waitHintTimer->stop();
+    syncLoadingSpinner(false);
+    m_showWaitHint = false;
     beginModeGhost();
     if (m_comicMode == ComicMode::Scroll)
         m_pageIndex = currentScrollPage();
@@ -4137,8 +4230,14 @@ void ReadingWindow::setComicZoom(double zoom)
         return;
     stopSmoothScroll();
     if (m_settingSliderDragging) {
-        // 拖动缩放滑条：只改数值，画面用旧底图按比例即时预览；停顿 / 松手后出清晰重渲染
+        // 拖动缩放滑条：以舞台中心为锚点（pan 随缩放同比变化），只改数值，画面用旧底图按比例即时预览；
+        // 停顿 / 松手后出清晰重渲染
+        const double factor = z / qMax(0.001, m_zoom);
         m_zoom = z;
+        if (m_comicMode != ComicMode::Scroll) {
+            m_pan *= factor;
+            clampPan();
+        }
         m_geometryDirtyWhileDrag = true;
         if (m_settingCommitTimer) {
             m_settingCommitTimer->stop();
@@ -4158,7 +4257,72 @@ void ReadingWindow::setComicZoom(double zoom)
         m_scrollY = qBound(0.0, frac * newMax, newMax);
         m_pageIndex = currentScrollPage();
     } else {
+        const double factor = z / qMax(0.001, m_zoom);
         m_zoom = z;
+        m_pan *= factor;
+        clampPan();
+    }
+    invalidateScaledCache();
+    rebuildHits();
+    update();
+    schedulePreload();
+}
+
+void ReadingWindow::setComicZoomAt(double zoom, const QPointF &anchorPos)
+{
+    if (!m_isComic || !m_ready)
+        return;
+    const double z = qBound(kMinZoom, zoom, kMaxZoom);
+    if (qFuzzyCompare(z, m_zoom))
+        return;
+    QPointF anchor = anchorPos;
+    if (!m_stageRect.contains(anchor))
+        anchor = m_stageRect.center();
+    stopSmoothScroll();
+    if (m_settingSliderDragging) {
+        setComicZoom(z);
+        return;
+    }
+    if (m_comicMode == ComicMode::Scroll) {
+        ensureScrollMetrics();
+        const double oldW = qMax(1.0, m_scrollDisplayW);
+        const double anchorLocalY = anchor.y() - m_stageRect.top();
+        const double oldContentY = m_scrollY + anchorLocalY;
+        const double anchorLocalX = anchor.x() - m_stageRect.left();
+        const double oldContentX = anchorLocalX - (m_stageRect.width() - oldW) / 2.0 + m_scrollPanX;
+        const double relX = oldContentX / oldW;
+        const int pc = m_comic.pageCount();
+        int pg = qBound(0, m_pageIndex, qMax(0, pc - 1));
+        double relY = 0.0;
+        const double probe = qBound(0.0, oldContentY, qMax(0.0, m_scrollTotalH - 0.001));
+        for (int i = 0; i < pc; ++i) {
+            const double top = m_scrollTops.value(i, 0.0);
+            const double h = qMax(1.0, m_scrollHeights.value(i, 0.0));
+            if (probe < top + h || i == pc - 1) {
+                pg = i;
+                relY = qBound(0.0, (probe - top) / h, 1.0);
+                break;
+            }
+        }
+        m_zoom = z;
+        m_scrollMetricsDirty = true;
+        ensureScrollMetrics();
+        const double newW = qMax(1.0, m_scrollDisplayW);
+        const double maxY = qMax(0.0, m_scrollTotalH - m_stageRect.height());
+        const double newAnchorY = m_scrollTops.value(pg, 0.0) + relY * m_scrollHeights.value(pg, 0.0);
+        m_scrollY = qBound(0.0, newAnchorY - anchorLocalY, maxY);
+        const double newPanX = (m_stageRect.width() - newW) / 2.0 + relX * newW - anchorLocalX;
+        m_scrollPanX = qBound(0.0, newPanX, qMax(0.0, newW - m_stageRect.width()));
+        m_pageIndex = currentScrollPage();
+    } else {
+        // 以鼠标所在画面点为锚：缩放前后该点下的漫画内容保持不动，超出边界时再夹回可平移范围
+        const double factor = z / qMax(0.001, m_zoom);
+        const double dx = anchor.x() - m_stageRect.center().x();
+        const double dy = anchor.y() - m_stageRect.center().y();
+        const QPointF newPan(m_pan.x() * factor + dx * (1.0 - factor),
+                             m_pan.y() * factor + dy * (1.0 - factor));
+        m_zoom = z;
+        m_pan = newPan;
         clampPan();
     }
     invalidateScaledCache();
@@ -5350,6 +5514,8 @@ void ReadingWindow::closeEvent(QCloseEvent *event)
         m_modeGhostTimer->stop();
     if (m_waitHintTimer)
         m_waitHintTimer->stop();
+    if (m_spinTimer)
+        m_spinTimer->stop();
     stopThumbPreview();
     if (m_ready) {
         saveProgressNow();
@@ -5502,12 +5668,20 @@ void ReadingWindow::keyPressEvent(QKeyEvent *event)
             setComicMode(ComicMode::Scroll, true);
             break;
         case Qt::Key_Plus:
-        case Qt::Key_Equal:
-            setComicZoom(m_zoom * 1.15);
+        case Qt::Key_Equal: {
+            QPointF anchor(mapFromGlobal(QCursor::pos()));
+            if (!m_stageRect.contains(anchor))
+                anchor = m_stageRect.center();
+            setComicZoomAt(m_zoom * 1.15, anchor);
             break;
-        case Qt::Key_Minus:
-            setComicZoom(m_zoom / 1.15);
+        }
+        case Qt::Key_Minus: {
+            QPointF anchor(mapFromGlobal(QCursor::pos()));
+            if (!m_stageRect.contains(anchor))
+                anchor = m_stageRect.center();
+            setComicZoomAt(m_zoom / 1.15, anchor);
             break;
+        }
         case Qt::Key_0:
             setComicZoom(1.0);
             break;
@@ -5607,6 +5781,7 @@ void ReadingWindow::mousePressEvent(QMouseEvent *event)
             m_settingSliderDragging = true;
             m_activeSettingSlider = h->arg;
             m_geometryDirtyWhileDrag = false;
+            setCursor(Qt::PointingHandCursor);
             if (m_settingCommitTimer)
                 m_settingCommitTimer->stop();
             if (m_chromeTimer)
@@ -5621,6 +5796,7 @@ void ReadingWindow::mousePressEvent(QMouseEvent *event)
             // 拖动只更新进度条预览（滑块 + 目标页码气泡），松手才真正跳页：
             // 原来每移动 1 像素就同步解码 / 缩放一次页面，拖动会明显卡顿
             m_draggingSlider = true;
+            setCursor(Qt::PointingHandCursor);
             m_sliderDragRatio = qBound(0.0, (pos.x() - m_progressRect.left()) / qMax(1.0, m_progressRect.width()), 1.0);
             if (m_chromeTimer)
                 m_chromeTimer->stop();
@@ -5700,11 +5876,13 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
     }
 
     if (m_settingSliderDragging) {
+        setCursor(Qt::PointingHandCursor);
         applySettingSliderFromX(m_activeSettingSlider, pos.x());
         return;
     }
 
     if (m_draggingSlider) {
+        setCursor(Qt::PointingHandCursor);
         if (m_progressRect.width() > 1.0) {
             m_sliderDragRatio = qBound(0.0, (pos.x() - m_progressRect.left()) / m_progressRect.width(), 1.0);
             if (m_isComic)
@@ -5758,7 +5936,7 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
     const Hit *h = hitAt(pos);
     setHover(h ? h->kind : HitKind::None, h ? h->arg : -1);
     if (h && h->kind == HitKind::Slider) {
-        setCursor(Qt::SizeHorCursor);
+        setCursor(Qt::PointingHandCursor);
         return;
     }
     if (h && h->kind == HitKind::ProgressTrack) {
@@ -5883,9 +6061,10 @@ void ReadingWindow::wheelEvent(QWheelEvent *event)
 
     if (event->modifiers() & Qt::ControlModifier) {
         if (dy != 0) {
-            if (m_isComic)
-                setComicZoom(m_zoom * (dy > 0 ? 1.12 : 1.0 / 1.12));
-            else
+            if (m_isComic) {
+                const QPointF anchor = m_stageRect.contains(pos) ? pos : m_stageRect.center();
+                setComicZoomAt(m_zoom * (dy > 0 ? 1.12 : 1.0 / 1.12), anchor);
+            } else
                 setNovelFont(m_novelFontPx + (dy > 0 ? 2 : -2));
         }
         event->accept();
