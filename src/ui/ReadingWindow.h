@@ -30,6 +30,7 @@ class QMoveEvent;
 class QPaintEvent;
 class QResizeEvent;
 class QTextDocument;
+class QThreadPool;
 class QWheelEvent;
 
 /**
@@ -144,6 +145,65 @@ private:
         qreal dpr = 1.0;
         QPixmap pix;
     };
+    /** 单页 / 双页的一整组跨页图：解码、调色、缩放、拼合都在后台线程完成，GUI 只负责贴图 */
+    struct SpreadEntry
+    {
+        int start = -1;
+        QVector<int> pages;
+        QPixmap pix;
+        QSizeF logicalSize;
+        bool failed = false;
+    };
+    /** 进度条悬停 / 拖动时的缩略图预览（同一跨页的两页会先在后台拼成一张小图） */
+    struct ThumbEntry
+    {
+        QPixmap pix;
+        QSizeF logicalSize;
+    };
+    /** 后台渲染任务回传结果（纯数据，可跨线程传递） */
+    struct PagedRenderResult
+    {
+        quint64 epoch = 0;
+        quint64 preloadJobId = 0;
+        int start = -1;
+        QVector<int> pages;
+        QVector<QSize> nativeSizes;
+        QImage image;
+        QSizeF logicalSize;
+        bool failed = false;
+        bool preload = false;
+    };
+    struct ScaledRenderResult
+    {
+        quint64 epoch = 0;
+        quint64 preloadJobId = 0;
+        int page = -1;
+        QSize target;
+        qreal dpr = 1.0;
+        QImage image;
+        QSize nativeSize;
+        bool failed = false;
+        bool preload = false;
+        QString key;
+    };
+    struct ThumbRenderResult
+    {
+        quint64 epoch = 0;
+        int key = -1;
+        QVector<int> pages;
+        QVector<QSize> nativeSizes;
+        QImage image;
+        bool failed = false;
+    };
+    /** 进度条某个比例对应的目标页 / 双页跨页（气泡文案与缩略图预览共用同一套换算） */
+    struct ComicProgressTarget
+    {
+        int episode = -1;
+        int start = 0;
+        int count = 0;
+        int local = 0;
+        QVector<int> pages;
+    };
 
     // ---- 窗口外观 / 布局 ----
     void updateCardGeometry();
@@ -196,7 +256,11 @@ private:
     void drawIconButton(QPainter &p, const QRectF &rect, HitKind kind, bool hover, bool pressed,
                         const Palette &pal) const;
     void drawSlider(QPainter &p, const QRectF &rect, double ratio, const Palette &pal) const;
+    void drawThumbPreview(QPainter &p, const QRectF &track, qreal cy, double hoverRatio, const Palette &pal) const;
     QString progressBubbleText(double ratio) const;
+    ComicProgressTarget comicProgressTarget(double ratio) const;
+    QString pageLabelForSpread(int start) const;
+    void drawStageLoading(QPainter &p, bool withText, const Palette &pal) const;
 
     // ---- 命中与交互 ----
     void activateHit(const Hit &hit);
@@ -233,26 +297,44 @@ private:
     void prevComicStep();
     void scrollComicBy(double delta);
     void setComicZoom(double zoom);
-    QImage imageFor(int page);
-    QPixmap scaledPage(int page, const QSize &target);
-    void trimImageCache();
+    QPixmap scrollScaledPage(int page, const QSize &target);
     void invalidateScaledCache();
+    void resetComicRendering();       // 换书时清空缓存、在途任务与预览状态
     void schedulePreload();
     void pumpPreload();
-    void warmScaledSpread(int page);
+    int canonicalSpreadStart(int pageIndex) const;
+    const SpreadEntry *spreadEntry(int start) const;
+    void insertSpreadEntry(const SpreadEntry &entry);
+    void trimSpreadCache();
+    QSet<int> protectedSpreadStarts() const;
+    void ensureSpreadRender(int start, bool foreground);
+    void submitPagedRender(int start, bool preload);
+    void submitScaledRender(int page, const QSize &target, bool preload);
+    void submitThumbRender(int key, const QVector<int> &pages);
+    void handlePagedResult(const PagedRenderResult &r);
+    void handleScaledResult(const ScaledRenderResult &r);
+    void handleThumbResult(const ThumbRenderResult &r);
+    void showCurrentPagedSpread(int flipDir);
+    void startEnterAnimation(int targetStart);
     void ensureScrollMetrics();
     int currentScrollPage();
     void centerScrollOnPage(int page);
     void clampScroll();
 
-    // 翻页过渡（单页 / 双页：旧页轻推淡出、新页滑入）
+    // 进度条缩略图预览（悬停停留后 / 拖动立刻出现；后台小图解码，只保留最新等待目标）
+    void ensureThumbPreview(double ratio);
+    void stopThumbPreview();
+    bool thumbPreviewActive() const;
+    double progressHoverRatio() const;
+    QString scaledCacheKey(int page, const QSize &target, qreal dpr) const;
+
+    // 翻页过渡（单页 / 双页：相邻页滑动，跨页大跳用柔和淡入 + 轻微缩放）
     QVector<int> spreadPages(int pageIndex) const;
-    void spreadTargets(const QVector<int> &pages, QVector<QSize> *targets, double *totalW);
-    void drawSpread(QPainter &p, const QVector<int> &pages, const QPointF &offset, qreal opacity, const Palette &pal);
-    void startFlipAnimation(int fromPage, int direction);
+    void drawSpreadEntry(QPainter &p, const SpreadEntry &entry, const QPointF &offset, qreal opacity,
+                         qreal scale, const Palette &pal) const;
+    void startFlipAnimation(int fromPage, int direction, bool jumpStyle = false);
     void stopFlipAnimation();
     void tickFlipAnimation();
-    bool isFlipProtectedPage(int page) const;
 
     // 平滑滚动（小说正文 / 漫画卷轴）
     void smoothScrollTo(double target);
@@ -343,11 +425,38 @@ private:
 
     // ---- 翻页过渡动画 ----
     bool m_flipActive = false;
-    int m_flipFromPage = 0;
+    bool m_flipJumpStyle = false;   // true：跨页大跳 / 首次载入，淡入 + 轻微缩放；false：相邻翻页滑动
+    int m_flipFromPage = -1;        // 过渡起始跨页起点（-1 表示没有旧页，直接淡入新页）
     int m_flipDirection = 1;
     double m_flipProgress = 0.0;
     QElapsedTimer m_flipClock;
     QTimer *m_flipTimer = nullptr;
+    int m_pagedShownStart = -1;     // 画面上当前显示的跨页起点（等待远页载入时保留旧页）
+    QTimer *m_waitHintTimer = nullptr;
+    bool m_showWaitHint = false;    // 远页渲染较慢时，延迟显示的轻量「载入中」提示
+
+    // ---- 后台漫画页面渲染 ----
+    std::shared_ptr<const ComicSeries> m_renderSeries;
+    QThreadPool *m_renderPool = nullptr;    // 当前页 / 可见页：2 线程（双页可并行解码）
+    QThreadPool *m_preloadPool = nullptr;   // 邻近页预加载：1 线程，绝不挤占前台
+    QThreadPool *m_thumbPool = nullptr;     // 进度条缩略图：1 线程
+    quint64 m_renderEpoch = 0;              // 缓存 / 布局 / 亮度变化时递增，旧任务结果直接丢弃
+    QHash<int, SpreadEntry> m_spreadCache;
+    QList<int> m_spreadOrder;
+    QSet<int> m_pendingSpreadStarts;
+    QSet<QString> m_pendingScaledKeys;
+    quint64 m_preloadJobId = 0;
+    QVector<int> m_preloadSpreads;
+    QHash<int, ThumbEntry> m_thumbCache;
+    QList<int> m_thumbOrder;
+    QSet<int> m_thumbFailedKeys;
+    QTimer *m_thumbHoverTimer = nullptr;
+    bool m_thumbHoverActive = false;
+    int m_thumbWantedKey = -1;
+    QVector<int> m_thumbWantedPages;
+    int m_thumbInFlightKey = -1;
+    quint64 m_thumbSerial = 0;
+    // 把旧的 ScaledEntry 留给卷轴模式 / 小说以外不再使用的原图缓存字段已移除，避免误在 GUI 线程解码
 
     // ---- 平滑滚动 ----
     QTimer *m_scrollTimer = nullptr;
@@ -365,10 +474,8 @@ private:
     int m_pageIndex = 0;
     double m_zoom = 1.0;
     QPointF m_pan;
-    QHash<int, QImage> m_images;
-    QList<int> m_imageOrder;
     QSet<int> m_failedPages;
-    QVector<ScaledEntry> m_scaledCache;
+    QVector<ScaledEntry> m_scaledCache;   // 卷轴模式当前宽度下已渲染的页（同样由后台线程生成）
     QHash<int, QSize> m_pageSizes;
     QVector<double> m_scrollHeights;
     QVector<double> m_scrollTops;

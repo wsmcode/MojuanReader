@@ -26,6 +26,7 @@ public:
     QString pageName(int index) const;
     QImage image(int index, QString *error = nullptr) const;
     QSize imageSize(int index, QString *error = nullptr) const;
+    QImage thumbnail(int index, const QSize &box, QSize *nativeSize = nullptr, QString *error = nullptr) const;
 
     int episodeCount() const { return m_docs.size(); }
     QString episodeTitle(int episode) const { return m_titles.value(episode); }

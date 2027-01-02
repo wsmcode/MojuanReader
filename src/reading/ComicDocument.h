@@ -29,8 +29,14 @@ public:
     QString pageName(int index) const { return m_names.value(index); }
     /** 解码第 index 页；失败返回空 QImage 并写入 error */
     QImage image(int index, QString *error = nullptr) const;
-    /** 只读图片头拿尺寸（卷轴模式排版用，不解码整张图）；失败返回无效 QSize */
+    /** 只读取图片头拿尺寸（卷轴模式排版用，不解码整张图）；失败返回无效 QSize */
     QSize imageSize(int index, QString *error = nullptr) const;
+    /**
+     * 解码第 index 页的缩略图：按 box 等比缩小（优先让 QImageReader 按目标尺寸解码，
+     * 进度条悬停预览用，避免为一张小图完整解码大页）。
+     * nativeSize 返回原图像素尺寸，供界面缓存页面宽高比；失败返回空图并写入 error。
+     */
+    QImage thumbnail(int index, const QSize &box, QSize *nativeSize = nullptr, QString *error = nullptr) const;
 
 private:
     BookFile m_file;

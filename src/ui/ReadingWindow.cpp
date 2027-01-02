@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFontMetricsF>
+#include <QFutureWatcher>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -26,8 +27,10 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QThreadPool>
 #include <QWheelEvent>
 #include <QWindow>
+#include <QtConcurrent>
 #include <QtMath>
 
 #include <cmath>
@@ -50,8 +53,16 @@ constexpr int kCornerRadius = 10;
 constexpr int kTopChromeH = 56;        // 浮层顶条（含底部渐隐余量）
 constexpr int kBottomChromeH = 64;     // 浮层底条
 constexpr int kChromeHideMs = 2600;    // 鼠标静止多久后浮层自动隐藏
-constexpr int kFlipMs = 190;           // 漫画翻页过渡时长（毫秒）
-constexpr double kFlipSlideRatio = 0.055; // 翻页过渡时旧 / 新页最大横向位移（相对舞台宽度）
+constexpr int kFlipMs = 200;            // 相邻页翻页过渡时长（毫秒）
+constexpr int kJumpMs = 300;            // 跨页大跳 / 首次载入的「淡出 → 淡入」过场时长
+constexpr double kFlipSlideRatio = 0.06; // 翻页过渡时旧 / 新页最大横向位移（相对舞台宽度）
+constexpr int kWaitHintDelayMs = 140;   // 远页解码超过这个时间才显示「载入中」，避免瞬时闪烁
+constexpr int kThumbHoverDelayMs = 130; // 进度条悬停多久后弹出缩略图预览（拖动时立即出现）
+constexpr int kSpreadCacheLimit = 6;    // 单页 / 双页跨页缓存（含前后相邻预加载）
+constexpr int kScrollScaledLimit = 10;  // 卷轴模式页面缓存条数
+constexpr int kThumbCacheLimit = 24;    // 进度条缩略图 LRU 缓存
+constexpr double kPreviewMaxW = 208.0;  // 缩略图预览最大逻辑宽度
+constexpr double kPreviewMaxH = 148.0;  // 缩略图预览最大逻辑高度
 constexpr int kSmoothIntervalMs = 16;  // 平滑滚动刷新间隔（约 60fps）
 constexpr int kPixelTurnThreshold = 90; // 高精度滚轮 / 触控板累计多少像素翻一页
 // 画面不再留四周白边（上下 / 左右都贴满窗口）；双页与卷轴的页间距（中间缝隙）由设置面板控制，默认 0
@@ -265,6 +276,39 @@ ReadingWindow::ReadingWindow(Database *database, AppSettings *settings, QWidget 
     m_flipTimer->setInterval(16);
     connect(m_flipTimer, &QTimer::timeout, this, &ReadingWindow::tickFlipAnimation);
 
+    // 后台渲染池：前台（当前页 / 可见页）2 线程，预加载与缩略图各 1 线程；
+    // 把解压 / 解码 / 平滑缩放 / 调色全部移出 GUI 线程，翻页动画与拖动进度条才不会被一页大图卡住
+    m_renderPool = new QThreadPool(this);
+    m_renderPool->setMaxThreadCount(2);
+    m_preloadPool = new QThreadPool(this);
+    m_preloadPool->setMaxThreadCount(1);
+    m_thumbPool = new QThreadPool(this);
+    m_thumbPool->setMaxThreadCount(1);
+
+    m_waitHintTimer = new QTimer(this);
+    m_waitHintTimer->setSingleShot(true);
+    m_waitHintTimer->setInterval(kWaitHintDelayMs);
+    connect(m_waitHintTimer, &QTimer::timeout, this, [this] {
+        if (!m_ready || !m_isComic || m_comicMode == ComicMode::Scroll)
+            return;
+        const int cur = canonicalSpreadStart(m_pageIndex);
+        if (!m_spreadCache.contains(cur) || m_spreadCache.value(cur).failed)
+            m_showWaitHint = true;
+        update();
+    });
+
+    m_thumbHoverTimer = new QTimer(this);
+    m_thumbHoverTimer->setSingleShot(true);
+    m_thumbHoverTimer->setInterval(kThumbHoverDelayMs);
+    connect(m_thumbHoverTimer, &QTimer::timeout, this, [this] {
+        if (!m_ready || !m_isComic || m_draggingSlider || !m_chromeVisible
+                || m_hoverKind != HitKind::ProgressTrack)
+            return;
+        m_thumbHoverActive = true;
+        ensureThumbPreview(progressHoverRatio());
+        update();
+    });
+
     // 小说正文 / 漫画卷轴的平滑滚动
     m_scrollTimer = new QTimer(this);
     m_scrollTimer->setTimerType(Qt::PreciseTimer);
@@ -405,10 +449,13 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
         m_adPages.clear();
         if (m_database && m_database->isOpen())
             m_adPages = ReadingDao(*m_database).adPages(bookId);
+        // 交给后台线程的是只读副本：ComicDocument / ZipArchive 的读取方法都是 const 且每次调用独立开文件
+        m_renderSeries = std::make_shared<const ComicSeries>(m_comic);
     } else {
         if (!m_novel.open(*readable, &openErr))
             return fail(openErr);
         m_adPages.clear();
+        m_renderSeries.reset();
     }
 
     // ---- 偏好 ----
@@ -440,18 +487,18 @@ bool ReadingWindow::loadBook(qint64 bookId, qint64 startFileId, QString *error)
     m_sliderDragRatio = 0.0;
     stopSmoothScroll();
     stopFlipAnimation();
-    m_preloadQueue.clear();
-    m_preloadPending = false;
+    resetComicRendering();
     m_scrollMetricsDirty = true;
     m_pageSizes.clear();
     m_scrollTops.clear();
     m_scrollHeights.clear();
     m_scrollTotalH = 0.0;
     m_scrollDisplayW = 0.0;
-    m_images.clear();
-    m_imageOrder.clear();
     m_failedPages.clear();
-    invalidateScaledCache();
+    m_pagedShownStart = -1;
+    m_showWaitHint = false;
+    if (m_waitHintTimer)
+        m_waitHintTimer->stop();
 
     m_novelFontPx = m_settings ? m_settings->novelFontSize() : 18;
     m_novelLineHeight = m_settings ? m_settings->novelLineHeight() : 1.8;
@@ -1243,64 +1290,115 @@ void ReadingWindow::drawSlider(QPainter &p, const QRectF &rect, double ratio, co
         p.drawEllipse(knob, 3.0, 3.0);
     }
 
-    // 预览气泡（鼠标停在 / 拖动进度条时，显示目标页 / 章节 + 百分比）
+    // 预览：小说保留紧凑的章节气泡；漫画用缩略图卡片（悬停停留后 / 拖动时立刻出现）
     if (active && rect.width() > 1.0) {
         const double hoverRatio = m_draggingSlider
                 ? qBound(0.0, ratio, 1.0)
-                : qBound(0.0, (m_mousePos.x() - rect.left()) / rect.width(), 1.0);
-        const QString tip = progressBubbleText(hoverRatio);
-        if (!tip.isEmpty()) {
-            QFont f = uiFont(11, true);
-            const QFontMetricsF fm(f);
-            const qreal bw = qMin<qreal>(220.0, fm.horizontalAdvance(tip) + 24.0);
-            const qreal bh = 26.0;
-            qreal bx = track.left() + track.width() * hoverRatio - bw / 2.0;
-            bx = qBound(m_cardRect.left() + 8.0, bx, m_cardRect.right() - 8.0 - bw);
-            const QRectF bubble(bx, cy - 18.0 - bh, bw, bh);
-            QPainterPath bp;
-            bp.addRoundedRect(bubble, 8.0, 8.0);
-            p.fillPath(bp, QColor(0x24, 0x21, 0x1e, 245));
-            p.setPen(QPen(QColor(255, 255, 255, 34), 1.0));
-            p.drawPath(bp);
-            // 小三角指向进度条
-            const qreal tipX = qBound(bubble.left() + 12.0,
-                                      track.left() + track.width() * hoverRatio,
-                                      bubble.right() - 12.0);
-            QPainterPath tri;
-            tri.moveTo(tipX - 5.0, bubble.bottom() - 0.5);
-            tri.lineTo(tipX + 5.0, bubble.bottom() - 0.5);
-            tri.lineTo(tipX, bubble.bottom() + 5.0);
-            tri.closeSubpath();
-            p.fillPath(tri, QColor(0x24, 0x21, 0x1e, 245));
-            p.setFont(f);
-            p.setPen(QColor(0xf2, 0xee, 0xe5));
-            p.drawText(bubble, Qt::AlignCenter, fm.elidedText(tip, Qt::ElideRight, bw - 12.0));
+                : progressHoverRatio();
+        if (m_isComic) {
+            if (m_draggingSlider || (m_thumbHoverActive && hovered))
+                drawThumbPreview(p, track, cy, hoverRatio, pal);
+        } else {
+            const QString tip = progressBubbleText(hoverRatio);
+            if (!tip.isEmpty()) {
+                QFont f = uiFont(11, true);
+                const QFontMetricsF fm(f);
+                const qreal bw = qMin<qreal>(220.0, fm.horizontalAdvance(tip) + 24.0);
+                const qreal bh = 26.0;
+                qreal bx = track.left() + track.width() * hoverRatio - bw / 2.0;
+                bx = qBound(m_cardRect.left() + 8.0, bx, m_cardRect.right() - 8.0 - bw);
+                const QRectF bubble(bx, cy - 18.0 - bh, bw, bh);
+                QPainterPath bp;
+                bp.addRoundedRect(bubble, 8.0, 8.0);
+                p.fillPath(bp, QColor(0x24, 0x21, 0x1e, 245));
+                p.setPen(QPen(QColor(255, 255, 255, 34), 1.0));
+                p.drawPath(bp);
+                const qreal tipX = qBound(bubble.left() + 12.0,
+                                          track.left() + track.width() * hoverRatio,
+                                          bubble.right() - 12.0);
+                QPainterPath tri;
+                tri.moveTo(tipX - 5.0, bubble.bottom() - 0.5);
+                tri.lineTo(tipX + 5.0, bubble.bottom() - 0.5);
+                tri.lineTo(tipX, bubble.bottom() + 5.0);
+                tri.closeSubpath();
+                p.fillPath(tri, QColor(0x24, 0x21, 0x1e, 245));
+                p.setFont(f);
+                p.setPen(QColor(0xf2, 0xee, 0xe5));
+                p.drawText(bubble, Qt::AlignCenter, fm.elidedText(tip, Qt::ElideRight, bw - 12.0));
+            }
         }
     }
     p.restore();
+}
+
+double ReadingWindow::progressHoverRatio() const
+{
+    if (m_progressRect.width() <= 1.0)
+        return 0.0;
+    return qBound(0.0, (m_mousePos.x() - m_progressRect.left()) / m_progressRect.width(), 1.0);
+}
+
+ReadingWindow::ComicProgressTarget ReadingWindow::comicProgressTarget(double ratio) const
+{
+    ComicProgressTarget t;
+    if (!m_isComic)
+        return t;
+    const int pc = m_comic.pageCount();
+    if (pc <= 0)
+        return t;
+    ratio = qBound(0.0, ratio, 1.0);
+    const int cur = qBound(0, m_pageIndex, pc - 1);
+    t.episode = m_comic.episodeOfPage(cur);
+    t.start = t.episode >= 0 ? m_comic.firstPageOfEpisode(t.episode) : 0;
+    t.count = t.episode >= 0 ? qMax(1, m_comic.episodePageCount(t.episode)) : qMax(1, pc);
+    t.local = qBound(0, int(std::floor(ratio * t.count)), t.count - 1);
+    if (m_comicMode == ComicMode::Double) {
+        const auto sp = ReaderMath::spreadForPage(t.local, t.count, true);
+        t.pages.append(t.start + sp.first);
+        if (sp.second >= 0)
+            t.pages.append(t.start + sp.second);
+    } else {
+        t.pages.append(t.start + t.local);
+    }
+    return t;
+}
+
+QString ReadingWindow::pageLabelForSpread(int start) const
+{
+    if (!m_isComic || m_comic.pageCount() <= 0)
+        return QString();
+    const int pc = m_comic.pageCount();
+    start = qBound(0, start, pc - 1);
+    const int ep = m_comic.episodeOfPage(start);
+    const int epStart = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
+    const QVector<int> pages = spreadPages(start);
+    const QString prefix = m_comic.episodeCount() > 1 && ep >= 0
+            ? L10n::ui(QStringLiteral("第 %1 集 · ")).arg(ep + 1) : QString();
+    const int firstLocal = pages.value(0, start) - epStart + 1;
+    if (pages.size() == 2) {
+        const int secondLocal = pages.at(1) - epStart + 1;
+        return prefix + L10n::ui(QStringLiteral("第 %1–%2 页")).arg(firstLocal).arg(secondLocal);
+    }
+    return prefix + L10n::ui(QStringLiteral("第 %1 页")).arg(firstLocal);
 }
 
 QString ReadingWindow::progressBubbleText(double ratio) const
 {
     ratio = qBound(0.0, ratio, 1.0);
     if (m_isComic) {
-        const int pc = m_comic.pageCount();
-        if (pc <= 0)
+        const ComicProgressTarget tg = comicProgressTarget(ratio);
+        if (tg.pages.isEmpty())
             return QString();
-        const int cur = qBound(0, m_pageIndex, pc - 1);
-        const int ep = m_comic.episodeOfPage(cur);
-        const int start = ep >= 0 ? m_comic.firstPageOfEpisode(ep) : 0;
-        const int cnt = ep >= 0 ? qMax(1, m_comic.episodePageCount(ep)) : qMax(1, pc);
-        const int local = qBound(0, int(std::floor(ratio * cnt)), cnt - 1);
-        const QString prefix = m_comic.episodeCount() > 1 && ep >= 0
-                ? L10n::ui(QStringLiteral("第 %1 集 · ")).arg(ep + 1) : QString();
+        const QString prefix = m_comic.episodeCount() > 1 && tg.episode >= 0
+                ? L10n::ui(QStringLiteral("第 %1 集 · ")).arg(tg.episode + 1) : QString();
         if (m_comicMode == ComicMode::Double) {
-            const auto sp = ReaderMath::spreadForPage(local, cnt, true);
+            const auto sp = ReaderMath::spreadForPage(tg.local, tg.count, true);
             if (sp.second >= 0)
                 return prefix + L10n::ui(QStringLiteral("第 %1–%2 页 · %3%")).arg(sp.first + 1).arg(sp.second + 1)
-                        .arg(qRound(double(sp.first) / cnt * 100.0));
+                        .arg(qRound(double(sp.first) / tg.count * 100.0));
         }
-        return prefix + L10n::ui(QStringLiteral("第 %1 页 · %2%")).arg(local + 1).arg(qRound(double(local) / cnt * 100.0));
+        return prefix + L10n::ui(QStringLiteral("第 %1 页 · %2%")).arg(tg.local + 1)
+                .arg(qRound(double(tg.local) / tg.count * 100.0));
     }
     const int cc = m_novel.chapterCount();
     if (cc <= 0)
@@ -1312,6 +1410,103 @@ QString ReadingWindow::progressBubbleText(double ratio) const
     if (title.size() > 12)
         title = title.left(11) + QStringLiteral("…");
     return QStringLiteral("%1 · %2%").arg(title).arg(qRound((ch + frac) / cc * 100.0));
+}
+
+void ReadingWindow::drawThumbPreview(QPainter &p, const QRectF &track, qreal cy, double hoverRatio,
+                                     const Palette &pal) const
+{
+    if (!m_isComic || track.width() <= 1.0)
+        return;
+    const ComicProgressTarget tg = comicProgressTarget(hoverRatio);
+    if (tg.pages.isEmpty())
+        return;
+    const int key = tg.pages.first();
+    const auto cacheIt = m_thumbCache.constFind(key);
+    const bool failed = (cacheIt == m_thumbCache.constEnd()) && m_thumbFailedKeys.contains(key);
+    const bool loading = (cacheIt == m_thumbCache.constEnd()) && !failed;
+
+    QSizeF imgSize;
+    if (cacheIt != m_thumbCache.constEnd() && !cacheIt->logicalSize.isEmpty()) {
+        imgSize = cacheIt->logicalSize;
+    } else {
+        // 还没拿到缩略图时，用已经缓存的页面宽高估算占位框比例，避免卡片忽大忽小
+        double aspect = 3.0 / 4.0;
+        if (tg.pages.size() == 2) {
+            double w = 0.0, h = 0.0;
+            for (int pg : tg.pages) {
+                const QSize sz = m_pageSizes.value(pg, QSize(3, 4));
+                w += qMax(1, sz.width());
+                h = qMax(h, double(qMax(1, sz.height())));
+            }
+            aspect = w / qMax(1.0, h);
+        } else {
+            const QSize sz = m_pageSizes.value(tg.pages.first(), QSize(3, 4));
+            aspect = double(qMax(1, sz.width())) / double(qMax(1, sz.height()));
+        }
+        imgSize = QSizeF(kPreviewMaxH * aspect, kPreviewMaxH);
+        if (imgSize.width() > kPreviewMaxW) {
+            const double s = kPreviewMaxW / imgSize.width();
+            imgSize *= s;
+        }
+        if (imgSize.height() > kPreviewMaxH) {
+            const double s = kPreviewMaxH / imgSize.height();
+            imgSize *= s;
+        }
+    }
+
+    const QString tip = progressBubbleText(hoverRatio);
+    const QFont f = uiFont(11, true);
+    const QFontMetricsF fm(f);
+    const qreal pad = 6.0;
+    const qreal labelH = 22.0;
+    const qreal imgGap = 5.0;
+    const qreal labelW = qMin<qreal>(kPreviewMaxW, fm.horizontalAdvance(tip));
+    const qreal cardW = qMax<qreal>(90.0, qMax(imgSize.width(), labelW) + pad * 2.0);
+    const qreal cardH = imgSize.height() + imgGap + labelH + pad * 2.0;
+    qreal bx = track.left() + track.width() * hoverRatio - cardW / 2.0;
+    bx = qBound(m_cardRect.left() + 8.0, bx, m_cardRect.right() - 8.0 - cardW);
+    const qreal bottom = cy - 16.0;
+    QRectF card(bx, bottom - cardH, cardW, cardH);
+    if (card.top() < m_cardRect.top() + 8.0)
+        card.moveTop(m_cardRect.top() + 8.0);
+
+    const QColor cardBg(0x20, 0x1d, 0x1a, 247);
+    QPainterPath cp;
+    cp.addRoundedRect(card, 10.0, 10.0);
+    p.fillPath(cp.translated(0.0, 2.0), QColor(0, 0, 0, 72));
+    p.fillPath(cp, cardBg);
+    p.setPen(QPen(QColor(255, 255, 255, 34), 1.0));
+    p.drawPath(cp);
+
+    const qreal tipX = qBound(card.left() + 14.0, track.left() + track.width() * hoverRatio, card.right() - 14.0);
+    QPainterPath tri;
+    tri.moveTo(tipX - 5.5, card.bottom() - 0.5);
+    tri.lineTo(tipX + 5.5, card.bottom() - 0.5);
+    tri.lineTo(tipX, card.bottom() + 5.0);
+    tri.closeSubpath();
+    p.fillPath(tri, cardBg);
+
+    const QRectF imgRect(card.left() + pad + (card.width() - pad * 2.0 - imgSize.width()) / 2.0,
+                         card.top() + pad, imgSize.width(), imgSize.height());
+    QPainterPath ip;
+    ip.addRoundedRect(imgRect, 6.0, 6.0);
+    p.save();
+    p.setClipPath(ip);
+    if (cacheIt != m_thumbCache.constEnd() && !cacheIt->pix.isNull()) {
+        p.drawPixmap(imgRect.topLeft(), cacheIt->pix);
+    } else {
+        p.fillRect(imgRect, QColor(255, 255, 255, 16));
+        p.setFont(uiFont(11));
+        p.setPen(pal.chromeMuted);
+        p.drawText(imgRect, Qt::AlignCenter, failed ? L10n::ui(QStringLiteral("无法预览"))
+                                                    : L10n::ui(QStringLiteral("载入中…")));
+    }
+    p.restore();
+
+    const QRectF labelRect(card.left() + pad, imgRect.bottom() + imgGap, card.width() - pad * 2.0, labelH);
+    p.setFont(f);
+    p.setPen(QColor(0xf2, 0xee, 0xe5, 242));
+    p.drawText(labelRect, Qt::AlignCenter, fm.elidedText(tip, Qt::ElideRight, labelRect.width()));
 }
 
 void ReadingWindow::paintChrome(QPainter &p, const Palette &pal)
@@ -1946,71 +2141,96 @@ QVector<int> ReadingWindow::spreadPages(int pageIndex) const
     return pages;
 }
 
-void ReadingWindow::spreadTargets(const QVector<int> &pages, QVector<QSize> *targets, double *totalW)
+int ReadingWindow::canonicalSpreadStart(int pageIndex) const
 {
-    targets->clear();
-    *totalW = 0.0;
-    if (pages.isEmpty() || m_stageRect.isEmpty())
-        return;
-    // 单页：整页贴满舞台短边；双页：两页作为整体一起缩放（总宽 + 页间距、取最高页），
-    // 两页等高并尽量撑满舞台，而不是各自在半宽盒子里缩得不一样大
-    const double gap = double(m_pageGap);
-    double nativeW = 0.0;
-    double nativeH = 0.0;
-    for (int pg : pages) {
-        const QSize sz = pageSize(pg);
-        nativeW += qMax(1, sz.width());
-        nativeH = qMax(nativeH, double(qMax(1, sz.height())));
-    }
-    if (pages.size() == 2)
-        nativeW += gap;
-    const double availW = qMax(1.0, m_stageRect.width());
-    const double availH = qMax(1.0, m_stageRect.height());
-    const double fit = qMin(availW / qMax(1.0, nativeW), availH / qMax(1.0, nativeH));
-
-    double total = 0.0;
-    for (int pg : pages) {
-        const QSize sz = pageSize(pg);
-        const QSize t(qMax(1, qRound(sz.width() * fit * m_zoom)), qMax(1, qRound(sz.height() * fit * m_zoom)));
-        targets->append(t);
-        total += t.width();
-    }
-    if (pages.size() == 2)
-        total += gap;
-    *totalW = total;
+    const int pc = m_comic.pageCount();
+    if (!m_isComic || pc <= 0)
+        return 0;
+    const int page = qBound(0, pageIndex, pc - 1);
+    if (m_comicMode == ComicMode::Double)
+        return comicSpread(page).first;
+    return page;
 }
 
-void ReadingWindow::drawSpread(QPainter &p, const QVector<int> &pages, const QPointF &offset, qreal opacity,
-                               const Palette &pal)
+const ReadingWindow::SpreadEntry *ReadingWindow::spreadEntry(int start) const
 {
-    if (pages.isEmpty() || m_stageRect.isEmpty() || opacity <= 0.001)
+    const auto it = m_spreadCache.constFind(start);
+    return it == m_spreadCache.constEnd() ? nullptr : &it.value();
+}
+
+QSet<int> ReadingWindow::protectedSpreadStarts() const
+{
+    QSet<int> keep;
+    if (!m_isComic || m_comic.pageCount() <= 0 || m_comicMode == ComicMode::Scroll)
+        return keep;
+    keep.insert(canonicalSpreadStart(m_pageIndex));
+    if (m_pagedShownStart >= 0)
+        keep.insert(m_pagedShownStart);
+    if (m_flipActive && m_flipFromPage >= 0)
+        keep.insert(m_flipFromPage);
+    return keep;
+}
+
+void ReadingWindow::trimSpreadCache()
+{
+    const int limit = m_settings ? qBound(4, m_settings->preloadPages() + 2, 8) : kSpreadCacheLimit;
+    if (m_spreadCache.size() <= limit)
         return;
-    QVector<QSize> targets;
-    double totalW = 0.0;
-    spreadTargets(pages, &targets, &totalW);
-    if (targets.isEmpty())
+    const QSet<int> keep = protectedSpreadStarts();
+    for (int i = 0; i < m_spreadOrder.size() && m_spreadCache.size() > limit; ) {
+        const int start = m_spreadOrder.at(i);
+        if (keep.contains(start)) {
+            ++i;
+            continue;
+        }
+        m_spreadCache.remove(start);
+        m_spreadOrder.removeAt(i);
+    }
+}
+
+void ReadingWindow::insertSpreadEntry(const SpreadEntry &entry)
+{
+    const int start = entry.start;
+    m_spreadCache.insert(start, entry);
+    m_spreadOrder.removeAll(start);
+    m_spreadOrder.append(start);
+    trimSpreadCache();
+}
+
+void ReadingWindow::drawSpreadEntry(QPainter &p, const SpreadEntry &entry, const QPointF &offset, qreal opacity,
+                                    qreal scale, const Palette &) const
+{
+    if (entry.pix.isNull() || entry.logicalSize.isEmpty() || opacity <= 0.001 || m_stageRect.isEmpty())
         return;
     const QRectF stage = m_stageRect;
-    const double gap = double(m_pageGap);
+    const QSizeF sz = entry.logicalSize;
+    const QPointF topLeft(stage.left() + (stage.width() - sz.width()) / 2.0 + m_pan.x() + offset.x(),
+                          stage.top() + (stage.height() - sz.height()) / 2.0 + m_pan.y() + offset.y());
     p.save();
     p.setOpacity(qBound(0.0, opacity, 1.0));
-    double x = stage.left() + (stage.width() - totalW) / 2.0 + m_pan.x() + offset.x();
-    for (int i = 0; i < pages.size(); ++i) {
-        const int pg = pages.at(i);
-        const QSize t = targets.at(i);
-        const double y = stage.top() + (stage.height() - t.height()) / 2.0 + m_pan.y() + offset.y();
-        const QPixmap pm = scaledPage(pg, t);
-        const QRectF target(x, y, t.width(), t.height());
-        if (pm.isNull())
-            drawBrokenPage(p, target, pg, pal.stageText, pal.stageMuted);
-        else
-            p.drawPixmap(QPointF(qRound(x), qRound(y)), pm);
-        x += t.width() + gap;
+    if (std::abs(scale - 1.0) > 0.0001) {
+        const QPointF c = stage.center();
+        p.translate(c);
+        p.scale(scale, scale);
+        p.translate(-c);
     }
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.drawPixmap(QPointF(qRound(topLeft.x()), qRound(topLeft.y())), entry.pix);
     p.restore();
 }
 
-void ReadingWindow::startFlipAnimation(int fromPage, int direction)
+void ReadingWindow::drawStageLoading(QPainter &p, bool withText, const Palette &pal) const
+{
+    if (!withText || m_stageRect.isEmpty())
+        return;
+    p.save();
+    p.setFont(uiFont(12));
+    p.setPen(pal.stageMuted);
+    p.drawText(m_stageRect, Qt::AlignCenter, L10n::ui(QStringLiteral("正在载入…")));
+    p.restore();
+}
+
+void ReadingWindow::startFlipAnimation(int fromPage, int direction, bool jumpStyle)
 {
     if (m_comicMode == ComicMode::Scroll || m_stageRect.isEmpty()) {
         stopFlipAnimation();
@@ -2019,9 +2239,15 @@ void ReadingWindow::startFlipAnimation(int fromPage, int direction)
     const int pc = m_comic.pageCount();
     if (pc <= 0)
         return;
-    m_flipFromPage = qBound(0, fromPage, pc - 1);
-    if (m_comicMode == ComicMode::Double)
-        m_flipFromPage = comicSpread(m_flipFromPage).first;
+    const int target = canonicalSpreadStart(m_pageIndex);
+    const auto it = m_spreadCache.constFind(target);
+    if (it == m_spreadCache.constEnd() || it.value().failed) {
+        // 目标跨页还没渲染好：不启动动画，保持旧页，等后台结果回来再平滑过渡
+        stopFlipAnimation();
+        return;
+    }
+    m_flipFromPage = fromPage < 0 ? -1 : canonicalSpreadStart(fromPage);
+    m_flipJumpStyle = jumpStyle || m_flipFromPage < 0 || m_flipFromPage == target;
     m_flipDirection = direction < 0 ? -1 : 1;
     m_flipProgress = 0.0;
     m_flipActive = true;
@@ -2030,12 +2256,19 @@ void ReadingWindow::startFlipAnimation(int fromPage, int direction)
         m_flipTimer->start();
 }
 
+void ReadingWindow::startEnterAnimation(int targetStart)
+{
+    Q_UNUSED(targetStart);
+    startFlipAnimation(-1, 0, true);
+}
+
 void ReadingWindow::stopFlipAnimation()
 {
     if (m_flipTimer)
         m_flipTimer->stop();
     m_flipActive = false;
     m_flipProgress = 0.0;
+    m_flipFromPage = -1;
 }
 
 void ReadingWindow::tickFlipAnimation()
@@ -2045,22 +2278,58 @@ void ReadingWindow::tickFlipAnimation()
             m_flipTimer->stop();
         return;
     }
-    const double t = qBound(0.0, double(m_flipClock.elapsed()) / double(kFlipMs), 1.0);
+    const int duration = m_flipJumpStyle ? kJumpMs : kFlipMs;
+    const double t = qBound(0.0, double(m_flipClock.elapsed()) / double(duration), 1.0);
     m_flipProgress = t;
     if (t >= 1.0) {
         m_flipActive = false;
         if (m_flipTimer)
             m_flipTimer->stop();
+        m_pagedShownStart = canonicalSpreadStart(m_pageIndex);
+        trimSpreadCache();
     }
     update();
 }
 
-bool ReadingWindow::isFlipProtectedPage(int page) const
+void ReadingWindow::showCurrentPagedSpread(int flipDir)
 {
-    if (!m_flipActive)
-        return false;
-    const QVector<int> oldPages = spreadPages(m_flipFromPage);
-    return oldPages.contains(page);
+    if (!m_isComic || m_comicMode == ComicMode::Scroll)
+        return;
+    const int target = canonicalSpreadStart(m_pageIndex);
+    // 如果上一段过渡还没播完就被新翻页打断，就从上一段的目标页继续，
+    // 而不是退回更早的旧页，快速连翻时观感更连续
+    if (m_flipActive)
+        stopFlipAnimation();
+    if (m_waitHintTimer)
+        m_waitHintTimer->stop();
+    m_showWaitHint = false;
+
+    const auto targetIt = m_spreadCache.constFind(target);
+    if (targetIt != m_spreadCache.constEnd() && !targetIt.value().failed) {
+        const int shown = m_pagedShownStart;
+        if (shown >= 0 && shown != target) {
+            const auto shownIt = m_spreadCache.constFind(shown);
+            if (shownIt != m_spreadCache.constEnd() && !shownIt.value().failed) {
+                const bool adjacent = qAbs(target - shown) <= (m_comicMode == ComicMode::Double ? 2 : 1);
+                const int dir = flipDir != 0 ? flipDir : (target > shown ? 1 : -1);
+                startFlipAnimation(shown, dir, !adjacent);
+            }
+            m_pagedShownStart = target;
+        } else if (shown < 0) {
+            m_pagedShownStart = target;
+            startEnterAnimation(target);
+        } else if (shown == target) {
+            m_pagedShownStart = target;
+        }
+        update();
+        return;
+    }
+
+    // 目标跨页还没就绪：画面保持在上一个已经显示的跨页上，等后台渲染完成后自动过渡
+    if (m_pagedShownStart >= 0 && m_pagedShownStart != target
+            && m_spreadCache.contains(m_pagedShownStart) && m_waitHintTimer)
+        m_waitHintTimer->start();
+    update();
 }
 
 void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
@@ -2083,30 +2352,98 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
             const double h = m_scrollHeights.value(i, 0.0);
             if (top + h < m_scrollY - 2.0 || top > m_scrollY + stageH + 2.0)
                 continue;
-            const QPixmap pm = scaledPage(i, QSize(wpx, qMax(1, qRound(h))));
             const QRectF target(x0, stage.top() + top - m_scrollY, m_scrollDisplayW, h);
-            if (pm.isNull())
-                drawBrokenPage(p, target, i, pal.stageText, pal.stageMuted);
-            else
+            const QPixmap pm = scrollScaledPage(i, QSize(wpx, qMax(1, qRound(h))));
+            if (!pm.isNull()) {
                 p.drawPixmap(QPointF(qRound(x0), qRound(target.top())), pm);
+            } else if (m_failedPages.contains(i)) {
+                drawBrokenPage(p, target, i, pal.stageText, pal.stageMuted);
+            } else {
+                // 后台正在解码：先画一块极淡的占位，别让卷轴滚动被同步解码卡住
+                QPainterPath pp;
+                pp.addRoundedRect(target.adjusted(1, 1, -1, -1), 4.0, 4.0);
+                p.fillPath(pp, QColor(pal.stageText.red(), pal.stageText.green(), pal.stageText.blue(), 12));
+            }
         }
         p.restore();
         return;
     }
 
     // ---- 单页 / 双页：画面贴满舞台，上下 / 左右都不留白边 ----
-    const QVector<int> pages = spreadPages(m_pageIndex);
+    const int curStart = canonicalSpreadStart(m_pageIndex);
     if (m_flipActive) {
-        const QVector<int> oldPages = spreadPages(m_flipFromPage);
-        const qreal t = qBound(0.0, m_flipProgress, 1.0);
-        const qreal e = 1.0 - std::pow(1.0 - t, 3.0);      // ease-out cubic：起步轻快、收尾柔和
-        const qreal slide = stage.width() * kFlipSlideRatio;
-        const qreal dir = qreal(m_flipDirection >= 0 ? 1 : -1);
-        // 旧页留在底层保持不透明并轻轻让位，新页滑入 + 淡入，全程不会透出舞台底色闪一下
-        drawSpread(p, oldPages, QPointF(-slide * e * dir, 0.0), 1.0, pal);
-        drawSpread(p, pages, QPointF(slide * (1.0 - e) * dir, 0.0), e, pal);
+        const SpreadEntry *newE = spreadEntry(curStart);
+        const SpreadEntry *oldE = m_flipFromPage >= 0 ? spreadEntry(m_flipFromPage) : nullptr;
+        if (newE && !newE->failed) {
+            const qreal t = qBound(0.0, m_flipProgress, 1.0);
+            auto smoothStep = [](qreal v) {
+                v = qBound(0.0, v, 1.0);
+                return v * v * (3.0 - 2.0 * v);
+            };
+            if (m_flipJumpStyle) {
+                // 跨页大跳 / 首次载入：用「淡出 → 淡入」的过场（类似 Material fade-through），
+                // 旧页轻轻放大淡出、新页从 98% 柔和放大淡入，页宽不同时也不会在结尾突然露出旧页边缘
+                const qreal out = smoothStep(t / 0.45);
+                const qreal in = smoothStep((t - 0.30) / 0.70);
+                if (oldE && !oldE->failed)
+                    drawSpreadEntry(p, *oldE, QPointF(), 1.0 - out, 1.0 + 0.022 * out, pal);
+                drawSpreadEntry(p, *newE, QPointF(), in, 0.980 + 0.020 * in, pal);
+            } else {
+                // 相邻翻页：旧页按方向轻轻让位并逐渐淡出，新页滑入 + 淡入；
+                // 旧页也淡出可避免单双页宽高比不同（封面 / 尾页）时结尾硬切
+                const qreal e = 1.0 - std::pow(1.0 - t, 3.0);
+                const qreal oldOpacity = 1.0 - t * t;
+                const qreal slide = stage.width() * kFlipSlideRatio;
+                const qreal dir = qreal(m_flipDirection >= 0 ? 1 : -1);
+                if (oldE && !oldE->failed)
+                    drawSpreadEntry(p, *oldE, QPointF(-slide * e * dir, 0.0), oldOpacity, 1.0, pal);
+                drawSpreadEntry(p, *newE, QPointF(slide * (1.0 - e) * dir, 0.0), e, 1.0, pal);
+            }
+        } else if (oldE && !oldE->failed) {
+            drawSpreadEntry(p, *oldE, QPointF(), 1.0, 1.0, pal);
+        } else {
+            drawStageLoading(p, true, pal);
+        }
+    } else if (const SpreadEntry *curE = spreadEntry(curStart)) {
+        if (curE->failed) {
+            p.save();
+            p.setFont(uiFont(12));
+            p.setPen(pal.stageMuted);
+            p.drawText(stage, Qt::AlignCenter, L10n::ui(QStringLiteral("这一页无法显示")));
+            p.restore();
+        } else {
+            drawSpreadEntry(p, *curE, QPointF(), 1.0, 1.0, pal);
+        }
+    } else if (m_pagedShownStart >= 0 && m_pagedShownStart != curStart) {
+        // 远页还在后台解码：先把上一页稳稳留在画面上，绝不白屏或硬切
+        const SpreadEntry *oldE = spreadEntry(m_pagedShownStart);
+        if (oldE && !oldE->failed)
+            drawSpreadEntry(p, *oldE, QPointF(), 1.0, 1.0, pal);
+        else
+            drawStageLoading(p, true, pal);
     } else {
-        drawSpread(p, pages, QPointF(), 1.0, pal);
+        drawStageLoading(p, true, pal);
+    }
+
+    // 解压 / 解码较慢时（>140ms）才浮现的轻量提示，避免短暂卡顿被误认为无响应
+    if (!m_flipActive && m_showWaitHint && !m_spreadCache.contains(curStart)) {
+        QString label = pageLabelForSpread(curStart);
+        const QString tip = label.isEmpty()
+                ? L10n::ui(QStringLiteral("正在载入…"))
+                : L10n::ui(QStringLiteral("正在载入 %1…")).arg(label);
+        const QFont f = uiFont(11, true);
+        const QFontMetricsF fm(f);
+        const qreal w = fm.horizontalAdvance(tip) + 26.0;
+        const qreal h = 28.0;
+        const QRectF pill(stage.center().x() - w / 2.0, stage.bottom() - 96.0, w, h);
+        QPainterPath pp;
+        pp.addRoundedRect(pill, h / 2.0, h / 2.0);
+        p.fillPath(pp, QColor(0x20, 0x1d, 0x1a, 224));
+        p.setPen(QPen(QColor(255, 255, 255, 30), 1.0));
+        p.drawPath(pp);
+        p.setFont(f);
+        p.setPen(QColor(0xf2, 0xee, 0xe5, 238));
+        p.drawText(pill, Qt::AlignCenter, tip);
     }
     p.restore();
 }
@@ -2127,15 +2464,23 @@ QSizeF ReadingWindow::comicContentSize()
 {
     if (!m_isComic || m_comic.pageCount() <= 0 || m_stageRect.isEmpty())
         return QSizeF();
-    QVector<int> pages;
-    if (m_comicMode == ComicMode::Double) {
-        const auto sp = comicSpread(m_pageIndex);
-        pages.append(sp.first);
-        if (sp.second >= 0)
-            pages.append(sp.second);
-    } else {
-        pages.append(qBound(0, m_pageIndex, m_comic.pageCount() - 1));
+    if (m_comicMode != ComicMode::Scroll) {
+        // 单页 / 双页的显示尺寸已经由后台渲染结果给出，不再为了排版在 GUI 线程解压取尺寸
+        const int start = canonicalSpreadStart(m_pageIndex);
+        if (const SpreadEntry *e = spreadEntry(start)) {
+            if (!e->logicalSize.isEmpty())
+                return e->logicalSize;
+        }
+        if (m_pagedShownStart >= 0) {
+            if (const SpreadEntry *e = spreadEntry(m_pagedShownStart)) {
+                if (!e->logicalSize.isEmpty())
+                    return e->logicalSize;
+            }
+        }
+        return QSizeF(m_stageRect.width() * m_zoom, m_stageRect.height() * m_zoom);
     }
+    QVector<int> pages;
+    pages.append(qBound(0, m_pageIndex, m_comic.pageCount() - 1));
     const double gap = double(m_pageGap);
     double nativeW = 0.0;
     double nativeH = 0.0;
@@ -2144,17 +2489,16 @@ QSizeF ReadingWindow::comicContentSize()
         nativeW += qMax(1, sz.width());
         nativeH = qMax(nativeH, double(qMax(1, sz.height())));
     }
-    if (pages.size() == 2)
-        nativeW += gap;
     const double fit = qMin(m_stageRect.width() / qMax(1.0, nativeW),
                             m_stageRect.height() / qMax(1.0, nativeH)) * m_zoom;
-    double totalW = pages.size() == 2 ? gap : 0.0;
+    double totalW = 0.0;
     double maxH = 0.0;
     for (int pg : pages) {
         const QSize sz = pageSize(pg);
         totalW += qMax(1, qRound(sz.width() * fit));
         maxH = qMax(maxH, double(qMax(1, qRound(sz.height() * fit))));
     }
+    Q_UNUSED(gap);
     return QSizeF(totalW, maxH);
 }
 
@@ -2199,63 +2543,73 @@ QSet<int> ReadingWindow::comicVisiblePages()
     return s;
 }
 
-QImage ReadingWindow::imageFor(int page)
+QString ReadingWindow::scaledCacheKey(int page, const QSize &target, qreal dpr) const
 {
-    const auto it = m_images.constFind(page);
-    if (it != m_images.constEnd())
-        return it.value();
-
-    QImage img;
-    if (!m_failedPages.contains(page)) {
-        QString err;
-        img = m_comic.image(page, &err);
-        if (img.isNull()) {
-            m_failedPages.insert(page);
-            qWarning().noquote() << L10n::ui(QStringLiteral("阅读窗口：第 %1 页解码失败：%2")).arg(page + 1).arg(err);
-        }
-    }
-    m_images.insert(page, img);
-    m_imageOrder.append(page);
-    trimImageCache();
-    return img;
+    return QStringLiteral("%1|%2|%3|%4|%5").arg(m_renderEpoch).arg(page)
+            .arg(target.width()).arg(target.height()).arg(qRound(dpr * 1000.0));
 }
 
-void ReadingWindow::trimImageCache()
+void ReadingWindow::resetComicRendering()
 {
-    const int limit = m_settings ? qMax(4, m_settings->preloadPages() + 2) : 6;
-    if (m_images.size() <= limit)
-        return;
-    QSet<int> keep = comicVisiblePages();
-    // 翻页过渡期间旧页仍要画，不能刚翻过去就从原图缓存里踢掉
-    if (m_flipActive) {
-        const QVector<int> oldPages = spreadPages(m_flipFromPage);
-        for (int pg : oldPages)
-            keep.insert(pg);
-    }
-    for (int i = 0; i < m_imageOrder.size() && m_images.size() > limit; ) {
-        const int pg = m_imageOrder.at(i);
-        if (keep.contains(pg)) {
-            ++i;
-            continue;
-        }
-        m_images.remove(pg);
-        m_imageOrder.removeAt(i);
-    }
+    ++m_renderEpoch;
+    ++m_preloadJobId;
+    m_preloadPending = false;
+    m_pendingSpreadStarts.clear();
+    m_pendingScaledKeys.clear();
+    m_spreadCache.clear();
+    m_spreadOrder.clear();
+    m_scaledCache.clear();
+    m_preloadQueue.clear();
+    m_preloadSpreads.clear();
+    if (m_waitHintTimer)
+        m_waitHintTimer->stop();
+    m_showWaitHint = false;
+    if (m_thumbHoverTimer)
+        m_thumbHoverTimer->stop();
+    stopThumbPreview();
+    m_thumbHoverActive = false;
+    m_thumbCache.clear();
+    m_thumbOrder.clear();
+    m_thumbFailedKeys.clear();
+    m_thumbInFlightKey = -1;
+    ++m_thumbSerial;
 }
 
 void ReadingWindow::invalidateScaledCache()
 {
+    stopFlipAnimation();
+    ++m_renderEpoch;
+    ++m_preloadJobId;
+    m_preloadPending = false;
+    m_pendingSpreadStarts.clear();
+    m_pendingScaledKeys.clear();
+    m_spreadCache.clear();
+    m_spreadOrder.clear();
     m_scaledCache.clear();
+    m_preloadQueue.clear();
+    m_preloadSpreads.clear();
+    if (m_waitHintTimer)
+        m_waitHintTimer->stop();
+    m_showWaitHint = false;
+    stopThumbPreview();
+    m_thumbHoverActive = false;
+    m_thumbCache.clear();
+    m_thumbOrder.clear();
+    m_thumbFailedKeys.clear();
+    m_thumbInFlightKey = -1;
+    ++m_thumbSerial;
+    m_flipFromPage = -1;
+    m_pagedShownStart = (m_ready && m_isComic && m_comic.pageCount() > 0 && m_comicMode != ComicMode::Scroll)
+            ? canonicalSpreadStart(m_pageIndex) : -1;
 }
 
-QPixmap ReadingWindow::scaledPage(int page, const QSize &target)
+QPixmap ReadingWindow::scrollScaledPage(int page, const QSize &target)
 {
     const qreal dpr = devicePixelRatioF();
     for (int i = 0; i < m_scaledCache.size(); ++i) {
-        if (m_scaledCache.at(i).page == page && m_scaledCache.at(i).target == target
-                && qFuzzyCompare(m_scaledCache.at(i).dpr, dpr)) {
-            // 命中就移到队尾（最近使用），缓存满时优先淘汰最久没用的页
-            const ScaledEntry hit = m_scaledCache.at(i);
+        const ScaledEntry &e = m_scaledCache.at(i);
+        if (e.page == page && e.target == target && qFuzzyCompare(e.dpr, dpr)) {
+            const ScaledEntry hit = e;
             if (i != m_scaledCache.size() - 1) {
                 m_scaledCache.removeAt(i);
                 m_scaledCache.append(hit);
@@ -2263,24 +2617,429 @@ QPixmap ReadingWindow::scaledPage(int page, const QSize &target)
             return hit.pix;
         }
     }
-    QPixmap pm;
-    QImage img = imageFor(page);
-    if (!img.isNull()) {
-        img = applyReadingTone(img, m_readingBrightness, m_readingContrast, m_stageBgColor);
-        const QSize px(qMax(1, qRound(target.width() * dpr)), qMax(1, qRound(target.height() * dpr)));
-        pm = QPixmap::fromImage(img.scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
-        pm.setDevicePixelRatio(dpr);
+    if (m_failedPages.contains(page) || target.isEmpty())
+        return QPixmap();
+    const QString key = scaledCacheKey(page, target, dpr);
+    if (!m_pendingScaledKeys.contains(key))
+        submitScaledRender(page, target, false);
+    return QPixmap();
+}
+
+void ReadingWindow::submitScaledRender(int page, const QSize &target, bool preload)
+{
+    if (!m_renderSeries || !m_isComic || m_comic.pageCount() <= 0 || target.isEmpty())
+        return;
+    const qreal dpr = devicePixelRatioF();
+    const QString key = scaledCacheKey(page, target, dpr);
+    if (m_pendingScaledKeys.contains(key) || m_failedPages.contains(page))
+        return;
+    m_pendingScaledKeys.insert(key);
+
+    const quint64 epoch = m_renderEpoch;
+    quint64 jobId = 0;
+    if (preload) {
+        jobId = ++m_preloadJobId;
+        m_preloadPending = true;
     }
-    // 当前双页 + 前后各一组预缩放页：留 6 条，翻页动画 / 回翻都不用临时缩图
-    constexpr int kScaledCacheLimit = 6;
-    if (m_scaledCache.size() >= kScaledCacheLimit) {
-        int victim = 0;
-        while (victim < m_scaledCache.size() - 1 && isFlipProtectedPage(m_scaledCache.at(victim).page))
-            ++victim;
-        m_scaledCache.removeAt(victim);
+    const auto series = m_renderSeries;
+    const int br = m_readingBrightness;
+    const int ct = m_readingContrast;
+    const QColor bg = m_stageBgColor;
+    const QSize px(qMax(1, qRound(target.width() * dpr)), qMax(1, qRound(target.height() * dpr)));
+
+    auto *watcher = new QFutureWatcher<ScaledRenderResult>(this);
+    connect(watcher, &QFutureWatcher<ScaledRenderResult>::finished, this, [this, watcher, epoch] {
+        const ScaledRenderResult r = watcher->result();
+        watcher->deleteLater();
+        if (r.epoch != m_renderEpoch)
+            return;
+        handleScaledResult(r);
+    });
+    watcher->setFuture(QtConcurrent::run(preload ? m_preloadPool : m_renderPool,
+                                         [series, page, target, dpr, px, br, ct, bg, epoch, jobId, preload, key]() {
+        ScaledRenderResult r;
+        r.epoch = epoch;
+        r.preloadJobId = jobId;
+        r.page = page;
+        r.target = target;
+        r.dpr = dpr;
+        r.preload = preload;
+        r.key = key;
+        if (!series)
+            return r;
+        QString err;
+        QImage img = series->image(page, &err);
+        if (img.isNull()) {
+            r.failed = true;
+            return r;
+        }
+        r.nativeSize = img.size();
+        QImage scaled = img.scaled(px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        r.image = applyReadingTone(scaled, br, ct, bg);
+        return r;
+    }));
+}
+
+void ReadingWindow::handleScaledResult(const ScaledRenderResult &r)
+{
+    m_pendingScaledKeys.remove(r.key);
+    if (r.failed) {
+        m_failedPages.insert(r.page);
+        if (m_comicMode == ComicMode::Scroll)
+            update();
+    } else if (!r.image.isNull()) {
+        if (r.nativeSize.isValid() && !r.nativeSize.isEmpty())
+            m_pageSizes.insert(r.page, r.nativeSize);
+        QPixmap pm = QPixmap::fromImage(r.image);
+        pm.setDevicePixelRatio(r.dpr);
+        for (int i = 0; i < m_scaledCache.size(); ++i) {
+            const ScaledEntry &e = m_scaledCache.at(i);
+            if (e.page == r.page && e.target == r.target && qFuzzyCompare(e.dpr, r.dpr)) {
+                m_scaledCache.removeAt(i);
+                break;
+            }
+        }
+        if (m_scaledCache.size() >= kScrollScaledLimit)
+            m_scaledCache.removeFirst();
+        m_scaledCache.append({r.page, r.target, r.dpr, pm});
+        if (m_comicMode == ComicMode::Scroll)
+            update();
     }
-    m_scaledCache.append({page, target, dpr, pm});
-    return pm;
+    if (r.preload && r.preloadJobId == m_preloadJobId) {
+        m_preloadPending = false;
+        pumpPreload();
+    }
+}
+
+void ReadingWindow::submitPagedRender(int start, bool preload)
+{
+    if (!m_renderSeries || !m_ready || m_stageRect.isEmpty() || !m_isComic
+            || m_comicMode == ComicMode::Scroll)
+        return;
+    if (m_pendingSpreadStarts.contains(start) || m_spreadCache.contains(start))
+        return;
+    const QVector<int> pages = spreadPages(start);
+    if (pages.isEmpty())
+        return;
+    m_pendingSpreadStarts.insert(start);
+
+    const quint64 epoch = m_renderEpoch;
+    quint64 jobId = 0;
+    if (preload) {
+        jobId = ++m_preloadJobId;
+        m_preloadPending = true;
+    }
+    const auto series = m_renderSeries;
+    const QSize stage = m_stageRect.size().toSize();
+    const double zoom = m_zoom;
+    const int gap = m_pageGap;
+    const qreal dpr = devicePixelRatioF();
+    const int br = m_readingBrightness;
+    const int ct = m_readingContrast;
+    const QColor bg = m_stageBgColor;
+
+    auto *watcher = new QFutureWatcher<PagedRenderResult>(this);
+    connect(watcher, &QFutureWatcher<PagedRenderResult>::finished, this, [this, watcher, epoch] {
+        const PagedRenderResult r = watcher->result();
+        watcher->deleteLater();
+        if (r.epoch != m_renderEpoch)
+            return;
+        m_pendingSpreadStarts.remove(r.start);
+        handlePagedResult(r);
+    });
+    watcher->setFuture(QtConcurrent::run(preload ? m_preloadPool : m_renderPool,
+                                         [series, start, pages, stage, zoom, gap, dpr, br, ct, bg, epoch, jobId, preload]() {
+        PagedRenderResult r;
+        r.epoch = epoch;
+        r.preloadJobId = jobId;
+        r.start = start;
+        r.pages = pages;
+        r.preload = preload;
+        if (!series || stage.isEmpty()) {
+            r.failed = true;
+            return r;
+        }
+        QVector<QImage> imgs;
+        QVector<QSize> sizes;
+        bool anyOk = false;
+        for (int pg : pages) {
+            QImage img = series->image(pg);
+            if (img.isNull()) {
+                imgs.append(QImage());
+                sizes.append(QSize(3, 4));
+                r.nativeSizes.append(QSize());
+            } else {
+                anyOk = true;
+                imgs.append(img);
+                sizes.append(img.size());
+                r.nativeSizes.append(img.size());
+            }
+        }
+        if (!anyOk) {
+            r.failed = true;
+            return r;
+        }
+        const double gapD = pages.size() == 2 ? double(qMax(0, gap)) : 0.0;
+        double nativeW = gapD;
+        double nativeH = 0.0;
+        for (const QSize &sz : sizes) {
+            nativeW += qMax(1, sz.width());
+            nativeH = qMax(nativeH, double(qMax(1, sz.height())));
+        }
+        const double fit = qMin(double(qMax(1, stage.width())) / qMax(1.0, nativeW),
+                                double(qMax(1, stage.height())) / qMax(1.0, nativeH));
+        const int gapPx = pages.size() == 2 ? qRound(gapD * dpr) : 0;
+        QVector<int> twpx, thpx;
+        int maxHpx = 1;
+        int totalWpx = gapPx;
+        for (const QSize &sz : sizes) {
+            const int wpx = qMax(1, qRound(sz.width() * fit * zoom * dpr));
+            const int hpx = qMax(1, qRound(sz.height() * fit * zoom * dpr));
+            twpx.append(wpx);
+            thpx.append(hpx);
+            totalWpx += wpx;
+            maxHpx = qMax(maxHpx, hpx);
+        }
+        QImage composite(totalWpx, maxHpx, QImage::Format_ARGB32_Premultiplied);
+        composite.fill(Qt::transparent);
+        QPainter cp(&composite);
+        cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        int x = 0;
+        for (int i = 0; i < imgs.size(); ++i) {
+            if (!imgs.at(i).isNull()) {
+                QImage scaled = imgs.at(i).scaled(twpx.at(i), thpx.at(i), Qt::IgnoreAspectRatio,
+                                                  Qt::SmoothTransformation);
+                scaled = applyReadingTone(scaled, br, ct, bg);
+                const int y = (maxHpx - thpx.at(i)) / 2;
+                cp.drawImage(x, y, scaled);
+            }
+            x += twpx.at(i) + gapPx;
+        }
+        cp.end();
+        r.image = composite;
+        r.logicalSize = QSizeF(totalWpx / dpr, maxHpx / dpr);
+        return r;
+    }));
+}
+
+void ReadingWindow::handlePagedResult(const PagedRenderResult &r)
+{
+    if (r.failed) {
+        for (int pg : r.pages)
+            m_failedPages.insert(pg);
+        SpreadEntry e;
+        e.start = r.start;
+        e.pages = r.pages;
+        e.failed = true;
+        insertSpreadEntry(e);
+    } else {
+        for (int i = 0; i < r.pages.size() && i < r.nativeSizes.size(); ++i) {
+            if (r.nativeSizes.at(i).isValid() && !r.nativeSizes.at(i).isEmpty())
+                m_pageSizes.insert(r.pages.at(i), r.nativeSizes.at(i));
+            else
+                m_failedPages.insert(r.pages.at(i));
+        }
+        if (!r.image.isNull()) {
+            SpreadEntry e;
+            e.start = r.start;
+            e.pages = r.pages;
+            e.pix = QPixmap::fromImage(r.image);
+            e.pix.setDevicePixelRatio(devicePixelRatioF());
+            e.logicalSize = r.logicalSize;
+            insertSpreadEntry(e);
+        }
+    }
+
+    const int cur = canonicalSpreadStart(m_pageIndex);
+    if (r.start == cur) {
+        if (m_waitHintTimer)
+            m_waitHintTimer->stop();
+        m_showWaitHint = false;
+        const SpreadEntry *e = spreadEntry(cur);
+        if (m_flipActive) {
+            // 已经在向当前目标过渡（例如快速连翻），不打断现有动画
+        } else if (e && e->failed) {
+            m_pagedShownStart = cur;
+            update();
+        } else if (m_pagedShownStart == cur) {
+            // 布局 / 亮度 / 缩放变化后的重新渲染：直接替换，不再播一次转场
+            clampPan();
+            update();
+        } else if (m_pagedShownStart < 0) {
+            m_pagedShownStart = cur;
+            startEnterAnimation(cur);
+            update();
+        } else {
+            const int shown = m_pagedShownStart;
+            const auto shownIt = m_spreadCache.constFind(shown);
+            if (shownIt != m_spreadCache.constEnd() && !shownIt.value().failed) {
+                const bool adjacent = qAbs(cur - shown) <= (m_comicMode == ComicMode::Double ? 2 : 1);
+                startFlipAnimation(shown, cur > shown ? 1 : -1, !adjacent);
+            }
+            m_pagedShownStart = cur;
+            clampPan();
+            update();
+        }
+    }
+
+    if (r.preload && r.preloadJobId == m_preloadJobId) {
+        m_preloadPending = false;
+        pumpPreload();
+    }
+}
+
+void ReadingWindow::submitThumbRender(int key, const QVector<int> &pages)
+{
+    if (!m_renderSeries || !m_isComic || pages.isEmpty() || m_thumbInFlightKey >= 0)
+        return;
+    if (m_thumbFailedKeys.contains(key) || m_thumbCache.contains(key))
+        return;
+    m_thumbInFlightKey = key;
+    const quint64 serial = ++m_thumbSerial;
+    const quint64 epoch = m_renderEpoch;
+    const qreal dpr = devicePixelRatioF();
+    const QSize box(qMax(1, qRound(kPreviewMaxW * dpr)), qMax(1, qRound(kPreviewMaxH * dpr)));
+    const int br = m_readingBrightness;
+    const int ct = m_readingContrast;
+    const QColor bg = m_stageBgColor;
+    const auto series = m_renderSeries;
+
+    auto *watcher = new QFutureWatcher<ThumbRenderResult>(this);
+    connect(watcher, &QFutureWatcher<ThumbRenderResult>::finished, this, [this, watcher, epoch] {
+        const ThumbRenderResult r = watcher->result();
+        watcher->deleteLater();
+        if (r.epoch != m_renderEpoch)
+            return;
+        handleThumbResult(r);
+    });
+    watcher->setFuture(QtConcurrent::run(m_thumbPool,
+                                         [series, key, pages, box, br, ct, bg, epoch]() {
+        ThumbRenderResult r;
+        r.epoch = epoch;
+        r.key = key;
+        r.pages = pages;
+        if (!series)
+            return r;
+        QVector<QImage> imgs;
+        bool anyOk = false;
+        for (int pg : pages) {
+            QSize native;
+            QImage img = series->thumbnail(pg, box, &native);
+            if (img.isNull()) {
+                imgs.append(QImage());
+                r.nativeSizes.append(QSize());
+            } else {
+                anyOk = true;
+                imgs.append(img);
+                r.nativeSizes.append(native);
+            }
+        }
+        if (!anyOk) {
+            r.failed = true;
+            return r;
+        }
+        QImage composed;
+        if (pages.size() == 1) {
+            composed = imgs.at(0);
+        } else {
+            const int gap = qMax(1, qRound(2.0 * double(box.height()) / kPreviewMaxH));
+            int totalW = 0;
+            int maxH = 1;
+            for (const QImage &im : imgs) {
+                if (im.isNull())
+                    continue;
+                totalW += im.width();
+                maxH = qMax(maxH, im.height());
+            }
+            totalW += gap * qMax(0, pages.size() - 1);
+            composed = QImage(qMax(1, totalW), maxH, QImage::Format_ARGB32_Premultiplied);
+            composed.fill(Qt::transparent);
+            QPainter cp(&composed);
+            int x = 0;
+            for (int i = 0; i < imgs.size(); ++i) {
+                if (!imgs.at(i).isNull())
+                    cp.drawImage(x, (maxH - imgs.at(i).height()) / 2, imgs.at(i));
+                x += (imgs.at(i).isNull() ? 0 : imgs.at(i).width()) + gap;
+            }
+            cp.end();
+            if (composed.width() > box.width() || composed.height() > box.height())
+                composed = composed.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        if (composed.isNull())
+            r.failed = true;
+        else
+            r.image = applyReadingTone(composed, br, ct, bg);
+        return r;
+    }));
+}
+
+void ReadingWindow::handleThumbResult(const ThumbRenderResult &r)
+{
+    if (r.key == m_thumbInFlightKey)
+        m_thumbInFlightKey = -1;
+    if (r.failed) {
+        m_thumbFailedKeys.insert(r.key);
+    } else if (!r.image.isNull()) {
+        for (int i = 0; i < r.pages.size() && i < r.nativeSizes.size(); ++i) {
+            if (r.nativeSizes.at(i).isValid() && !r.nativeSizes.at(i).isEmpty())
+                m_pageSizes.insert(r.pages.at(i), r.nativeSizes.at(i));
+        }
+        ThumbEntry e;
+        e.pix = QPixmap::fromImage(r.image);
+        const qreal dpr = devicePixelRatioF();
+        e.pix.setDevicePixelRatio(dpr);
+        e.logicalSize = QSizeF(r.image.width() / dpr, r.image.height() / dpr);
+        m_thumbCache.insert(r.key, e);
+        m_thumbOrder.removeAll(r.key);
+        m_thumbOrder.append(r.key);
+        while (m_thumbCache.size() > kThumbCacheLimit && !m_thumbOrder.isEmpty()) {
+            const int victim = m_thumbOrder.takeFirst();
+            if (victim != r.key)
+                m_thumbCache.remove(victim);
+        }
+    }
+    update();
+    // 拖动很快时只保留「最新等待目标」：上一张解码完再补最新的，不堆积一串过期请求
+    if (thumbPreviewActive() && m_thumbWantedKey >= 0 && m_thumbInFlightKey < 0
+            && !m_thumbCache.contains(m_thumbWantedKey) && !m_thumbFailedKeys.contains(m_thumbWantedKey)) {
+        submitThumbRender(m_thumbWantedKey, m_thumbWantedPages);
+    }
+}
+
+bool ReadingWindow::thumbPreviewActive() const
+{
+    if (!m_isComic || !m_ready || !m_chromeVisible)
+        return false;
+    if (m_draggingSlider)
+        return true;
+    return m_thumbHoverActive && m_hoverKind == HitKind::ProgressTrack;
+}
+
+void ReadingWindow::ensureThumbPreview(double ratio)
+{
+    if (!m_isComic || !m_ready)
+        return;
+    const ComicProgressTarget tg = comicProgressTarget(ratio);
+    if (tg.pages.isEmpty())
+        return;
+    const int key = tg.pages.first();
+    m_thumbWantedKey = key;
+    m_thumbWantedPages = tg.pages;
+    if (m_thumbCache.contains(key) || m_thumbFailedKeys.contains(key))
+        return;
+    if (m_thumbInFlightKey == key)
+        return;
+    if (m_thumbInFlightKey < 0)
+        submitThumbRender(key, tg.pages);
+}
+
+void ReadingWindow::stopThumbPreview()
+{
+    if (m_thumbHoverTimer)
+        m_thumbHoverTimer->stop();
+    m_thumbHoverActive = false;
+    m_thumbWantedKey = -1;
+    m_thumbWantedPages.clear();
 }
 
 void ReadingWindow::schedulePreload()
@@ -2289,103 +3048,96 @@ void ReadingWindow::schedulePreload()
         return;
     const int pc = m_comic.pageCount();
     m_preloadQueue.clear();
+    m_preloadSpreads.clear();
     if (pc <= 0)
         return;
     const int n = m_settings ? qBound(1, m_settings->preloadPages(), 8) : 4;
-    QList<int> wanted;
     if (m_comicMode == ComicMode::Scroll) {
         ensureScrollMetrics();
         const int cur = currentScrollPage();
+        const QSize targetW(qMax(1, qRound(m_scrollDisplayW)), 1);
+        // 当前可见页立刻前台渲染（paint 里也会请求，这里主动兜底）
+        for (int i = cur; i < pc; ++i) {
+            const double top = m_scrollTops.value(i, 0.0);
+            const double h = m_scrollHeights.value(i, 0.0);
+            if (top > m_scrollY + m_stageRect.height() + 2.0)
+                break;
+            if (top + h < m_scrollY - 2.0)
+                continue;
+            if (!m_failedPages.contains(i))
+                scrollScaledPage(i, QSize(targetW.width(), qMax(1, qRound(h))));
+        }
         for (int i = cur + 1; i < qMin(pc, cur + 1 + n); ++i)
-            wanted.append(i);
-        for (int i = cur - 1; i >= qMax(0, cur - 2); --i)
-            wanted.append(i);
-    } else if (m_comicMode == ComicMode::Double) {
-        const QVector<int> curPages = spreadPages(m_pageIndex);
-        const int start = curPages.isEmpty() ? m_pageIndex + 1 : curPages.last() + 1;
-        for (int i = start; i < qMin(pc, start + n); ++i)
-            wanted.append(i);
-        const int before = curPages.isEmpty() ? m_pageIndex - 1 : curPages.first() - 1;
-        for (int i = before; i >= qMax(0, before - 1); --i)
-            wanted.append(i);
-    } else {
-        for (int i = m_pageIndex + 1; i < qMin(pc, m_pageIndex + 1 + n); ++i)
-            wanted.append(i);
-        if (m_pageIndex > 0)
-            wanted.append(m_pageIndex - 1);
-    }
-    for (int i : wanted) {
-        if (!m_images.contains(i) && !m_failedPages.contains(i) && !m_preloadQueue.contains(i))
             m_preloadQueue.append(i);
+        for (int i = cur - 1; i >= qMax(0, cur - 2); --i)
+            m_preloadQueue.append(i);
+    } else {
+        const int cur = canonicalSpreadStart(m_pageIndex);
+        ensureSpreadRender(cur, true);
+        const int fwd = m_comicMode == ComicMode::Double ? qMax(1, (n + 1) / 2) : n;
+        int s = cur;
+        for (int i = 0; i < fwd; ++i) {
+            const int nxt = nextComicTarget(s);
+            if (nxt < 0)
+                break;
+            s = canonicalSpreadStart(nxt);
+            if (s != cur && !m_preloadSpreads.contains(s))
+                m_preloadSpreads.append(s);
+        }
+        const int prev = prevComicTarget(cur);
+        if (prev >= 0) {
+            const int ps = canonicalSpreadStart(prev);
+            if (ps != cur && !m_preloadSpreads.contains(ps))
+                m_preloadSpreads.append(ps);
+        }
     }
-    if (m_preloadQueue.isEmpty() || m_preloadPending)
+    pumpPreload();
+}
+
+void ReadingWindow::ensureSpreadRender(int start, bool foreground)
+{
+    if (!m_ready || !m_isComic || m_comicMode == ComicMode::Scroll)
         return;
-    m_preloadPending = true;
-    QTimer::singleShot(0, this, &ReadingWindow::pumpPreload);
+    if (m_spreadCache.contains(start) || m_pendingSpreadStarts.contains(start))
+        return;
+    submitPagedRender(start, !foreground);
 }
 
 void ReadingWindow::pumpPreload()
 {
-    m_preloadPending = false;
-    if (!m_ready || !m_isComic) {
-        m_preloadQueue.clear();
+    if (!m_ready || !m_isComic || m_preloadPending)
         return;
-    }
-    // 翻页动画 / 平滑滚动进行时先不抢 GUI 线程：解码和缩放再快也会占十几到几十毫秒，容易让动画掉帧
-    if (m_flipActive || m_smoothScrollActive) {
-        if (!m_preloadQueue.isEmpty()) {
-            m_preloadPending = true;
-            QTimer::singleShot(24, this, &ReadingWindow::pumpPreload);
+    if (m_comicMode == ComicMode::Scroll) {
+        while (!m_preloadQueue.isEmpty()) {
+            const int pg = m_preloadQueue.takeFirst();
+            const int pc = m_comic.pageCount();
+            if (pg < 0 || pg >= pc || m_failedPages.contains(pg))
+                continue;
+            const QSize target(qMax(1, qRound(m_scrollDisplayW)), qMax(1, qRound(m_scrollHeights.value(pg, 0.0))));
+            if (target.height() <= 1)
+                continue;
+            const qreal dpr = devicePixelRatioF();
+            bool cached = false;
+            for (const ScaledEntry &e : m_scaledCache) {
+                if (e.page == pg && e.target == target && qFuzzyCompare(e.dpr, dpr)) {
+                    cached = true;
+                    break;
+                }
+            }
+            if (cached || m_pendingScaledKeys.contains(scaledCacheKey(pg, target, dpr)))
+                continue;
+            submitScaledRender(pg, target, true);
+            return;
         }
         return;
     }
-    while (!m_preloadQueue.isEmpty()) {
-        const int pg = m_preloadQueue.takeFirst();
-        if (m_images.contains(pg) || m_failedPages.contains(pg))
+    while (!m_preloadSpreads.isEmpty()) {
+        const int start = m_preloadSpreads.takeFirst();
+        if (m_spreadCache.contains(start) || m_pendingSpreadStarts.contains(start))
             continue;
-        imageFor(pg);
-        warmScaledSpread(pg);
-        if (!m_preloadQueue.isEmpty()) {
-            // 一次只解码一页，且留出间隔：翻页后先让界面把画面画出来、动画走完，再慢慢补后面的页
-            m_preloadPending = true;
-            QTimer::singleShot(20, this, &ReadingWindow::pumpPreload);
-        }
+        submitPagedRender(start, true);
         return;
     }
-}
-
-void ReadingWindow::warmScaledSpread(int page)
-{
-    if (!m_isComic || m_comicMode == ComicMode::Scroll || m_stageRect.isEmpty())
-        return;
-    QVector<int> pages;
-    bool adjacent = false;
-    if (m_comicMode == ComicMode::Double) {
-        // 只预缩放前后相邻的两组跨页，更远的页只预载原图，避免白做很耗时的 SmoothTransformation
-        const int nextStart = nextComicTarget(m_pageIndex);
-        const int prevStart = prevComicTarget(m_pageIndex);
-        if (nextStart >= 0 && spreadPages(nextStart).contains(page))
-            adjacent = true;
-        else if (prevStart >= 0 && spreadPages(prevStart).contains(page))
-            adjacent = true;
-        if (!adjacent)
-            return;
-        pages = spreadPages(page);
-    } else {
-        if (page != m_pageIndex + 1 && page != m_pageIndex - 1)
-            return;
-        pages.append(page);
-    }
-    // 双页里配对的另一页还没解出来时先不缩，等它解完会再触发一次
-    for (int pg : pages) {
-        if (!m_images.contains(pg) && !m_failedPages.contains(pg))
-            return;
-    }
-    QVector<QSize> targets;
-    double totalW = 0.0;
-    spreadTargets(pages, &targets, &totalW);
-    for (int i = 0; i < pages.size() && i < targets.size(); ++i)
-        scaledPage(pages.at(i), targets.at(i));
 }
 
 // =====================================================================
@@ -2738,7 +3490,6 @@ void ReadingWindow::setComicPage(int pageIndex, bool resetPan, int flipDir)
     if (pc <= 0)
         return;
     pageIndex = qBound(0, pageIndex, pc - 1);
-    const int oldIndex = qBound(0, m_pageIndex, pc - 1);
     if (resetPan) {
         m_pan = QPointF();
         m_scrollPanX = 0.0;
@@ -2747,13 +3498,15 @@ void ReadingWindow::setComicPage(int pageIndex, bool resetPan, int flipDir)
         m_pageIndex = comicSpread(pageIndex).first;
     else
         m_pageIndex = pageIndex;
-    if (m_comicMode == ComicMode::Scroll)
-        centerScrollOnPage(pageIndex);
-    // 单页 / 双页翻页带一段轻量过渡；跨很多页跳转也给短过渡，避免画面硬切
-    if (flipDir != 0 && m_comicMode != ComicMode::Scroll && m_pageIndex != oldIndex)
-        startFlipAnimation(oldIndex, flipDir);
-    else if (m_pageIndex == oldIndex && m_flipActive) {
+    if (m_comicMode == ComicMode::Scroll) {
         stopFlipAnimation();
+        if (m_waitHintTimer)
+            m_waitHintTimer->stop();
+        m_showWaitHint = false;
+        centerScrollOnPage(pageIndex);
+    } else {
+        // 单页 / 双页：相邻页做滑动过渡，跨页大跳做柔和淡入；目标没渲染好时先保留旧页，由后台完成后再过渡
+        showCurrentPagedSpread(flipDir);
     }
     markProgressDirty();
     update();
@@ -3546,10 +4299,19 @@ void ReadingWindow::seekFromSliderX(double x)
 
 void ReadingWindow::setHover(HitKind kind, int arg)
 {
-    if (m_hoverKind == kind && m_hoverArg == arg)
+    const HitKind oldKind = m_hoverKind;
+    if (oldKind == kind && m_hoverArg == arg)
         return;
+    if (oldKind == HitKind::ProgressTrack && kind != HitKind::ProgressTrack)
+        stopThumbPreview();
     m_hoverKind = kind;
     m_hoverArg = arg;
+    if (m_isComic && kind == HitKind::ProgressTrack && oldKind != HitKind::ProgressTrack
+            && !m_draggingSlider && m_ready && m_chromeVisible && m_thumbHoverTimer
+            && !m_thumbHoverTimer->isActive()) {
+        // 鼠标先在进度条上停一小会儿再弹缩略图，快速扫过时不用每页都解码
+        m_thumbHoverTimer->start();
+    }
     update();
 }
 
@@ -3572,8 +4334,9 @@ void ReadingWindow::showChrome()
 void ReadingWindow::hideChrome()
 {
     if (!m_ready || !m_chromeVisible || m_settingsOpen || m_tocOpen || m_episodeMenuOpen || m_jumpOpen
-            || m_draggingSlider)
+            || m_draggingSlider || (m_isComic && m_hoverKind == HitKind::ProgressTrack))
         return;
+    stopThumbPreview();
     m_chromeVisible = false;
     m_hoverKind = HitKind::None;
     m_hoverArg = -1;
@@ -3600,6 +4363,7 @@ void ReadingWindow::toggleChrome()
     if (!m_ready || m_tocOpen || m_slackMode || m_jumpOpen)
         return;
     if (m_chromeVisible) {
+        stopThumbPreview();
         m_settingsOpen = false;
         m_episodeMenuOpen = false;
         m_episodeScroll = 0;
@@ -3993,6 +4757,8 @@ void ReadingWindow::resizeEvent(QResizeEvent *event)
     m_docDirty = true;      // 正文列宽可能变了，下次绘制时按新宽度重新排版
     relayout();
     update();
+    if (m_ready && m_isComic)
+        schedulePreload();
 }
 
 void ReadingWindow::moveEvent(QMoveEvent *event)
@@ -4008,6 +4774,8 @@ void ReadingWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::WindowStateChange) {
         relayout();
         update();
+        if (m_ready && m_isComic)
+            schedulePreload();
     }
 }
 
@@ -4025,6 +4793,9 @@ void ReadingWindow::closeEvent(QCloseEvent *event)
         m_flipTimer->stop();
     if (m_scrollTimer)
         m_scrollTimer->stop();
+    if (m_waitHintTimer)
+        m_waitHintTimer->stop();
+    stopThumbPreview();
     if (m_ready) {
         saveProgressNow();
         addHistoryForSession();
@@ -4283,6 +5054,12 @@ void ReadingWindow::mousePressEvent(QMouseEvent *event)
             m_sliderDragRatio = qBound(0.0, (pos.x() - m_progressRect.left()) / qMax(1.0, m_progressRect.width()), 1.0);
             if (m_chromeTimer)
                 m_chromeTimer->stop();
+            if (m_thumbHoverTimer)
+                m_thumbHoverTimer->stop();
+            if (m_isComic) {
+                m_thumbHoverActive = true;
+                ensureThumbPreview(m_sliderDragRatio);
+            }
         }
         update();
         return;
@@ -4346,6 +5123,8 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
     if (m_draggingSlider) {
         if (m_progressRect.width() > 1.0) {
             m_sliderDragRatio = qBound(0.0, (pos.x() - m_progressRect.left()) / m_progressRect.width(), 1.0);
+            if (m_isComic)
+                ensureThumbPreview(m_sliderDragRatio);
             update();
         }
         return;
@@ -4383,8 +5162,15 @@ void ReadingWindow::mouseMoveEvent(QMouseEvent *event)
 
     const Hit *h = hitAt(pos);
     setHover(h ? h->kind : HitKind::None, h ? h->arg : -1);
-    if (h && h->kind == HitKind::ProgressTrack)
-        update();      // 鼠标沿进度条移动时，预览气泡跟着走
+    if (h && h->kind == HitKind::ProgressTrack) {
+        if (m_isComic && !m_draggingSlider) {
+            if (!m_thumbHoverActive && m_thumbHoverTimer && !m_thumbHoverTimer->isActive())
+                m_thumbHoverTimer->start();
+            else if (m_thumbHoverActive)
+                ensureThumbPreview(progressHoverRatio());
+        }
+        update();      // 鼠标沿进度条移动时，文字气泡 / 缩略图预览跟着走
+    }
 
     const Qt::Edges edges = edgesAt(pos);
     if (h)
@@ -4406,6 +5192,7 @@ void ReadingWindow::mouseReleaseEvent(QMouseEvent *event)
     if (m_draggingSlider) {
         m_draggingSlider = false;
         const double ratio = m_sliderDragRatio;
+        stopThumbPreview();
         update();
         seekToRatio(ratio);
         scheduleChromeHide();
@@ -4557,6 +5344,7 @@ void ReadingWindow::wheelEvent(QWheelEvent *event)
 void ReadingWindow::leaveEvent(QEvent *event)
 {
     QWidget::leaveEvent(event);
+    stopThumbPreview();
     setHover(HitKind::None, -1);
     setCursor(Qt::ArrowCursor);
     if (m_chromeVisible && !m_settingsOpen && !m_episodeMenuOpen && !m_tocOpen && m_chromeTimer)

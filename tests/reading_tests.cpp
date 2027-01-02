@@ -255,6 +255,19 @@ void ReadingTests::comicFolderNaturalOrder()
     QVERIFY2(!img.isNull(), qPrintable(error));
     QCOMPARE(img.size(), QSize(60, 90));
     QCOMPARE(doc.imageSize(idx), QSize(60, 90));
+
+    // 缩略图：按目标框等比缩小，同时能拿到原图尺寸供进度条预览排版
+    QSize native;
+    const QImage thumb = doc.thumbnail(idx, QSize(30, 45), &native, &error);
+    QVERIFY2(!thumb.isNull(), qPrintable(error));
+    QCOMPARE(thumb.size(), QSize(30, 45));
+    QCOMPARE(native, QSize(60, 90));
+    // 损坏文件返回空图并写入错误
+    error.clear();
+    const int badIdx = names.indexOf(QStringLiteral("cover.jpg"));
+    QVERIFY(badIdx >= 0);
+    QVERIFY(doc.thumbnail(badIdx, QSize(30, 45), nullptr, &error).isNull());
+    QVERIFY(!error.isEmpty());
 }
 
 QTEST_MAIN(ReadingTests)

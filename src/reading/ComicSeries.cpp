@@ -88,3 +88,14 @@ QSize ComicSeries::imageSize(int index, QString *error) const
     }
     return m_docs.at(ep).imageSize(index - m_starts.at(ep), error);
 }
+
+QImage ComicSeries::thumbnail(int index, const QSize &box, QSize *nativeSize, QString *error) const
+{
+    const int ep = episodeOfPage(index);
+    if (ep < 0 || ep >= m_docs.size()) {
+        if (error)
+            *error = QStringLiteral("页码超出范围");
+        return QImage();
+    }
+    return m_docs.at(ep).thumbnail(index - m_starts.at(ep), box, nativeSize, error);
+}

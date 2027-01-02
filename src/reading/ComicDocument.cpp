@@ -18,6 +18,32 @@ void setErr(QString *error, const QString &message)
 
 constexpr qint64 kMaxReadBytes = 256LL * 1024 * 1024;   // 单页解压上限，防异常压缩包
 
+// QImageReader 解码缩略图：拿到原图尺寸后要求解码器直接按目标尺寸缩小；
+// 个别格式不支持 scaled decode 时再对完整图做一次平滑缩小兜底。
+QImage readThumb(QImageReader &reader, const QSize &box, QSize *nativeSize, QString *error)
+{
+    QSize native = reader.size();
+    if (native.isValid() && !native.isEmpty() && box.isValid() && !box.isEmpty()) {
+        const QSize want = native.scaled(box, Qt::KeepAspectRatio);
+        if (want.isValid() && !want.isEmpty())
+            reader.setScaledSize(want);
+    }
+    QImage img = reader.read();
+    if (img.isNull()) {
+        setErr(error, reader.errorString().isEmpty() ? QStringLiteral("图片解码失败") : reader.errorString());
+        return QImage();
+    }
+    if (!native.isValid() || native.isEmpty())
+        native = img.size();
+    if (nativeSize)
+        *nativeSize = native;
+    if (box.isValid() && !box.isEmpty()
+            && (img.width() > box.width() || img.height() > box.height())) {
+        img = img.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    return img;
+}
+
 } // namespace
 
 bool ComicDocument::open(const BookFile &file, const QString &zipEncoding, QString *error)
@@ -133,6 +159,41 @@ QImage ComicDocument::image(int index, QString *error) const
         return QImage();
     }
     return img;
+}
+
+QImage ComicDocument::thumbnail(int index, const QSize &box, QSize *nativeSize, QString *error) const
+{
+    if (!m_open || index < 0 || index >= m_names.size()) {
+        setErr(error, QStringLiteral("页码超出范围"));
+        return QImage();
+    }
+    if (box.isEmpty()) {
+        setErr(error, QStringLiteral("缩略图尺寸无效"));
+        return QImage();
+    }
+    if (m_isFolder) {
+        const QString abs = QDir(m_dirPath).filePath(m_names.at(index));
+        QImageReader reader(abs);
+        const QString fmt = QFileInfo(abs).suffix().toLower();
+        if (fmt == QLatin1String("gif"))
+            reader.setFormat("gif");    // GIF 取第一帧
+        return readThumb(reader, box, nativeSize, error);
+    }
+
+    QString readErr;
+    const QByteArray bytes = m_zip.read(m_entries.at(index), kMaxReadBytes, &readErr);
+    if (bytes.isEmpty()) {
+        setErr(error, QStringLiteral("读取第 %1 页失败：%2").arg(index + 1).arg(readErr));
+        return QImage();
+    }
+    QBuffer buffer;
+    buffer.setData(bytes);
+    if (!buffer.open(QIODevice::ReadOnly)) {
+        setErr(error, QStringLiteral("无法读取第 %1 页").arg(index + 1));
+        return QImage();
+    }
+    QImageReader reader(&buffer);
+    return readThumb(reader, box, nativeSize, error);
 }
 
 QSize ComicDocument::imageSize(int index, QString *error) const
