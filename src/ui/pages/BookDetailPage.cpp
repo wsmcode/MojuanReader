@@ -49,6 +49,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QTimer>
@@ -69,6 +70,7 @@
 #include <QtConcurrent>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 namespace {
 
@@ -105,6 +107,89 @@ protected:
             clicked();
     }
 };
+
+/** 分集折叠时的渐隐遮罩：底部 / 右侧渐变到卡片底色，提示还有更多分集 */
+class EpisodeFadeOverlay : public QWidget
+{
+public:
+    enum Edge { Bottom, Right };
+    explicit EpisodeFadeOverlay(Edge edge, QWidget *parent = nullptr)
+        : QWidget(parent), m_edge(edge)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_TranslucentBackground, false);
+    }
+    void setEdge(Edge edge)
+    {
+        m_edge = edge;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (width() <= 0 || height() <= 0)
+            return;
+        QPainter p(this);
+        const QColor bg = Theme::card();
+        QLinearGradient g = (m_edge == Bottom)
+                ? QLinearGradient(0, 0, 0, height())
+                : QLinearGradient(0, 0, width(), 0);
+        g.setColorAt(0.0, QColor(bg.red(), bg.green(), bg.blue(), 0));
+        g.setColorAt(0.45, QColor(bg.red(), bg.green(), bg.blue(), 150));
+        g.setColorAt(0.78, QColor(bg.red(), bg.green(), bg.blue(), 238));
+        g.setColorAt(1.0, bg);
+        p.fillRect(rect(), g);
+    }
+private:
+    Edge m_edge;
+};
+
+/** 承载分集内容 + 渐隐遮罩的容器；遮罩作为子控件浮在内容上方并随尺寸更新 */
+class EpisodeFadeHost : public QWidget
+{
+public:
+    explicit EpisodeFadeHost(EpisodeFadeOverlay::Edge edge, QWidget *parent = nullptr)
+        : QWidget(parent), m_edge(edge)
+    {
+        setObjectName(QStringLiteral("EpisodeHost"));
+        m_layout = new QVBoxLayout(this);
+        m_layout->setContentsMargins(0, 0, 0, 0);
+        m_layout->setSpacing(0);
+        m_overlay = new EpisodeFadeOverlay(edge, this);
+        m_overlay->hide();
+    }
+    QVBoxLayout *contentLayout() const { return m_layout; }
+    void setFadeVisible(bool on)
+    {
+        m_overlay->setVisible(on);
+        if (on) {
+            positionOverlay();
+            m_overlay->raise();
+        }
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        positionOverlay();
+    }
+private:
+    void positionOverlay()
+    {
+        if (m_edge == EpisodeFadeOverlay::Bottom) {
+            const int fadeH = qMin(height(), 86);
+            m_overlay->setGeometry(0, height() - fadeH, width(), fadeH);
+        } else {
+            const int fadeW = qMin(width(), 104);
+            m_overlay->setGeometry(width() - fadeW, 0, fadeW, height());
+        }
+    }
+    EpisodeFadeOverlay::Edge m_edge;
+    QVBoxLayout *m_layout = nullptr;
+    EpisodeFadeOverlay *m_overlay = nullptr;
+};
+
+constexpr int kEpisodeCollapseLimit = 10;
 
 constexpr int kContentTop = TitleBar::kHeight + TopBar::kHeight + 20;
 
@@ -638,6 +723,7 @@ void BookDetailPage::buildUi()
             kb->setCheckable(true);
             kb->setCursor(Qt::PointingHandCursor);
             kb->setFocusPolicy(Qt::NoFocus);
+            kb->installEventFilter(this);
             kb->setFixedHeight(26);
             kb->setToolTip(kindTips.at(i));
             m_episodeKindBtns.append(kb);
@@ -702,12 +788,17 @@ void BookDetailPage::buildUi()
         vb->setChecked(i == m_episodeViewMode);
         vb->setCursor(Qt::PointingHandCursor);
         vb->setFocusPolicy(Qt::NoFocus);
+        vb->installEventFilter(this);
         vb->setFixedHeight(26);
         vb->setToolTip(viewTips.at(i));
         m_episodeViewBtns.append(vb);
         epHead->addWidget(vb);
         connect(vb, &QPushButton::clicked, this, [this, i] {
             m_episodeViewMode = i;
+            // 每次切换展示方式都回到默认折叠（若当前选中集在折叠区外则自动展开到它）
+            m_episodeExpanded = false;
+            m_episodeCollapseDecided = false;
+            m_coverDragging = false;
             for (int k = 0; k < m_episodeViewBtns.size(); ++k)
                 m_episodeViewBtns.at(k)->setChecked(k == i);
             refreshEpisodePanel();
@@ -1036,6 +1127,9 @@ bool BookDetailPage::loadBook(qint64 bookId)
     }
     m_book = *book;
     m_files = FileDao(*m_database).listByBook(bookId);
+    m_episodeExpanded = false;
+    m_episodeCollapseDecided = false;
+    m_coverDragging = false;
     m_aliases = BookDao(*m_database).aliasesFor(bookId);
     m_inReadingList = ReadingDao(*m_database).isInReadingList(bookId);
     // 旧书库首次打开简介页：封面库为空时把 books.cover_path 补进封面库（只补一次，不覆盖已有记录）
@@ -3108,6 +3202,48 @@ void BookDetailPage::refreshEpisodePanel()
                               .arg(episodesOrdered ? L10n::ui(QStringLiteral("有序分集")) : L10n::ui(QStringLiteral("无序分集"))));
     clearLayoutItems(m_episodeRowsLayout);
 
+    // 卡片 / 封面视图分集超过 10 个时默认折叠：只创建并加载前 10 个卡片，其余渐隐 + 展开按钮；
+    // 若当前选中的分集恰好在折叠区外，首次进入该视图时自动展开，保证选中态可见；用户手动收起后不再强行展开。
+    const bool foldable = (m_episodeViewMode == 1 || m_episodeViewMode == 2)
+            && m_files.size() > kEpisodeCollapseLimit;
+    if (foldable && !m_episodeCollapseDecided) {
+        m_episodeExpanded = (selectedIndex >= kEpisodeCollapseLimit);
+        m_episodeCollapseDecided = true;
+    }
+    const bool collapsedFold = foldable && !m_episodeExpanded;
+    const int visibleEpisodeCount = collapsedFold ? kEpisodeCollapseLimit : m_files.size();
+    auto addFoldToggleRow = [this, foldable]() {
+        if (!foldable)
+            return;
+        auto *row = new QWidget(m_episodeRowsHost);
+        row->setObjectName(QStringLiteral("EpisodeHost"));
+        auto *rl = new QHBoxLayout(row);
+        rl->setContentsMargins(0, 10, 0, 0);
+        rl->setSpacing(0);
+        rl->addStretch(1);
+        auto *btn = new QPushButton(row);
+        btn->setObjectName(QStringLiteral("EpisodeExpandBtn"));
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setFixedHeight(30);
+        const int hiddenCount = m_files.size() - kEpisodeCollapseLimit;
+        if (m_episodeExpanded) {
+            btn->setText(L10n::ui(QStringLiteral("收起分集")));
+            btn->setToolTip(L10n::ui(QStringLiteral("只显示前 %1 集，其余收起").arg(kEpisodeCollapseLimit)));
+        } else {
+            btn->setText(L10n::ui(QStringLiteral("展开全部（还有 %1 集）")).arg(hiddenCount));
+            btn->setToolTip(L10n::ui(QStringLiteral("展开查看全部 %1 集").arg(m_files.size())));
+        }
+        connect(btn, &QPushButton::clicked, this, [this] {
+            m_episodeExpanded = !m_episodeExpanded;
+            m_episodeCollapseDecided = true;
+            refreshEpisodePanel();
+        });
+        rl->addWidget(btn);
+        rl->addStretch(1);
+        m_episodeRowsLayout->addWidget(row);
+    };
+
     if (m_episodeViewMode == 0) {
         // 图一（默认）：胶囊式分集选择行 + 当前选中集操作条
         auto *chipsHost = new QWidget(m_episodeRowsHost);
@@ -3160,14 +3296,16 @@ void BookDetailPage::refreshEpisodePanel()
         m_episodeRowsLayout->addWidget(chipsHost);
         m_episodeRowsLayout->addWidget(buildSelectedBar(m_episodeRowsHost));
     } else if (m_episodeViewMode == 1) {
-        // 图二：带封面缩略图的四列卡片网格
-        auto *gridHost = new QWidget(m_episodeRowsHost);
+        // 图二：带封面缩略图的四列卡片网格（超过 10 集默认折叠，底部渐隐）
+        auto *fadeHost = new EpisodeFadeHost(EpisodeFadeOverlay::Bottom, m_episodeRowsHost);
+        auto *gridHost = new QWidget(fadeHost);
         gridHost->setObjectName(QStringLiteral("EpisodeHost"));
+        fadeHost->contentLayout()->addWidget(gridHost);
         auto *grid = new QGridLayout(gridHost);
         grid->setContentsMargins(0, 0, 0, 0);
         grid->setHorizontalSpacing(12);
         grid->setVerticalSpacing(12);
-        for (int i = 0; i < m_files.size(); ++i) {
+        for (int i = 0; i < visibleEpisodeCount; ++i) {
             const BookFile &file = m_files.at(i);
             const bool selected = (i == selectedIndex);
             const qint64 fid = file.id;
@@ -3274,22 +3412,28 @@ void BookDetailPage::refreshEpisodePanel()
         }
         for (int col = 0; col < 4; ++col)
             grid->setColumnStretch(col, 1);
-        m_episodeRowsLayout->addWidget(gridHost);
+        fadeHost->setFadeVisible(collapsedFold);
+        m_episodeRowsLayout->addWidget(fadeHost);
+        addFoldToggleRow();
     } else {
-        // 图三：横向封面大卡片
-        auto *scroll = new QScrollArea(m_episodeRowsHost);
+        // 图三：横向封面大卡片（超过 10 集默认折叠，右侧渐隐；滚轮 / 拖动横向浏览）
+        auto *fadeHost = new EpisodeFadeHost(EpisodeFadeOverlay::Right, m_episodeRowsHost);
+        auto *scroll = new QScrollArea(fadeHost);
         scroll->setObjectName(QStringLiteral("EpisodeCoverScroll"));
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         scroll->setFixedHeight(258);
+        scroll->installEventFilter(this);
+        scroll->viewport()->installEventFilter(this);
+        fadeHost->contentLayout()->addWidget(scroll);
         auto *host = new QWidget;
         host->setObjectName(QStringLiteral("EpisodeHost"));
         auto *hl = new QHBoxLayout(host);
-        hl->setContentsMargins(0, 0, 0, 6);
+        hl->setContentsMargins(0, 0, 0, 0);
         hl->setSpacing(12);
-        for (int i = 0; i < m_files.size(); ++i) {
+        for (int i = 0; i < visibleEpisodeCount; ++i) {
             const BookFile &file = m_files.at(i);
             const bool selected = (i == selectedIndex);
             const qint64 fid = file.id;
@@ -3342,7 +3486,9 @@ void BookDetailPage::refreshEpisodePanel()
         }
         hl->addStretch(1);
         scroll->setWidget(host);
-        m_episodeRowsLayout->addWidget(scroll);
+        fadeHost->setFadeVisible(collapsedFold);
+        m_episodeRowsLayout->addWidget(fadeHost);
+        addFoldToggleRow();
         m_episodeRowsLayout->addWidget(buildSelectedBar(m_episodeRowsHost));
     }
 
@@ -3573,6 +3719,76 @@ void BookDetailPage::showExportMenu()
 
 bool BookDetailPage::eventFilter(QObject *watched, QEvent *event)
 {
+    // 封面横排：滚轮横向浏览 + 按住拖动；滚到边界不处理，让页面照常纵向滚动。
+    // 只处理指针交互事件，且沿父链向上找滚动区（不在整棵分集面板里 findChild）：
+    // 展开 / 收起会重建并销毁旧封面卡片，销毁期间派发的 ChildRemoved / Destroy 事件
+    // 若进入 findChild 会递归半个已析构的对象树导致栈溢出，必须让它们直接跳过。
+    QScrollArea *coverScroll = nullptr;
+    const QEvent::Type eventType = event->type();
+    const bool coverPointerEvent = eventType == QEvent::Wheel || eventType == QEvent::MouseButtonPress
+            || eventType == QEvent::MouseMove || eventType == QEvent::MouseButtonRelease;
+    if (watched && coverPointerEvent) {
+        if (auto *sa = qobject_cast<QScrollArea *>(watched->parent());
+            sa && sa->objectName() == QLatin1String("EpisodeCoverScroll")) {
+            coverScroll = sa;
+        } else if (watched->objectName() == QLatin1String("EpisodeCoverCard")) {
+            for (QWidget *p = qobject_cast<QWidget *>(watched)->parentWidget(); p; p = p->parentWidget()) {
+                if (p->objectName() == QLatin1String("EpisodeCoverScroll")) {
+                    coverScroll = qobject_cast<QScrollArea *>(p);
+                    break;
+                }
+            }
+        }
+    }
+    if (coverScroll && coverScroll->horizontalScrollBar()) {
+        QScrollBar *bar = coverScroll->horizontalScrollBar();
+        if (event->type() == QEvent::Wheel && bar->maximum() > 0) {
+            auto *we = static_cast<QWheelEvent *>(event);
+            const QPoint d = we->angleDelta();
+            const int delta = qAbs(d.x()) > qAbs(d.y()) ? -d.x() : -d.y();
+            if (delta != 0) {
+                const int old = bar->value();
+                bar->setValue(old + delta);
+                if (bar->value() != old || qAbs(delta) > 0) {
+                    we->accept();
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonPress && bar->maximum() > 0) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::LeftButton) {
+                m_coverDragging = false;
+                m_coverDragStart = me->position().toPoint();
+                m_coverDragStartValue = bar->value();
+            }
+        } else if (event->type() == QEvent::MouseMove && bar->maximum() > 0) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->buttons() & Qt::LeftButton) {
+                const QPoint cur = me->position().toPoint();
+                const int dx = cur.x() - m_coverDragStart.x();
+                if (m_coverDragging || qAbs(dx) > 5) {
+                    if (!m_coverDragging) {
+                        m_coverDragging = true;
+                        coverScroll->viewport()->setCursor(Qt::ClosedHandCursor);
+                    }
+                    bar->setValue(m_coverDragStartValue - dx);
+                    me->accept();
+                    return true;
+                }
+            }
+        } else if (event->type() == QEvent::MouseButtonRelease && m_coverDragging) {
+            m_coverDragging = false;
+            coverScroll->viewport()->unsetCursor();
+            return true;
+        }
+    }
+    // 分集排列 / 展示按钮 hover 时整张卡片一起重绘：
+    // 透明窗口下按钮单独重绘会在右侧留下 1px 竖线残留，整卡重绘最稳
+    if (watched && watched->objectName() == QLatin1String("EpisodeViewBtn")
+            && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
+        if (m_episodePanel)
+            m_episodePanel->update();
+    }
     const int index = m_starButtons.indexOf(qobject_cast<QToolButton *>(watched));
     if (index >= 0) {
         if (event->type() == QEvent::Enter) {

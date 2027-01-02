@@ -43,6 +43,7 @@ private slots:
     void spreadGrouping_data();
     void spreadGrouping();
     void spreadNavigation();
+    void progressUnitsAndGrouping();
     void percentMath();
     void decodeTextVariants();
     void splitChaptersWithAndWithoutHeadings();
@@ -107,6 +108,46 @@ void ReadingTests::spreadNavigation()
     // 单页书没有下一步
     QCOMPARE(ReaderMath::nextSpreadStart(0, 1, true), 0);
     QCOMPARE(ReaderMath::prevSpreadStart(0, 1, true), 0);
+}
+
+void ReadingTests::progressUnitsAndGrouping()
+{
+    // 双页：5 页 = [1]、[2–3]、[4–5] 三段（封面单独一页）
+    const auto fiveDouble = ReaderMath::progressUnits(5, true);
+    QCOMPARE(ReaderMath::progressUnits(5, true).size(), 3);
+    QCOMPARE(fiveDouble.at(0).first, 0);
+    QCOMPARE(fiveDouble.at(0).second, 0);
+    QCOMPARE(fiveDouble.at(1).first, 1);
+    QCOMPARE(fiveDouble.at(1).second, 2);
+    QCOMPARE(fiveDouble.at(2).first, 3);
+    QCOMPARE(fiveDouble.at(2).second, 4);
+    // 7 页双页 = 4 段；4 页双页 = [0][1,2][3] 3 段；1 页 = 1 段
+    QCOMPARE(ReaderMath::progressUnits(7, true).size(), 4);
+    QCOMPARE(ReaderMath::progressUnits(4, true).size(), 3);
+    QCOMPARE(ReaderMath::progressUnits(1, true).size(), 1);
+    // 单页 / 卷轴：一页一单元
+    const auto fiveSingle = ReaderMath::progressUnits(5, false);
+    QCOMPARE(fiveSingle.size(), 5);
+    QCOMPARE(fiveSingle.at(4).first, 4);
+    QCOMPARE(fiveSingle.at(4).second, 4);
+    QVERIFY(ReaderMath::progressUnits(0, false).isEmpty());
+
+    // 超长分集分组：100 以内一段一单元；超过 100 至少 2 单元一段
+    QCOMPARE(ReaderMath::progressBlockSize(100, 885.0), 1);
+    QCOMPARE(ReaderMath::progressBlockSize(101, 885.0), 2);
+    QCOMPARE(ReaderMath::progressBlockSize(150, 885.0), 2);
+    QCOMPARE(ReaderMath::progressBlockSize(200, 885.0), 2);
+    QCOMPARE(ReaderMath::progressBlockSize(250, 885.0), 2);
+    // 窗口变窄（进度条约 460px）时自动进一步合并，保证每段至少约 7px
+    QCOMPARE(ReaderMath::progressBlockSize(100, 460.0), 2);
+    QCOMPARE(ReaderMath::progressBlockSize(150, 460.0), 3);
+    QCOMPARE(ReaderMath::progressBlockSize(200, 460.0), 4);
+    QCOMPARE(ReaderMath::progressBlockSize(250, 460.0), 4);
+    // 超宽窗口也不会让 >100 的分集退回一页一段
+    QCOMPARE(ReaderMath::progressBlockSize(150, 1600.0), 2);
+    // 很少的页数不会被合并超过总页数
+    QCOMPARE(ReaderMath::progressBlockSize(3, 2000.0), 1);
+    QCOMPARE(ReaderMath::progressBlockSize(0, 900.0), 1);
 }
 
 void ReadingTests::percentMath()

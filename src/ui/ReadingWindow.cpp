@@ -1401,7 +1401,8 @@ void ReadingWindow::drawSlider(QPainter &p, const QRectF &rect, double ratio, co
         return;
     }
 
-    // ---- 漫画：当前集一条进度条，集内按页分段（每页一条小条，段间留细缝）----
+    // ---- 漫画：当前集一条进度条，集内按阅读单元分段（单页/卷轴按页，双页按跨页）----
+    // 超过 100 个阅读单元（或窗口很窄）时，相邻单元自适应合并成段；段内仍可精确映射到页 / 跨页
     const QVector<ComicProgressSegment> segs = comicProgressSegments();
     if (segs.isEmpty()) {
         p.restore();
@@ -1411,16 +1412,22 @@ void ReadingWindow::drawSlider(QPainter &p, const QRectF &rect, double ratio, co
     const int epStart = firstSeg.start;
     const int epCount = qMax(1, firstSeg.count);
     const int curPage = progressCurrentPage();
-    int visibleLast = curPage;
+    const int curLocal = qBound(0, curPage - epStart, epCount - 1);
+    int fillUnit = curLocal;
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = comicSpread(curPage);
-        visibleLast = sp.second >= 0 ? sp.second : sp.first;
+        const auto units = ReaderMath::progressUnits(epCount, true);
+        fillUnit = 0;
+        for (int u = 0; u < units.size(); ++u) {
+            if (curLocal >= units.at(u).first && curLocal <= units.at(u).second) {
+                fillUnit = u;
+                break;
+            }
+        }
     }
-    int fillUntilLocal = qBound(0, visibleLast - epStart, epCount - 1);
     if (m_draggingSlider) {
         const ComicProgressTarget tg = comicTargetFromSegments(segs, qBound(0.0, ratio, 1.0));
-        if (!tg.pages.isEmpty())
-            fillUntilLocal = qBound(0, tg.pages.last() - epStart, epCount - 1);
+        if (tg.unit >= 0)
+            fillUnit = tg.unit;
     }
     const double barLeft = segs.first().x;
     const double barRight = segs.last().x + segs.last().width;
@@ -1453,11 +1460,24 @@ void ReadingWindow::drawSlider(QPainter &p, const QRectF &rect, double ratio, co
         QPainterPath tp;
         tp.addRoundedRect(tr, rad, rad);
         p.fillPath(tp, pal.chromeTrack);
-        if (sg.local <= fillUntilLocal) {
-            p.fillPath(tp, pal.chromeFill);
-        } else if (isHover) {
-            p.fillPath(tp, QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 84));
+        double fillFrac = 0.0;
+        if (fillUnit > sg.unitEnd) {
+            fillFrac = 1.0;
+        } else if (fillUnit >= sg.unitBegin && fillUnit <= sg.unitEnd) {
+            const int unitsInSeg = qMax(1, sg.unitEnd - sg.unitBegin + 1);
+            fillFrac = double(fillUnit - sg.unitBegin + 1) / double(unitsInSeg);
         }
+        if (fillFrac >= 0.999) {
+            p.fillPath(tp, pal.chromeFill);
+        } else if (fillFrac > 0.001) {
+            // 合并段内当前读到一半：按单元比例精确填充本段左侧
+            p.save();
+            p.setClipPath(tp);
+            p.fillRect(QRectF(sg.x, tr.top(), sg.width * fillFrac, h), pal.chromeFill);
+            p.restore();
+        }
+        if (isHover && fillFrac < 0.999)
+            p.fillPath(tp, QColor(pal.chromeFill.red(), pal.chromeFill.green(), pal.chromeFill.blue(), 84));
     }
 
     // 缩略图预览卡片（悬停停留后 / 拖动时立刻出现）
@@ -1491,25 +1511,47 @@ QVector<ReadingWindow::ComicProgressSegment> ReadingWindow::comicProgressSegment
     start = qBound(0, start, pc - 1);
     count = qBound(1, count, pc - start);
 
+    const bool doubleMode = (m_comicMode == ComicMode::Double);
+    const int unitTotal = doubleMode ? ReaderMath::progressUnits(count, true).size() : count;
+    if (unitTotal <= 0)
+        return segs;
     const double totalW = m_progressRect.width();
-    const double rawW = totalW / double(count);
+    const int blockSize = ReaderMath::progressBlockSize(unitTotal, totalW);
+    // 段数向下取整，余数摊到前面几段，避免最后剩一个 1 单元的小细条
+    const int segCount = qMax(1, unitTotal / blockSize);
+    const int baseUnits = unitTotal / segCount;
+    const int extraUnits = unitTotal % segCount;
+
+    const double rawW = totalW / double(segCount);
     double gap = 0.0;
-    if (count > 1) {
+    if (segCount > 1) {
         if (rawW >= 4.0)
             gap = qMin(3.0, qMax(1.0, rawW * 0.14));
         else if (rawW >= 2.0)
             gap = qMin(0.6, rawW * 0.15);
-        if (gap * double(count - 1) > totalW * 0.45)
+        if (gap * double(segCount - 1) > totalW * 0.45)
             gap = 0.0;
     }
-    const double usable = qMax(1.0, totalW - gap * double(count - 1));
-    const double segW = usable / double(count);
+    const double usable = qMax(1.0, totalW - gap * double(segCount - 1));
+    const double segW = usable / double(segCount);
     const double left = m_progressRect.left();
     const double rightEdge = left + totalW;
-    for (int i = 0; i < count; ++i) {
+    int unitCursor = 0;
+    for (int i = 0; i < segCount; ++i) {
+        const int unitsHere = baseUnits + (i < extraUnits ? 1 : 0);
         const double x = left + double(i) * (segW + gap);
-        const double w = (i == count - 1) ? qMax(0.5, rightEdge - x) : segW;
-        segs.append({ep, start, count, start + i, i, x, w});
+        const double w = (i == segCount - 1) ? qMax(0.5, rightEdge - x) : segW;
+        ComicProgressSegment sg;
+        sg.episode = ep;
+        sg.start = start;
+        sg.count = count;
+        sg.unitBegin = unitCursor;
+        sg.unitEnd = unitCursor + unitsHere - 1;
+        sg.unitCount = unitTotal;
+        sg.x = x;
+        sg.width = w;
+        segs.append(sg);
+        unitCursor += unitsHere;
     }
     return segs;
 }
@@ -1544,15 +1586,25 @@ ReadingWindow::ComicProgressTarget ReadingWindow::comicTargetFromSegments(
     t.episode = sg.episode;
     t.start = sg.start;
     t.count = sg.count;
+    const int unitsInSeg = qMax(1, sg.unitEnd - sg.unitBegin + 1);
+    double frac = 0.0;
+    if (sg.width > 0.01)
+        frac = qBound(0.0, (x - sg.x) / sg.width, 0.999999);
+    int unit = sg.unitBegin + int(std::floor(frac * double(unitsInSeg)));
+    unit = qBound(sg.unitBegin, unit, sg.unitEnd);
+    t.unit = unit;
     if (m_comicMode == ComicMode::Double) {
-        const auto sp = ReaderMath::spreadForPage(sg.local, sg.count, true);
-        t.local = sp.first;
-        t.pages.append(sg.start + sp.first);
-        if (sp.second >= 0)
-            t.pages.append(sg.start + sp.second);
+        const auto units = ReaderMath::progressUnits(sg.count, true);
+        if (unit >= 0 && unit < units.size()) {
+            const auto sp = units.at(unit);
+            t.local = sp.first;
+            t.pages.append(sg.start + sp.first);
+            if (sp.second > sp.first)
+                t.pages.append(sg.start + sp.second);
+        }
     } else {
-        t.local = sg.local;
-        t.pages.append(sg.page);
+        t.local = unit;
+        t.pages.append(sg.start + unit);
     }
     return t;
 }
@@ -2882,8 +2934,11 @@ void ReadingWindow::paintComic(QPainter &p, const Palette &pal)
             const QRectF target(x0, stage.top() + top - m_scrollY, m_scrollDisplayW, h);
             const QPixmap pm = scrollScaledPage(i, QSize(wpx, qMax(1, qRound(h))));
             if (!pm.isNull()) {
-                // 过渡帧（旧尺寸/旧底色）按当前槽位铺放，新帧到达前画面不空
-                p.drawPixmap(target, pm, QRectF(QPointF(0.0, 0.0), pm.deviceIndependentSize()));
+                // 过渡帧（旧尺寸 / 旧底色）按当前槽位铺放，新帧到达前画面不空。
+                // 注意：源矩形要用位图的设备像素尺寸（pm.size()），不能把 deviceIndependentSize()
+                // 当源矩形传给 drawPixmap——系统 DPR > 1（如 125%）时逻辑尺寸只覆盖位图的 1/DPR，
+                // 页面右侧会被裁掉。
+                p.drawPixmap(target, pm, QRectF(QPointF(0.0, 0.0), QSizeF(pm.size())));
             } else if (m_failedPages.contains(i)) {
                 drawBrokenPage(p, target, i, pal.stageText, pal.stageMuted);
             } else {

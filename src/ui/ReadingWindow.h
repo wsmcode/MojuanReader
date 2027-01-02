@@ -221,14 +221,20 @@ private:
         QImage image;
         bool failed = false;
     };
-    /** 漫画进度条当前集内按页分段的其中一页（每页一条小段，段宽等分） */
+    /**
+     * 漫画进度条当前集内的一段：
+     *  - 一段只覆盖当前这一集的若干阅读单元（单页 / 卷轴按页，双页按跨页）；
+     *  - 100 个单元以内通常一单元一段；超过 100 单元或窗口较窄时按相邻单元自适应合并成段；
+     *  - unitBegin / unitEnd 是集内阅读单元下标（0 起，均含），用于分段内精确映射到页 / 跨页。
+     */
     struct ComicProgressSegment
     {
         int episode = -1;
-        int start = 0;   // 当前集起始全局页号
-        int count = 0;   // 当前集总页数
-        int page = -1;   // 本段对应的全局页号
-        int local = 0;   // 本段对应的集内页号（0 起）
+        int start = 0;      // 当前集起始全局页号
+        int count = 0;      // 当前集总页数
+        int unitBegin = 0;  // 本段覆盖的首个阅读单元下标
+        int unitEnd = 0;    // 本段覆盖的最后一个阅读单元下标（含）
+        int unitCount = 1;  // 当前集总阅读单元数
         double x = 0.0;
         double width = 0.0;
     };
@@ -239,6 +245,7 @@ private:
         int start = 0;
         int count = 0;
         int local = 0;
+        int unit = -1;      // 命中的集内阅读单元下标
         QVector<int> pages;
     };
 

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <QPair>
+#include <QVector>
 #include <QtGlobal>
+#include <cmath>
 
 /**
  * 阅读窗口用到的纯计算（不依赖界面控件，方便自动化测试）：
@@ -67,6 +69,56 @@ inline double comicPercent(int pageIndex, int pageCount)
     if (pageCount <= 0)
         return 0.0;
     return qBound(0.0, double(pageIndex + 1) * 100.0 / double(pageCount), 100.0);
+}
+
+/**
+ * 进度条把一个漫画分集拆成多少“阅读单元”：
+ *  - 单页 / 卷轴：一页一个单元；
+ *  - 双页：一个跨页一个单元（封面单独一页，之后两页一组），进度条按跨页分段。
+ * 返回每单元覆盖的集内页号区间 [first, last]（均含端点）。
+ */
+inline QVector<QPair<int, int>> progressUnits(int pageCount, bool doubleMode)
+{
+    QVector<QPair<int, int>> units;
+    if (pageCount <= 0)
+        return units;
+    if (!doubleMode) {
+        units.reserve(pageCount);
+        for (int p = 0; p < pageCount; ++p)
+            units.append({p, p});
+        return units;
+    }
+    units.reserve((pageCount + 1) / 2 + 1);
+    int start = 0;
+    for (int guard = 0; guard <= pageCount; ++guard) {
+        const QPair<int, int> sp = spreadForPage(start, pageCount, true);
+        const int last = sp.second >= 0 ? sp.second : sp.first;
+        units.append({sp.first, last});
+        const int next = nextSpreadStart(sp.first, pageCount, true);
+        if (next <= sp.first || last >= pageCount - 1)
+            break;
+        start = next;
+    }
+    return units;
+}
+
+/**
+ * 超长分集的进度条自适应分组：把相邻阅读单元合并为一段，避免几百页时每段细成一条发丝。
+ *  - 一集超过 100 个阅读单元后至少 2 个单元并一段（页数再多也不会重新回到一页一段的细丝）；
+ *  - 同时结合进度条实际像素宽度：每段至少保留约 7px（含段间缝），窄窗口会自动再合并一些；
+ *  - 不超过 100 个阅读单元时通常一段一单元；只有窗口非常窄、一段不足 7px 时才顺带合并。
+ */
+inline int progressBlockSize(int unitCount, double barWidth, bool doubleMode = false)
+{
+    if (unitCount <= 0)
+        return 1;
+    Q_UNUSED(doubleMode);
+    const int countFloor = unitCount > 100 ? 2 : 1;
+    const double usable = qMax(1.0, barWidth);
+    const int maxSegs = qMax(1, int(std::floor(usable / 7.0)));
+    int block = qMax(1, int(std::ceil(double(unitCount) / double(maxSegs))));
+    block = qMax(block, countFloor);
+    return qBound(1, block, unitCount);
 }
 
 /** 小说整本进度（0~100）：chapterIndex 从 0 数，fraction 是章内滚动位置 0~1 */
