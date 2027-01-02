@@ -40,7 +40,7 @@ public:
         int fileCount = 0;       // 分集数量：>1 时书架卡片按“合集 · N 集”展示，不把页数相加
         FileKind fileKind = FileKind::Other;
         QString filePath;
-        QString collectionLabel;   // 当前合集视图里的卷标（例如“第 2 卷”）
+        QString collectionLabel;   // 当前分组名（书架默认视图用于把同组书排在一起并显示标记）
     };
 
     explicit ShelfPage(Database *database, const QString &libraryRoot, AppSettings *settings,
@@ -142,8 +142,6 @@ private:
     void moveCollectionToParent(qint64 collectionId);
     void deleteCollectionWithConfirm(qint64 collectionId);
     void showCollectionSidebarMenu(qint64 collectionId, const QPoint &globalPos);
-    void moveBookInCollection(qint64 bookId, int delta);
-    void editCollectionBookLabel(qint64 bookId);
     void setCollectionFilterInternal(qint64 collectionId);
     void buildSidebarShell();            // 侧栏外壳：标题 + 收起按钮 + 展开内容 / 收起竖条
     void applySidebarLayout();           // 卡片在左、侧栏固定在右

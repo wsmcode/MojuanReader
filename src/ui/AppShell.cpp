@@ -1253,7 +1253,7 @@ void AppShell::showImportMenu(const QPoint &globalPos)
     Theme::polishMenu(&menu);
     QAction *filesAct = menu.addAction(L10n::ui(QStringLiteral("导入文件（漫画 CBZ / CBR / ZIP / RAR / 7Z、小说 TXT）…")));
     QAction *folderAct = menu.addAction(L10n::ui(QStringLiteral("导入文件夹…")));
-    QAction *collectionAct = menu.addAction(L10n::ui(QStringLiteral("导入并创建合集…")));
+    QAction *collectionAct = menu.addAction(L10n::ui(QStringLiteral("导入并创建分组…")));
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
         return;
@@ -1261,27 +1261,21 @@ void AppShell::showImportMenu(const QPoint &globalPos)
     const QString startDir = m_lastImportDir.isEmpty() ? QDir::homePath() : m_lastImportDir;
     if (chosen == collectionAct) {
         bool ok = false;
-        const QString name = PaperDialog::getText(this, L10n::ui(QStringLiteral("导入并创建合集")),
-                                                  L10n::ui(QStringLiteral("合集名称：")), &ok);
+        const QString name = PaperDialog::getText(this, L10n::ui(QStringLiteral("导入并创建分组")),
+                                                  L10n::ui(QStringLiteral("分组名称：")), &ok);
         if (!ok || name.trimmed().isEmpty())
-            return;
-        const int kindIdx = PaperDialog::getChoice(this, L10n::ui(QStringLiteral("合集类型")),
-                                                   L10n::ui(QStringLiteral("这个合集怎么排列书？")),
-                                                   { L10n::ui(QStringLiteral("无序合集（只把书放在一起，不区分先后）")),
-                                                     L10n::ui(QStringLiteral("有序合集（按顺序排列，可上移下移并标注卷号）")) });
-        if (kindIdx < 0)
             return;
         Collection c;
         c.name = name.trimmed();
-        c.kind = kindIdx == 1 ? CollectionKind::Ordered : CollectionKind::Unordered;
+        c.kind = CollectionKind::Unordered;
         QString error;
         const qint64 collectionId = OrganizationDao(*m_database).createCollection(c, &error);
         if (collectionId <= 0) {
-            showToast(L10n::ui(QStringLiteral("新建合集失败：%1")).arg(error), 6000);
+            showToast(L10n::ui(QStringLiteral("新建分组失败：%1")).arg(error), 6000);
             return;
         }
         const QStringList files = QFileDialog::getOpenFileNames(
-                    this, L10n::ui(QStringLiteral("导入到合集「%1」").arg(c.name)), startDir,
+                    this, L10n::ui(QStringLiteral("导入到分组「%1」").arg(c.name)), startDir,
                     L10n::ui(QStringLiteral("支持的文件 (*.cbz *.cbr *.zip *.rar *.7z *.txt);;漫画压缩包 (*.cbz *.cbr *.zip *.rar *.7z);;小说文本 (*.txt);;所有文件 (*)")));
         if (files.isEmpty())
             return;

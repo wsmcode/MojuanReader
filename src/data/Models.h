@@ -91,6 +91,7 @@ struct Book
     QString publishedOn;        // 出版时间，字符串（如 "2024-05"，允许只填到年月）
     QString sourceKey = QStringLiteral("local"); // 来源标识：local 本地；以后多平台用（预留）
     int favoriteLevel = 0;      // 收藏 / 评分：0 未收藏，1~5 星标等级
+    CollectionKind episodeKind = CollectionKind::Ordered;   // 分集排列方式：有序（可调序）/ 无序（按原顺序）
     // 文件与元数据不符标记（重新检测 / 更改位置时记录，只做提醒，不拦截阅读）：
     // 0 = 无；1 = 元数据不符（页数 / 章节数不同或与另一本书内容相同，用户可忽略）；2 = 书名不符（严重，不可忽略）
     int sourceMismatch = 0;

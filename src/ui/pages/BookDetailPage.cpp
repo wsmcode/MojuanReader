@@ -626,6 +626,41 @@ void BookDetailPage::buildUi()
     epTitleCol->addWidget(m_episodeSummary);
     epHead->addLayout(epTitleCol);
     epHead->addStretch(1);
+    // 分集排列方式（无序 / 有序，从合集系统迁入分集）：有序可按上下调整，无序保持原顺序
+    {
+        const QStringList kindNames = { L10n::ui(QStringLiteral("有序分集")), L10n::ui(QStringLiteral("无序分集")) };
+        const QStringList kindTips = { L10n::ui(QStringLiteral("按集号/手动顺序排列，可上移下移")),
+                                       L10n::ui(QStringLiteral("不分先后，保持导入时的原始顺序")) };
+        for (int i = 0; i < kindNames.size(); ++i) {
+            auto *kb = new QPushButton(kindNames.at(i), m_episodePanel);
+            kb->setObjectName(QStringLiteral("EpisodeViewBtn"));
+            kb->setCheckable(true);
+            kb->setCursor(Qt::PointingHandCursor);
+            kb->setFocusPolicy(Qt::NoFocus);
+            kb->setFixedHeight(26);
+            kb->setToolTip(kindTips.at(i));
+            m_episodeKindBtns.append(kb);
+            epHead->addWidget(kb);
+            connect(kb, &QPushButton::clicked, this, [this, i] {
+                if (!m_book || !m_database)
+                    return;
+                const CollectionKind kind = i == 0 ? CollectionKind::Ordered : CollectionKind::Unordered;
+                if (m_book->episodeKind == kind)
+                    return;
+                m_book->episodeKind = kind;
+                QString error;
+                if (!BookDao(*m_database).update(*m_book, &error)) {
+                    emit messageRequested(L10n::ui(QStringLiteral("保存分集排列方式失败：%1")).arg(error));
+                    return;
+                }
+                refreshEpisodePanel();
+                emit messageRequested(kind == CollectionKind::Ordered
+                                      ? L10n::ui(QStringLiteral("已设为有序分集，可调整集顺序"))
+                                      : L10n::ui(QStringLiteral("已设为无序分集，保持原始顺序")));
+            });
+        }
+        epHead->addSpacing(4);
+    }
     const QStringList viewNames = { L10n::ui(QStringLiteral("紧凑")), L10n::ui(QStringLiteral("卡片")), L10n::ui(QStringLiteral("封面")) };
     const QStringList viewTips = { L10n::ui(QStringLiteral("图一：胶囊式分集列表（默认）")),
                                    L10n::ui(QStringLiteral("图二：带封面缩略图的卡片网格")),
@@ -2783,6 +2818,9 @@ void BookDetailPage::refreshEpisodePanel()
     }
     for (int k = 0; k < m_episodeViewBtns.size(); ++k)
         m_episodeViewBtns.at(k)->setChecked(k == m_episodeViewMode);
+    const bool episodesOrdered = m_book->episodeKind == CollectionKind::Ordered;
+    for (int k = 0; k < m_episodeKindBtns.size(); ++k)
+        m_episodeKindBtns.at(k)->setChecked((k == 0) == episodesOrdered);
 
     const QList<Chapter> chapters = ChapterDao(*m_database).listByBook(m_bookId);
     auto titleFor = [chapters](const BookFile &file, int index) {
@@ -2952,9 +2990,11 @@ void BookDetailPage::refreshEpisodePanel()
 
         auto *upBtn = makeBarBtn(L10n::ui(QStringLiteral("↑ 上移")), L10n::ui(QStringLiteral("与上一集交换顺序")), bar);
         upBtn->setProperty("episodeBarRole", QStringLiteral("up"));
+        upBtn->setVisible(episodesOrdered);
         upBtn->setEnabled(selectedIndex > 0);
         auto *downBtn = makeBarBtn(L10n::ui(QStringLiteral("↓ 下移")), L10n::ui(QStringLiteral("与下一集交换顺序")), bar);
         downBtn->setProperty("episodeBarRole", QStringLiteral("down"));
+        downBtn->setVisible(episodesOrdered);
         downBtn->setEnabled(selectedIndex + 1 < m_files.size());
         auto *renameBtn = makeBarBtn(L10n::ui(QStringLiteral("改名")), L10n::ui(QStringLiteral("修改这一集在列表中显示的名称")), bar);
         renameBtn->setProperty("episodeBarRole", QStringLiteral("rename"));
@@ -3011,7 +3051,9 @@ void BookDetailPage::refreshEpisodePanel()
 
     m_episodePanel->setUpdatesEnabled(false);
     m_episodePanel->show();
-    m_episodeSummary->setText(L10n::ui(QStringLiteral("%1 集")).arg(m_files.size()));
+    m_episodeSummary->setText(L10n::ui(QStringLiteral("%1 集 · %2"))
+                              .arg(m_files.size())
+                              .arg(episodesOrdered ? L10n::ui(QStringLiteral("有序分集")) : L10n::ui(QStringLiteral("无序分集"))));
     clearLayoutItems(m_episodeRowsLayout);
 
     if (m_episodeViewMode == 0) {

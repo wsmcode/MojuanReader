@@ -25,6 +25,7 @@ Book readBook(const QSqlRecord &rec)
     b.publishedOn = rec.value(QStringLiteral("published_on")).toString();
     b.sourceKey = rec.value(QStringLiteral("source_key")).toString();
     b.favoriteLevel = rec.value(QStringLiteral("favorite_level")).toInt();
+    b.episodeKind = collectionKindFromString(rec.value(QStringLiteral("episode_kind")).toString());
     b.sourceMismatch = rec.value(QStringLiteral("source_mismatch")).toInt();
     b.sourceMismatchPath = rec.value(QStringLiteral("source_mismatch_path")).toString();
     b.sourceMismatchNote = rec.value(QStringLiteral("source_mismatch_note")).toString();
@@ -145,8 +146,8 @@ qint64 BookDao::insert(const Book &book, QString *error)
     QSqlQuery q(m_db.db());
     q.prepare(QStringLiteral(
         "INSERT INTO books (type, title, original_title, author, description, cover_path, "
-        "                   published_on, source_key, favorite_level, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        "                   published_on, source_key, favorite_level, episode_kind, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     q.addBindValue(toDbString(book.type));
     q.addBindValue(DaoUtil::text(book.title.trimmed()));
     q.addBindValue(DaoUtil::text(book.originalTitle));
@@ -156,6 +157,7 @@ qint64 BookDao::insert(const Book &book, QString *error)
     q.addBindValue(DaoUtil::text(book.publishedOn));
     q.addBindValue(book.sourceKey.isEmpty() ? QStringLiteral("local") : DaoUtil::text(book.sourceKey));
     q.addBindValue(book.favoriteLevel);
+    q.addBindValue(toDbString(book.episodeKind));
     q.addBindValue(created);
     q.addBindValue(updated);
     if (!q.exec()) {
@@ -178,7 +180,7 @@ bool BookDao::update(const Book &book, QString *error)
     QSqlQuery q(m_db.db());
     q.prepare(QStringLiteral(
         "UPDATE books SET type = ?, title = ?, original_title = ?, author = ?, description = ?, "
-        "                 cover_path = ?, published_on = ?, source_key = ?, favorite_level = ?, "
+        "                 cover_path = ?, published_on = ?, source_key = ?, favorite_level = ?, episode_kind = ?, "
         "                 source_mismatch = ?, source_mismatch_path = ?, source_mismatch_note = ?, "
         "                 source_mismatch_detail = ?, updated_at = ? "
         "WHERE id = ?"));
@@ -191,6 +193,7 @@ bool BookDao::update(const Book &book, QString *error)
     q.addBindValue(DaoUtil::text(book.publishedOn));
     q.addBindValue(book.sourceKey.isEmpty() ? QStringLiteral("local") : DaoUtil::text(book.sourceKey));
     q.addBindValue(book.favoriteLevel);
+    q.addBindValue(toDbString(book.episodeKind));
     q.addBindValue(qBound(0, book.sourceMismatch, 2));
     q.addBindValue(DaoUtil::text(book.sourceMismatchPath));
     q.addBindValue(DaoUtil::text(book.sourceMismatchNote));

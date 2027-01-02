@@ -475,6 +475,37 @@ bool Database::migrate(QString *error)
         }
     }
 
+    // 迁移 9 -> 10：分集排列方式（有序 / 无序；从合集系统迁入分集）
+    if (version < 10) {
+        if (!d.transaction()) {
+            setErr(error, QStringLiteral("开始迁移事务失败: %1").arg(d.lastError().text()));
+            return false;
+        }
+        QSqlQuery q(d);
+        const QStringList statements = migrationV10();
+        for (const QString &sql : statements) {
+            if (!q.exec(sql)) {
+                const QString detail = q.lastError().text();
+                d.rollback();
+                setErr(error, QStringLiteral("迁移到 v10 失败: %1\nSQL: %2").arg(detail, sql));
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 10"))) {
+            const QString detail = q.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("写入 schema 版本失败: %1").arg(detail));
+            return false;
+        }
+        q.finish();
+        if (!d.commit()) {
+            const QString detail = d.lastError().text();
+            d.rollback();
+            setErr(error, QStringLiteral("提交迁移事务失败: %1").arg(detail));
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -707,6 +738,14 @@ QStringList Database::migrationV5()
     return {
         QStringLiteral("ALTER TABLE books ADD COLUMN source_mismatch_detail TEXT NOT NULL DEFAULT ''"),
         QStringLiteral("UPDATE books SET source_mismatch = 2 WHERE source_mismatch = 1"),
+    };
+}
+
+QStringList Database::migrationV10()
+{
+    // v10：分集排列方式（有序 / 无序），从合集系统迁移到分集
+    return {
+        QStringLiteral("ALTER TABLE books ADD COLUMN episode_kind TEXT NOT NULL DEFAULT 'ordered'"),
     };
 }
 

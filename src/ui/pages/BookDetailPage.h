@@ -178,6 +178,7 @@ private:
     QWidget *m_episodeRowsHost = nullptr;
     QVBoxLayout *m_episodeRowsLayout = nullptr;
     QLabel *m_episodeSummary = nullptr;
+    QList<QPushButton *> m_episodeKindBtns;   // 分集排列方式：有序 / 无序
     QList<QPushButton *> m_episodeViewBtns;   // 分集三种展示方式：紧凑 / 卡片 / 封面
     int m_episodeViewMode = 0;                // 0 = 紧凑胶囊（默认，图一），1 = 卡片网格（图二），2 = 封面横排（图三）
     qint64 m_selectedEpisodeFileId = -1;

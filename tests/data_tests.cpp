@@ -1074,6 +1074,16 @@ void DataTests::collectionNestingMoveAndOrder()
     OrganizationDao org(db);
     const qint64 b1 = books.insert(makeBook(BookType::Comic, QStringLiteral("alpha")));
     const qint64 b2 = books.insert(makeBook(BookType::Comic, QStringLiteral("beta")));
+    // 分集有序 / 无序：默认有序，可单独保存为无序
+    QCOMPARE(books.findById(b1)->episodeKind, CollectionKind::Ordered);
+    {
+        Book epBook = *books.findById(b1);
+        epBook.episodeKind = CollectionKind::Unordered;
+        QVERIFY(books.update(epBook));
+        QCOMPARE(books.findById(b1)->episodeKind, CollectionKind::Unordered);
+        epBook.episodeKind = CollectionKind::Ordered;
+        QVERIFY(books.update(epBook));
+    }
     QString error;
 
     Collection mainCol;

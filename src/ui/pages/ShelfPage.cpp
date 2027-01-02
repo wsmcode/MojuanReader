@@ -115,7 +115,7 @@ QString deriveMergedTitle(const QList<Book> &books)
             cleaned << base;
     }
     if (cleaned.isEmpty())
-        return QStringLiteral("合集");
+        return QStringLiteral("分集");
     QString common = cleaned.first();
     for (int i = 1; i < cleaned.size(); ++i) {
         const QString &other = cleaned.at(i);
@@ -230,7 +230,7 @@ QString entryMetaText(const ShelfPage::ShelfEntry &entry)
             parts << L10n::ui(QStringLiteral("小说 · 未读"));
     } else {
         if (entry.fileCount > 1)
-            parts << L10n::ui(QStringLiteral("%1 · 合集 %2 集")).arg(kindText(entry.fileKind)).arg(entry.fileCount);
+            parts << L10n::ui(QStringLiteral("%1 · 分集 %2 集")).arg(kindText(entry.fileKind)).arg(entry.fileCount);
         else if (entry.pageCount > 0)
             parts << L10n::ui(QStringLiteral("%1 · %2 页")).arg(kindText(entry.fileKind)).arg(entry.pageCount);
         else
@@ -243,7 +243,7 @@ QString entryMetaText(const ShelfPage::ShelfEntry &entry)
     if (book.favoriteLevel > 0)
         parts << QStringLiteral("★ %1").arg(book.favoriteLevel);
     if (!entry.collectionLabel.isEmpty())
-        parts.prepend(entry.collectionLabel);
+        parts.prepend(L10n::ui(QStringLiteral("分组 · %1")).arg(entry.collectionLabel));
     return parts.join(QStringLiteral(" · "));
 }
 
@@ -834,7 +834,7 @@ void ShelfPage::buildBatchBar(QWidget *parent)
     connect(favBtn, &QPushButton::clicked, this, &ShelfPage::addSelectedToFavoriteFolder);
     QPushButton *catBtn = makeBtn(L10n::ui(QStringLiteral("加入分类")), L10n::ui(QStringLiteral("把勾选的书加入同一个手动分类")));
     connect(catBtn, &QPushButton::clicked, this, &ShelfPage::addSelectedToCategory);
-    QPushButton *colBtn = makeBtn(L10n::ui(QStringLiteral("加入合集")), L10n::ui(QStringLiteral("把勾选的书加入合集；在合集视图里选其他合集会直接移动过去")));
+    QPushButton *colBtn = makeBtn(L10n::ui(QStringLiteral("加入分组")), L10n::ui(QStringLiteral("把勾选的书加入同一个书架分组；在分组视图里选其他分组会直接移动过去")));
     connect(colBtn, &QPushButton::clicked, this, &ShelfPage::addSelectedToCollection);
     m_batchEditButtons = { favBtn, catBtn, colBtn };
 
@@ -1453,16 +1453,16 @@ void ShelfPage::refreshSidebar()
         }
     }
 
-    // ---- 2.8 合集（无序 / 有序、可嵌套；点击筛选，右键管理） ----
+    // ---- 2.8 分组（书架分组，可嵌套；点击只看该组，默认视图同组书排在一起） ----
     auto colSec = makeSection(m_sidebarExpanded);
-    addHeader(colSec.first, colSec.second, L10n::ui(QStringLiteral("合集")), L10n::ui(QStringLiteral("新建顶层合集")), [this] {
+    addHeader(colSec.first, colSec.second, L10n::ui(QStringLiteral("分组")), L10n::ui(QStringLiteral("新建顶层分组")), [this] {
         createCollectionPrompt(0);
     });
     if (dbOpen) {
         OrganizationDao org(*m_database);
         const QList<Collection> collections = org.listCollections();
         if (collections.isEmpty()) {
-            auto *hint = new QLabel(L10n::ui(QStringLiteral("还没有合集，点右上角 ＋ 新建")), colSec.first);
+            auto *hint = new QLabel(L10n::ui(QStringLiteral("还没有分组，点右上角 ＋ 新建")), colSec.first);
             hint->setWordWrap(true);
             Theme::setStyle(hint, QStringLiteral(
                 "color: #a39b8c; font-size: 11px; padding: 4px 6px; background: transparent;"));
@@ -1472,14 +1472,12 @@ void ShelfPage::refreshSidebar()
                 for (const Collection &c : collections) {
                     if (c.parentId != parentId)
                         continue;
-                    const QString kindMark = c.kind == CollectionKind::Ordered
-                            ? L10n::ui(QStringLiteral(" · 有序")) : QString();
                     const int count = org.booksInCollection(c.id).size();
                     QPushButton *btn = makeItem(colSec.first,
                                                 QString(depth * 2, QChar(0x3000)) + c.name
-                                                    + QStringLiteral("（%1%2）").arg(count).arg(kindMark),
+                                                    + QStringLiteral("（%1）").arg(count),
                                                 m_collectionFilter == c.id,
-                                                L10n::ui(QStringLiteral("左键查看该合集；右键新建子合集、改名、移动或删除")));
+                                                L10n::ui(QStringLiteral("左键只看该分组；右键新建子分组、改名、移动或删除")));
                     btn->setContextMenuPolicy(Qt::CustomContextMenu);
                     connect(btn, &QPushButton::clicked, this, [this, id = c.id] {
                         setCollectionFilterInternal(m_collectionFilter == id ? 0 : id);
@@ -1747,10 +1745,29 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
     query.collectionId = m_collectionFilter;
     query.favoriteOnly = m_favoriteOnly;
     query.minFavoriteLevel = m_minFavoriteLevel;
-    QHash<qint64, QString> collectionLabels;
+    // 分组：默认视图下把同一分组的书排在一起并带分组标记；进入某个分组视图时显示分组名
+    QHash<qint64, qint64> bookGroupId;
+    QHash<qint64, QString> groupNames;
+    QString filterGroupName;
     if (m_collectionFilter > 0) {
-        for (const CollectionEntry &ce : OrganizationDao(*m_database).collectionEntries(m_collectionFilter))
-            collectionLabels.insert(ce.bookId, ce.label);
+        QSqlQuery gq(m_database->db());
+        gq.prepare(QStringLiteral("SELECT name FROM collections WHERE id = ?"));
+        gq.addBindValue(m_collectionFilter);
+        if (gq.exec() && gq.next())
+            filterGroupName = gq.value(0).toString();
+    } else {
+        QSqlQuery gq(m_database->db());
+        if (gq.exec(QStringLiteral(
+                "SELECT cb.book_id, c.id, c.name FROM collection_books cb "
+                "JOIN collections c ON c.id = cb.collection_id ORDER BY c.id ASC, cb.rowid ASC"))) {
+            while (gq.next()) {
+                const qint64 bookId = gq.value(0).toLongLong();
+                if (!bookGroupId.contains(bookId)) {
+                    bookGroupId.insert(bookId, gq.value(1).toLongLong());
+                    groupNames.insert(gq.value(1).toLongLong(), gq.value(2).toString());
+                }
+            }
+        }
     }
     const QList<BookSummary> list = BookDao(*m_database).list(query, error);
     if (error && !error->isEmpty())
@@ -1761,7 +1778,7 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
     for (const BookSummary &summary : list) {
         ShelfEntry e;
         e.summary = summary;
-        e.collectionLabel = collectionLabels.value(summary.book.id);
+        e.collectionLabel = m_collectionFilter > 0 ? filterGroupName : QString();
         const QList<Chapter> chapters = chapterDao.listByBook(summary.book.id);
         if (!chapters.isEmpty())
             e.pageCount = chapters.first().wordCount;
@@ -1772,6 +1789,31 @@ QList<ShelfPage::ShelfEntry> ShelfPage::queryEntries(QString *error) const
             e.fileCount = files.size();
         }
         entries.append(e);
+    }
+    if (m_collectionFilter == 0 && !bookGroupId.isEmpty()) {
+        // 把同组书聚到该组第一本出现的位置，保持组间原有排序；无组书保持原位
+        QHash<qint64, QList<ShelfEntry>> byGroup;
+        for (ShelfEntry &e : entries) {
+            const qint64 gid = bookGroupId.value(e.summary.book.id, 0);
+            if (gid > 0) {
+                e.collectionLabel = groupNames.value(gid);
+                byGroup[gid].append(e);
+            }
+        }
+        QList<ShelfEntry> arranged;
+        QSet<qint64> emitted;
+        for (const ShelfEntry &e : entries) {
+            const qint64 gid = bookGroupId.value(e.summary.book.id, 0);
+            if (gid <= 0) {
+                arranged.append(e);
+                continue;
+            }
+            if (emitted.contains(gid))
+                continue;
+            emitted.insert(gid);
+            arranged.append(byGroup.value(gid));
+        }
+        entries = arranged;
     }
     return entries;
 }
@@ -2249,9 +2291,9 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     QAction *newCategoryAct = catMenu->addAction(L10n::ui(QStringLiteral("新建分类…")));
     QAction *newSubCategoryAct = catMenu->addAction(L10n::ui(QStringLiteral("新建子分类…")));
 
-    // 第 16 步 · 合集：勾选加入/移出；支持树形嵌套与新建
+    // 第 16 步 · 分组：勾选加入/移出；支持树形嵌套与新建
     const QList<Collection> collections = org.listCollections();
-    QMenu *colMenu = menu.addMenu(L10n::ui(QStringLiteral("合集  ›")));
+    QMenu *colMenu = menu.addMenu(L10n::ui(QStringLiteral("分组  ›")));
     Theme::polishMenu(colMenu);
     QHash<QAction *, qint64> collectionActions;
     {
@@ -2260,10 +2302,8 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
                 if (c.parentId != parentId)
                     continue;
                 const bool inside = org.booksInCollection(c.id).contains(bookId);
-                const QString kindSuffix = c.kind == CollectionKind::Ordered
-                        ? L10n::ui(QStringLiteral(" · 有序")) : QString();
                 QAction *act = colMenu->addAction(QString(depth * 2, QChar(0x3000))
-                                                  + (inside ? QStringLiteral("✓ ") : QString()) + c.name + kindSuffix);
+                                                  + (inside ? QStringLiteral("✓ ") : QString()) + c.name);
                 collectionActions.insert(act, c.id);
                 addTree(c.id, depth + 1);
             }
@@ -2272,19 +2312,8 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     }
     if (!collections.isEmpty())
         colMenu->addSeparator();
-    QAction *newCollectionAct = colMenu->addAction(L10n::ui(QStringLiteral("新建合集…")));
-    QAction *newSubCollectionAct = colMenu->addAction(L10n::ui(QStringLiteral("新建子合集…")));
-
-    // 有序合集视图里：上移 / 下移 / 编辑卷标
-    QAction *sortUpAct = nullptr;
-    QAction *sortDownAct = nullptr;
-    QAction *labelAct = nullptr;
-    if (m_collectionFilter > 0) {
-        menu.addSeparator();
-        sortUpAct = menu.addAction(L10n::ui(QStringLiteral("在合集中上移")));
-        sortDownAct = menu.addAction(L10n::ui(QStringLiteral("在合集中下移")));
-        labelAct = menu.addAction(L10n::ui(QStringLiteral("编辑合集卷标…")));
-    }
+    QAction *newCollectionAct = colMenu->addAction(L10n::ui(QStringLiteral("新建分组…")));
+    QAction *newSubCollectionAct = colMenu->addAction(L10n::ui(QStringLiteral("新建子分组…")));
 
     menu.addSeparator();
     QAction *removeAct = menu.addAction(L10n::ui(QStringLiteral("从书库移除…")));
@@ -2409,68 +2438,56 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
         if (inside) {
             ok = org.removeBookFromCollection(colId, bookId, &error);
         } else if (m_collectionFilter > 0 && m_collectionFilter != colId) {
-            // 从当前合集视图直接把书移动到另一个合集
+            // 从当前分组视图直接把书移动到另一个分组
             ok = org.moveBookBetweenCollections(m_collectionFilter, colId, bookId, &error);
         } else {
             const int nextOrder = org.booksInCollection(colId).size();
             ok = org.addBookToCollection(colId, bookId, nextOrder, QString(), &error);
         }
         if (!ok) {
-            emit messageRequested(L10n::ui(QStringLiteral("更新合集失败：%1")).arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("更新分组失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(inside ? L10n::ui(QStringLiteral("已从合集移出《%1》")).arg(bookTitle)
-                                     : L10n::ui(QStringLiteral("已把《%1》加入合集")).arg(bookTitle));
+        emit messageRequested(inside ? L10n::ui(QStringLiteral("已从分组移出《%1》")).arg(bookTitle)
+                                     : L10n::ui(QStringLiteral("已把《%1》加入分组")).arg(bookTitle));
         refreshSidebar();
         reloadKeepingScroll();
     } else if (chosen == newCollectionAct || chosen == newSubCollectionAct) {
         qint64 parentId = 0;
         if (chosen == newSubCollectionAct) {
             if (collections.isEmpty()) {
-                emit messageRequested(L10n::ui(QStringLiteral("还没有合集，先新建一个顶层合集")));
+                emit messageRequested(L10n::ui(QStringLiteral("还没有分组，先新建一个顶层分组")));
                 return;
             }
             QStringList names;
             for (const Collection &c : collections)
                 names << c.name;
-            const int idx = promptChoice(this, L10n::ui(QStringLiteral("新建子合集")), L10n::ui(QStringLiteral("放到哪个合集下面：")), names);
+            const int idx = promptChoice(this, L10n::ui(QStringLiteral("新建子分组")), L10n::ui(QStringLiteral("放到哪个分组下面：")), names);
             if (idx < 0)
                 return;
             parentId = collections.at(idx).id;
         }
         bool ok = false;
-        const QString name = promptText(this, L10n::ui(QStringLiteral("新建合集")), L10n::ui(QStringLiteral("合集名称：")), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建分组")), L10n::ui(QStringLiteral("分组名称：")), &ok);
         if (!ok || name.isEmpty())
-            return;
-        const int kindIdx = promptChoice(this, L10n::ui(QStringLiteral("合集类型")),
-                                         L10n::ui(QStringLiteral("这个合集怎么排列书？")),
-                                         { L10n::ui(QStringLiteral("无序合集（只把书放在一起，不区分先后）")),
-                                           L10n::ui(QStringLiteral("有序合集（按顺序排列，可上移下移并标注卷号）")) });
-        if (kindIdx < 0)
             return;
         Collection c;
         c.name = name.trimmed();
-        c.kind = kindIdx == 1 ? CollectionKind::Ordered : CollectionKind::Unordered;
+        c.kind = CollectionKind::Unordered;
         c.parentId = parentId;
         QString error;
         const qint64 newId = org.createCollection(c, &error);
         if (newId <= 0) {
-            emit messageRequested(L10n::ui(QStringLiteral("新建合集失败：%1")).arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建分组失败：%1")).arg(error));
             return;
         }
         if (!org.addBookToCollection(newId, bookId, 0, QString(), &error)) {
-            emit messageRequested(L10n::ui(QStringLiteral("加入合集失败：%1")).arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("加入分组失败：%1")).arg(error));
             return;
         }
-        emit messageRequested(L10n::ui(QStringLiteral("已新建合集「%1」并加入《%2》")).arg(c.name, bookTitle));
+        emit messageRequested(L10n::ui(QStringLiteral("已新建分组「%1」并加入《%2》")).arg(c.name, bookTitle));
         refreshSidebar();
         reloadKeepingScroll();
-    } else if (chosen == sortUpAct) {
-        moveBookInCollection(bookId, -1);
-    } else if (chosen == sortDownAct) {
-        moveBookInCollection(bookId, 1);
-    } else if (chosen == labelAct) {
-        editCollectionBookLabel(bookId);
     }
 }
 
@@ -2877,27 +2894,21 @@ void ShelfPage::createCollectionPrompt(qint64 parentId)
     if (!m_database || !m_database->isOpen())
         return;
     bool ok = false;
-    const QString name = promptText(this, L10n::ui(QStringLiteral("新建合集")),
-                                    L10n::ui(QStringLiteral("合集名称：")), &ok);
+    const QString name = promptText(this, L10n::ui(QStringLiteral("新建分组")),
+                                    L10n::ui(QStringLiteral("分组名称：")), &ok);
     if (!ok || name.trimmed().isEmpty())
-        return;
-    const int kindIdx = promptChoice(this, L10n::ui(QStringLiteral("合集类型")),
-                                     L10n::ui(QStringLiteral("这个合集怎么排列书？")),
-                                     { L10n::ui(QStringLiteral("无序合集（只把书放在一起，不区分先后）")),
-                                       L10n::ui(QStringLiteral("有序合集（按顺序排列，可上移下移并标注卷号）")) });
-    if (kindIdx < 0)
         return;
     Collection c;
     c.name = name.trimmed();
-    c.kind = kindIdx == 1 ? CollectionKind::Ordered : CollectionKind::Unordered;
+    c.kind = CollectionKind::Unordered;
     c.parentId = parentId;
     QString error;
     const qint64 id = OrganizationDao(*m_database).createCollection(c, &error);
     if (id <= 0) {
-        emit messageRequested(L10n::ui(QStringLiteral("新建合集失败：%1")).arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("新建分组失败：%1")).arg(error));
         return;
     }
-    emit messageRequested(L10n::ui(QStringLiteral("已新建合集「%1」")).arg(c.name));
+    emit messageRequested(L10n::ui(QStringLiteral("已新建分组「%1」")).arg(c.name));
     refreshSidebar();
 }
 
@@ -2910,18 +2921,18 @@ void ShelfPage::editCollectionName(qint64 collectionId)
     if (!found)
         return;
     bool ok = false;
-    const QString name = PaperDialog::getText(this, L10n::ui(QStringLiteral("重命名合集")),
-                                              L10n::ui(QStringLiteral("合集名称：")), &ok, found->name);
+    const QString name = PaperDialog::getText(this, L10n::ui(QStringLiteral("重命名分组")),
+                                              L10n::ui(QStringLiteral("分组名称：")), &ok, found->name);
     if (!ok || name.trimmed().isEmpty() || name.trimmed() == found->name)
         return;
     Collection updated = *found;
     updated.name = name.trimmed();
     QString error;
     if (!org.updateCollection(updated, &error)) {
-        emit messageRequested(L10n::ui(QStringLiteral("重命名合集失败：%1")).arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("重命名分组失败：%1")).arg(error));
         return;
     }
-    emit messageRequested(L10n::ui(QStringLiteral("合集已重命名为「%1」")).arg(updated.name));
+    emit messageRequested(L10n::ui(QStringLiteral("分组已重命名为「%1」")).arg(updated.name));
     refreshSidebar();
 }
 
@@ -2936,12 +2947,12 @@ void ShelfPage::moveCollectionToParent(qint64 collectionId)
     const QList<Collection> collections = org.listCollections();
     QList<Collection> candidates;
     QStringList names;
-    names << L10n::ui(QStringLiteral("顶层（不放在其他合集里）"));
+    names << L10n::ui(QStringLiteral("顶层（不放在其他分组里）"));
     for (const Collection &c : collections) {
         if (c.id == collectionId)
             continue;
         if (org.isDescendantCollection(collectionId, c.id))
-            continue;   // 不能放进自己的子合集，避免形成环
+            continue;   // 不能放进自己的子分组，避免形成环
         candidates << c;
         QStringList path;
         qint64 cur = c.parentId;
@@ -2957,7 +2968,7 @@ void ShelfPage::moveCollectionToParent(qint64 collectionId)
         }
         names << (path.isEmpty() ? c.name : path.join(QStringLiteral(" / ")) + QStringLiteral(" / ") + c.name);
     }
-    const int idx = promptChoice(this, L10n::ui(QStringLiteral("移动合集")),
+    const int idx = promptChoice(this, L10n::ui(QStringLiteral("移动分组")),
                                  L10n::ui(QStringLiteral("把「%1」放到哪里？")).arg(found->name), names);
     if (idx < 0)
         return;
@@ -2968,10 +2979,10 @@ void ShelfPage::moveCollectionToParent(qint64 collectionId)
     updated.parentId = newParent;
     QString error;
     if (!org.updateCollection(updated, &error)) {
-        emit messageRequested(L10n::ui(QStringLiteral("移动合集失败：%1")).arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("移动分组失败：%1")).arg(error));
         return;
     }
-    emit messageRequested(L10n::ui(QStringLiteral("合集「%1」已移动")).arg(found->name));
+    emit messageRequested(L10n::ui(QStringLiteral("分组「%1」已移动")).arg(found->name));
     refreshSidebar();
 }
 
@@ -2983,19 +2994,19 @@ void ShelfPage::deleteCollectionWithConfirm(qint64 collectionId)
     const std::optional<Collection> found = org.findCollection(collectionId);
     if (!found)
         return;
-    if (!confirmPaper(this, L10n::ui(QStringLiteral("删除合集")),
-                      L10n::ui(QStringLiteral("删除合集「%1」？")).arg(found->name),
-                      L10n::ui(QStringLiteral("只删除合集分组，不会删除书；子合集会自动提升为顶层合集。")),
+    if (!confirmPaper(this, L10n::ui(QStringLiteral("删除分组")),
+                      L10n::ui(QStringLiteral("删除分组「%1」？")).arg(found->name),
+                      L10n::ui(QStringLiteral("只删除分组，不会删除书；子分组会自动提升为顶层分组。")),
                       L10n::ui(QStringLiteral("删除"))))
         return;
     QString error;
     if (!org.deleteCollection(collectionId, &error)) {
-        emit messageRequested(L10n::ui(QStringLiteral("删除合集失败：%1")).arg(error));
+        emit messageRequested(L10n::ui(QStringLiteral("删除分组失败：%1")).arg(error));
         return;
     }
     if (m_collectionFilter == collectionId)
         m_collectionFilter = 0;
-    emit messageRequested(L10n::ui(QStringLiteral("已删除合集「%1」")).arg(found->name));
+    emit messageRequested(L10n::ui(QStringLiteral("已删除分组「%1」")).arg(found->name));
     refreshSidebar();
     reloadKeepingScroll();
 }
@@ -3011,91 +3022,27 @@ void ShelfPage::showCollectionSidebarMenu(qint64 collectionId, const QPoint &glo
     QMenu menu(this);
     Theme::polishMenu(&menu);
     QAction *openAct = menu.addAction(m_collectionFilter == collectionId
-                                      ? L10n::ui(QStringLiteral("退出该合集视图"))
-                                      : L10n::ui(QStringLiteral("查看该合集")));
-    QAction *addChildAct = menu.addAction(L10n::ui(QStringLiteral("新建子合集…")));
+                                      ? L10n::ui(QStringLiteral("退出该分组视图"))
+                                      : L10n::ui(QStringLiteral("只看该分组")));
+    QAction *addChildAct = menu.addAction(L10n::ui(QStringLiteral("新建子分组…")));
     QAction *renameAct = menu.addAction(L10n::ui(QStringLiteral("重命名…")));
-    QAction *kindAct = menu.addAction(found->kind == CollectionKind::Ordered
-                                      ? L10n::ui(QStringLiteral("改为无序合集"))
-                                      : L10n::ui(QStringLiteral("改为有序合集")));
-    QAction *moveAct = menu.addAction(L10n::ui(QStringLiteral("移动到其他合集下面…")));
+    QAction *moveAct = menu.addAction(L10n::ui(QStringLiteral("移动到其他分组下面…")));
     menu.addSeparator();
-    QAction *deleteAct = menu.addAction(L10n::ui(QStringLiteral("删除合集…")));
+    QAction *deleteAct = menu.addAction(L10n::ui(QStringLiteral("删除分组…")));
     QAction *chosen = menu.exec(globalPos);
     if (!chosen)
         return;
-    QString error;
     if (chosen == openAct) {
         setCollectionFilterInternal(m_collectionFilter == collectionId ? 0 : collectionId);
     } else if (chosen == addChildAct) {
         createCollectionPrompt(collectionId);
     } else if (chosen == renameAct) {
         editCollectionName(collectionId);
-    } else if (chosen == kindAct) {
-        Collection updated = *found;
-        updated.kind = found->kind == CollectionKind::Ordered ? CollectionKind::Unordered : CollectionKind::Ordered;
-        if (!org.updateCollection(updated, &error)) {
-            emit messageRequested(L10n::ui(QStringLiteral("修改合集类型失败：%1")).arg(error));
-            return;
-        }
-        emit messageRequested(updated.kind == CollectionKind::Ordered
-                              ? L10n::ui(QStringLiteral("合集「%1」已改为有序合集")).arg(found->name)
-                              : L10n::ui(QStringLiteral("合集「%1」已改为无序合集")).arg(found->name));
-        refreshSidebar();
-        reloadKeepingScroll();
     } else if (chosen == moveAct) {
         moveCollectionToParent(collectionId);
     } else if (chosen == deleteAct) {
         deleteCollectionWithConfirm(collectionId);
     }
-}
-
-void ShelfPage::moveBookInCollection(qint64 bookId, int delta)
-{
-    if (!m_database || !m_database->isOpen() || m_collectionFilter <= 0)
-        return;
-    OrganizationDao org(*m_database);
-    QList<qint64> ids = org.booksInCollection(m_collectionFilter);
-    const int idx = ids.indexOf(bookId);
-    const int target = idx + delta;
-    if (idx < 0 || target < 0 || target >= ids.size())
-        return;
-    ids.swapItemsAt(idx, target);
-    QString error;
-    if (!org.reorderCollectionBooks(m_collectionFilter, ids, &error)) {
-        emit messageRequested(L10n::ui(QStringLiteral("调整合集顺序失败：%1")).arg(error));
-        return;
-    }
-    reloadKeepingScroll();
-}
-
-void ShelfPage::editCollectionBookLabel(qint64 bookId)
-{
-    if (!m_database || !m_database->isOpen() || m_collectionFilter <= 0)
-        return;
-    OrganizationDao org(*m_database);
-    QString current;
-    for (const CollectionEntry &ce : org.collectionEntries(m_collectionFilter)) {
-        if (ce.bookId == bookId) {
-            current = ce.label;
-            break;
-        }
-    }
-    bool ok = false;
-    const QString label = PaperDialog::getText(this, L10n::ui(QStringLiteral("编辑合集卷标")),
-                                               L10n::ui(QStringLiteral("卷标（例如“第 2 卷”，留空则只显示集内序号）：")),
-                                               &ok, current);
-    if (!ok)
-        return;
-    QString error;
-    if (!org.setCollectionBookLabel(m_collectionFilter, bookId, label.trimmed(), &error)) {
-        emit messageRequested(L10n::ui(QStringLiteral("保存卷标失败：%1")).arg(error));
-        return;
-    }
-    emit messageRequested(label.trimmed().isEmpty()
-                          ? L10n::ui(QStringLiteral("已清除卷标"))
-                          : L10n::ui(QStringLiteral("卷标已设为「%1」")).arg(label.trimmed()));
-    reloadKeepingScroll();
 }
 
 void ShelfPage::addBooksToCollection(qint64 collectionId, const QList<qint64> &bookIds)
@@ -3119,7 +3066,7 @@ void ShelfPage::addBooksToCollection(qint64 collectionId, const QList<qint64> &b
         refreshSidebar();
     }
     if (added > 0)
-        emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本书加入合集")).arg(added));
+        emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本书加入分组")).arg(added));
 }
 
 void ShelfPage::addSelectedToCollection()
@@ -3127,7 +3074,7 @@ void ShelfPage::addSelectedToCollection()
     if (!m_database || !m_database->isOpen())
         return;
     if (m_batchSelected.isEmpty()) {
-        emit messageRequested(L10n::ui(QStringLiteral("先点卡片勾选要加入合集的书")));
+        emit messageRequested(L10n::ui(QStringLiteral("先点卡片勾选要加入分组的书")));
         return;
     }
     OrganizationDao org(*m_database);
@@ -3137,7 +3084,7 @@ void ShelfPage::addSelectedToCollection()
     const bool inCollection = m_collectionFilter > 0;
     if (inCollection) {
         const std::optional<Collection> cur = org.findCollection(m_collectionFilter);
-        QAction *curAct = menu.addAction(L10n::ui(QStringLiteral("从当前合集「%1」移出").arg(cur ? cur->name : QString())));
+        QAction *curAct = menu.addAction(L10n::ui(QStringLiteral("从当前分组「%1」移出").arg(cur ? cur->name : QString())));
         curAct->setData(QVariant::fromValue<qlonglong>(-m_collectionFilter));
         menu.addSeparator();
     }
@@ -3146,9 +3093,7 @@ void ShelfPage::addSelectedToCollection()
         for (const Collection &c : collections) {
             if (c.parentId != parentId)
                 continue;
-            const QString kindSuffix = c.kind == CollectionKind::Ordered
-                    ? L10n::ui(QStringLiteral(" · 有序")) : QString();
-            QAction *act = menu.addAction(QString(depth * 2, QChar(0x3000)) + c.name + kindSuffix);
+            QAction *act = menu.addAction(QString(depth * 2, QChar(0x3000)) + c.name);
             act->setData(QVariant::fromValue<qlonglong>(c.id));
             colActions.insert(act, c.id);
             addTree(c.id, depth + 1);
@@ -3157,7 +3102,7 @@ void ShelfPage::addSelectedToCollection()
     addTree(0, 0);
     if (!collections.isEmpty())
         menu.addSeparator();
-    QAction *newAct = menu.addAction(L10n::ui(QStringLiteral("新建合集…")));
+    QAction *newAct = menu.addAction(L10n::ui(QStringLiteral("新建分组…")));
     QAction *chosen = menu.exec(QCursor::pos());
     if (!chosen)
         return;
@@ -3165,22 +3110,16 @@ void ShelfPage::addSelectedToCollection()
     QString error;
     if (chosen == newAct) {
         bool ok = false;
-        const QString name = promptText(this, L10n::ui(QStringLiteral("新建合集")),
-                                        L10n::ui(QStringLiteral("合集名称：")), &ok);
+        const QString name = promptText(this, L10n::ui(QStringLiteral("新建分组")),
+                                        L10n::ui(QStringLiteral("分组名称：")), &ok);
         if (!ok || name.trimmed().isEmpty())
-            return;
-        const int kindIdx = promptChoice(this, L10n::ui(QStringLiteral("合集类型")),
-                                         L10n::ui(QStringLiteral("这个合集怎么排列书？")),
-                                         { L10n::ui(QStringLiteral("无序合集（只把书放在一起，不区分先后）")),
-                                           L10n::ui(QStringLiteral("有序合集（按顺序排列，可上移下移并标注卷号）")) });
-        if (kindIdx < 0)
             return;
         Collection c;
         c.name = name.trimmed();
-        c.kind = kindIdx == 1 ? CollectionKind::Ordered : CollectionKind::Unordered;
+        c.kind = CollectionKind::Unordered;
         const qint64 newId = org.createCollection(c, &error);
         if (newId <= 0) {
-            emit messageRequested(L10n::ui(QStringLiteral("新建合集失败：%1")).arg(error));
+            emit messageRequested(L10n::ui(QStringLiteral("新建分组失败：%1")).arg(error));
             return;
         }
         QList<qint64> ids = m_batchSelected.values();
@@ -3198,7 +3137,7 @@ void ShelfPage::addSelectedToCollection()
             if (org.removeBookFromCollection(from, bookId, &error))
                 ++removed;
         }
-        emit messageRequested(L10n::ui(QStringLiteral("已从当前合集移出 %1 本书")).arg(removed));
+        emit messageRequested(L10n::ui(QStringLiteral("已从当前分组移出 %1 本书")).arg(removed));
         reloadKeepingScroll();
         refreshSidebar();
         return;
@@ -3214,18 +3153,18 @@ void ShelfPage::addSelectedToCollection()
     }
     int changed = 0;
     if (inCollection && m_collectionFilter != target) {
-        // 跨合集移动：从当前合集移除并按顺序追加到目标合集
+        // 跨分组移动：从当前分组移除并追加到目标分组
         for (qint64 bookId : m_batchSelected) {
             if (org.moveBookBetweenCollections(m_collectionFilter, target, bookId, &error))
                 ++changed;
         }
-        emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本书移动到合集「%2」")).arg(changed).arg(targetName));
+        emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本书移动到分组「%2」")).arg(changed).arg(targetName));
         reloadKeepingScroll();
         refreshSidebar();
         return;
     }
     if (inCollection && m_collectionFilter == target) {
-        emit messageRequested(L10n::ui(QStringLiteral("这些书已经在合集「%1」里了")).arg(targetName));
+        emit messageRequested(L10n::ui(QStringLiteral("这些书已经在分组「%1」里了")).arg(targetName));
         return;
     }
     int nextOrder = org.booksInCollection(target).size();
@@ -3235,7 +3174,7 @@ void ShelfPage::addSelectedToCollection()
             ++changed;
         }
     }
-    emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本书加入合集「%2」")).arg(changed).arg(targetName));
+    emit messageRequested(L10n::ui(QStringLiteral("已把 %1 本书加入分组「%2」")).arg(changed).arg(targetName));
     refreshSidebar();
     reloadKeepingScroll();
 }
