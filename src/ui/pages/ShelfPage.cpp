@@ -282,14 +282,6 @@ public:
             makeMouseTransparent(cover);
             m_layers.append(cover);
         }
-        m_badge = new QLabel(L10n::ui(QStringLiteral("%1 本")).arg(members.size()), this);
-        Theme::setStyle(m_badge, QStringLiteral(
-            "background: #9a5f2f; color: #fbfaf6; border-radius: 9px;"
-            "padding: 1px 8px; font-size: 11px; font-weight: 700;"));
-        m_badge->setAlignment(Qt::AlignCenter);
-        m_badge->adjustSize();
-        makeMouseTransparent(m_badge);
-        m_badge->raise();
     }
 
 protected:
@@ -308,16 +300,10 @@ protected:
             m_layers.at(j)->setGeometry(shift, shift, w, h);
             m_layers.at(j)->raise();
         }
-        if (m_badge) {
-            m_badge->adjustSize();
-            m_badge->move(width() - m_badge->width() - 6, 7);
-            m_badge->raise();
-        }
     }
 
 private:
     QList<CoverPlaceholder *> m_layers;
-    QLabel *m_badge = nullptr;
 };
 
 /** 封面角标 / 底部细进度条（网格视图用）：叠在封面同格里，不改原封面控件 */
@@ -2079,6 +2065,7 @@ QWidget *ShelfPage::buildGroupHeader(qint64 groupId, QWidget *parent)
 {
     auto *host = new QWidget(parent);
     host->setObjectName(QStringLiteral("PageCanvas"));
+    host->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto *row = new QHBoxLayout(host);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(10);
@@ -2129,6 +2116,7 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfItem> &items, QWidget *parent)
     auto *host = new QWidget(parent);
     host->setObjectName(QStringLiteral("PageCanvas"));
     host->setAttribute(Qt::WA_StyledBackground, true);
+    host->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     auto *grid = new QGridLayout(host);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(16);
@@ -2160,7 +2148,8 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfItem> &items, QWidget *parent)
             makeMouseTransparent(title);
             titleRow->addWidget(title, 1);
             const Book &firstBook = item.members.first().summary.book;
-            auto *badge = new QLabel(typeText(firstBook.type), card);
+            auto *badge = new QLabel(L10n::ui(QStringLiteral("%1 · %2 本"))
+                                             .arg(typeText(firstBook.type)).arg(item.members.size()), card);
             badge->setObjectName(firstBook.type == BookType::Novel ? QStringLiteral("TypeBadge")
                                                                    : QStringLiteral("TypeBadgeMuted"));
             badge->setAlignment(Qt::AlignCenter);
@@ -2170,8 +2159,7 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfItem> &items, QWidget *parent)
             titleRow->addWidget(badge, 0, Qt::AlignVCenter);
             cl->addLayout(titleRow);
 
-            const QString metaText = L10n::ui(QStringLiteral("%1 本 · %2"))
-                    .arg(item.members.size()).arg(memberTitles.join(QStringLiteral(" / ")));
+            const QString metaText = memberTitles.join(QStringLiteral(" / "));
             auto *meta = new ElidedLabel(metaText, card);
             meta->setObjectName(QStringLiteral("CardMeta"));
             meta->setToolTip(memberTitles.join(QStringLiteral("\n")));
@@ -2260,6 +2248,7 @@ QWidget *ShelfPage::buildList(const QList<ShelfItem> &items, QWidget *parent)
     auto *host = new QWidget(parent);
     host->setObjectName(QStringLiteral("PageCanvas"));
     host->setAttribute(Qt::WA_StyledBackground, true);
+    host->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     auto *list = new QVBoxLayout(host);
     list->setContentsMargins(0, 0, 0, 0);
     list->setSpacing(8);
@@ -2289,8 +2278,7 @@ QWidget *ShelfPage::buildList(const QList<ShelfItem> &items, QWidget *parent)
             title->setToolTip(groupTitle + QStringLiteral("\n") + memberTitles.join(QStringLiteral("\n")));
             makeMouseTransparent(title);
             col->addWidget(title);
-            const QString metaText = L10n::ui(QStringLiteral("%1 本 · %2"))
-                    .arg(item.members.size()).arg(memberTitles.join(QStringLiteral(" / ")));
+            const QString metaText = memberTitles.join(QStringLiteral(" / "));
             auto *meta = new ElidedLabel(metaText, card);
             meta->setObjectName(QStringLiteral("CardMeta"));
             meta->setToolTip(memberTitles.join(QStringLiteral("\n")));
@@ -2299,6 +2287,16 @@ QWidget *ShelfPage::buildList(const QList<ShelfItem> &items, QWidget *parent)
             col->addWidget(meta);
             col->addStretch(1);
             row->addLayout(col, 1);
+            const Book &firstBook = item.members.first().summary.book;
+            auto *badge = new QLabel(L10n::ui(QStringLiteral("%1 · %2 本"))
+                                             .arg(typeText(firstBook.type)).arg(item.members.size()), card);
+            badge->setObjectName(firstBook.type == BookType::Novel ? QStringLiteral("TypeBadge")
+                                                                   : QStringLiteral("TypeBadgeMuted"));
+            badge->setAlignment(Qt::AlignCenter);
+            badge->setFixedHeight(20);
+            badge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            makeMouseTransparent(badge);
+            row->addWidget(badge, 0, Qt::AlignVCenter);
 
             connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
             connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
