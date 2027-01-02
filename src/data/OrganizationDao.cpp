@@ -393,6 +393,57 @@ bool OrganizationDao::moveBookBetweenCollections(qint64 fromCollectionId, qint64
     return true;
 }
 
+bool OrganizationDao::setBookCollection(qint64 bookId, qint64 collectionId, QString *error)
+{
+    if (bookId <= 0) {
+        DaoUtil::setError(error, QStringLiteral("书籍条目无效"));
+        return false;
+    }
+    QSqlDatabase d = m_db.db();
+    if (!d.transaction()) {
+        DaoUtil::setError(error, d.lastError().text());
+        return false;
+    }
+    QSqlQuery del(d);
+    del.prepare(QStringLiteral("DELETE FROM collection_books WHERE book_id = ?"));
+    del.addBindValue(bookId);
+    if (!del.exec()) {
+        DaoUtil::setError(error, del);
+        d.rollback();
+        return false;
+    }
+    if (collectionId > 0) {
+        QSqlQuery maxQ(d);
+        maxQ.prepare(QStringLiteral(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM collection_books WHERE collection_id = ?"));
+        maxQ.addBindValue(collectionId);
+        int nextOrder = 0;
+        if (!maxQ.exec() || !maxQ.next()) {
+            DaoUtil::setError(error, maxQ);
+            d.rollback();
+            return false;
+        }
+        nextOrder = maxQ.value(0).toInt();
+        QSqlQuery ins(d);
+        ins.prepare(QStringLiteral(
+            "INSERT INTO collection_books (collection_id, book_id, sort_order, label) VALUES (?, ?, ?, '')"));
+        ins.addBindValue(collectionId);
+        ins.addBindValue(bookId);
+        ins.addBindValue(nextOrder);
+        if (!ins.exec()) {
+            DaoUtil::setError(error, ins);
+            d.rollback();
+            return false;
+        }
+    }
+    if (!d.commit()) {
+        DaoUtil::setError(error, d.lastError().text());
+        d.rollback();
+        return false;
+    }
+    return true;
+}
+
 bool OrganizationDao::reorderCollectionBooks(qint64 collectionId, const QList<qint64> &bookIds,
                                              QString *error)
 {

@@ -107,6 +107,7 @@ QString PaperDialog::styleSheet()
         }
         QPushButton#DialogPrimary:hover { background: #865127; border-color: #865127; }
         QPushButton#DialogPrimary:pressed { background: #77461f; border-color: #77461f; }
+        QPushButton#DialogPrimary:disabled { background: #d2c3b1; border-color: #d2c3b1; color: #f8f3ea; }
         QPushButton#DialogPrimary:focus { border: 2px solid #3b2a18; }
         QPushButton#DialogSecondary:focus { border: 2px solid #9a5f2f; background: #fffdf8; }
         QPushButton#DialogSecondary {
@@ -115,6 +116,7 @@ QString PaperDialog::styleSheet()
         }
         QPushButton#DialogSecondary:hover { background: #f1eee6; }
         QPushButton#DialogSecondary:pressed { background: #ece8dd; }
+        QPushButton#DialogSecondary:disabled { border-color: #ebe6dc; background: #f6f3ec; color: #b3ab9d; }
         QPushButton#DialogClose {
             border: none; background: transparent; color: #4a453b;
             font-family: "Segoe MDL2 Assets"; font-size: 10px; border-radius: 6px; padding: 0;

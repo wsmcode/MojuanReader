@@ -1140,6 +1140,13 @@ void DataTests::collectionNestingMoveAndOrder()
     QVERIFY(org.moveBookBetweenCollections(c1, c2, b1, &error));   // 幂等：不重复
     QCOMPARE(org.booksInCollection(c2).size(), 2);
 
+    // 书架分组语义：一本书只属于一个分组，setBookCollection 会先清掉旧分组归属
+    QVERIFY(org.setBookCollection(b2, c1, &error));
+    QCOMPARE(org.booksInCollection(c1), (QList<qint64>{ b2 }));
+    QCOMPARE(org.booksInCollection(c2), (QList<qint64>{ b1 }));
+    QVERIFY(org.setBookCollection(b1, 0, &error));
+    QVERIFY(org.booksInCollection(c2).isEmpty());
+
     // 删除父合集：子合集保留并提升为顶层
     QVERIFY(org.deleteCollection(c1));
     QVERIFY(org.findCollection(c2).has_value());

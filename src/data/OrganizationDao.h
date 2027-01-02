@@ -43,6 +43,8 @@ public:
     QList<CollectionEntry> collectionEntries(qint64 collectionId, QString *error = nullptr) const;
     bool moveBookBetweenCollections(qint64 fromCollectionId, qint64 toCollectionId, qint64 bookId,
                                     QString *error = nullptr);
+    /** 书架分组语义：一本书只属于一个分组。collectionId <= 0 表示移出所有分组；否则先移出原分组再加入目标分组并追加到末尾 */
+    bool setBookCollection(qint64 bookId, qint64 collectionId, QString *error = nullptr);
     bool reorderCollectionBooks(qint64 collectionId, const QList<qint64> &bookIds,
                                 QString *error = nullptr);
     bool setCollectionBookLabel(qint64 collectionId, qint64 bookId, const QString &label,

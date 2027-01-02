@@ -143,13 +143,16 @@ private:
     void openInfo(qint64 bookId);
     void showCardMenu(qint64 bookId, const QPoint &globalPos);
     void handleCardDrop(qint64 sourceCardId, qint64 targetCardId);
+    qint64 currentGroupOfBook(qint64 bookId) const;
+    qint64 chooseGroupDialog(const QList<qint64> &bookIds, const QString &title);
+    bool assignBooksToGroup(const QList<qint64> &bookIds, qint64 groupId, QString *error = nullptr);
+    void cleanupEmptyGroups();
     void revealInFolder(qint64 bookId);
     void removeBookWithConfirm(qint64 bookId);
     const ShelfEntry *findEntry(qint64 bookId) const;
 
     void refreshSidebar();               // 重建侧栏内容（展开 / 收起竖条）
     void editCollectionName(qint64 collectionId);
-    void moveCollectionToParent(qint64 collectionId);
     void deleteCollectionWithConfirm(qint64 collectionId);
     void showGroupCardMenu(qint64 groupId, const QPoint &globalPos);
     void setCollectionFilterInternal(qint64 collectionId);
