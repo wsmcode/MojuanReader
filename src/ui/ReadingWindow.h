@@ -114,11 +114,13 @@ private:
         None,
         Minimize, Maximize, Close, Toc, Settings, EpisodeMenu, SlackMode,
         ModeSingle, ModeDouble, ModeScroll,
-        ZoomOut, ZoomReset, ZoomIn, PageGap, AutoTurn,
+        Slider, AutoTurn,
         ThemePaper, ThemeSepia, ThemeNight,
-        FontDown, FontUp, LineHeight,
-        BrightDown, BrightUp, ContrastDown, ContrastUp, BgColor, MarkAd,
+        BgColor, MarkAd,
         ProgressTrack, TocRow, EpisodeRow
+    };
+    enum class SettingSlider {
+        Zoom, PageGap, Brightness, Contrast, FontSize, LineHeight
     };
     struct Hit
     {
@@ -143,22 +145,49 @@ private:
         int page = -1;
         QSize target;
         qreal dpr = 1.0;
+        quint64 epoch = 0;
+        QImage base;            // 未调色的卷轴页底图（与单页 / 双页一致，调色在绘制时即时重算）
         QPixmap pix;
+        int toneBr = -1;
+        int toneCt = -1;
+        QColor toneBg;
     };
-    /** 单页 / 双页的一整组跨页图：解码、调色、缩放、拼合都在后台线程完成，GUI 只负责贴图 */
+    /** 单页 / 双页的一整组跨页图：解码、缩放、拼合在后台完成；调色在 GUI 侧按需从底图快速重算 */
     struct SpreadEntry
     {
         int start = -1;
         QVector<int> pages;
-        QPixmap pix;
+        quint64 epoch = 0;
+        QImage base;            // 未调色的透明底合成图（亮度/对比度/底色变化时直接重调，不重新解码）
+        QPixmap pix;            // base 按当前调色参数生成的结果
         QSizeF logicalSize;
+        qreal dpr = 1.0;
+        double zoom = 1.0;
+        int gap = 0;
+        int toneBr = 100;
+        int toneCt = 100;
+        QColor toneBg;
         bool failed = false;
     };
-    /** 进度条悬停 / 拖动时的缩略图预览（同一跨页的两页会先在后台拼成一张小图） */
+    /** 进度条悬停 / 拖动时的缩略图预览（后台只解码拼图，调色延迟到绘制时） */
     struct ThumbEntry
     {
+        QImage base;
         QPixmap pix;
         QSizeF logicalSize;
+        qreal dpr = 1.0;
+        int toneBr = -1;
+        int toneCt = -1;
+        QColor toneBg;
+    };
+    /** 分段进度条中的一集（段宽按集内页数占全书页数的比例分配） */
+    struct ComicProgressSegment
+    {
+        int episode = -1;
+        int start = 0;
+        int count = 0;
+        double x = 0.0;
+        double width = 0.0;
     };
     /** 后台渲染任务回传结果（纯数据，可跨线程传递） */
     struct PagedRenderResult
@@ -188,7 +217,7 @@ private:
     };
     struct ThumbRenderResult
     {
-        quint64 epoch = 0;
+        quint64 serial = 0;
         int key = -1;
         QVector<int> pages;
         QVector<QSize> nativeSizes;
@@ -257,10 +286,15 @@ private:
                        bool active, bool hover, bool pressed, const Palette &pal) const;
     void drawIconButton(QPainter &p, const QRectF &rect, HitKind kind, bool hover, bool pressed,
                         const Palette &pal) const;
-    void drawSlider(QPainter &p, const QRectF &rect, double ratio, const Palette &pal) const;
-    void drawThumbPreview(QPainter &p, const QRectF &track, qreal cy, double hoverRatio, const Palette &pal) const;
+    void drawSlider(QPainter &p, const QRectF &rect, double ratio, const Palette &pal);
+    void drawThumbPreview(QPainter &p, const QRectF &track, qreal cy, double hoverRatio, const Palette &pal);
+    void drawSettingSlider(QPainter &p, const QRectF &rect, double ratio, bool hover, bool pressed,
+                           const QString &valueText, const Palette &pal) const;
     QString progressBubbleText(double ratio) const;
     ComicProgressTarget comicProgressTarget(double ratio) const;
+    QVector<ComicProgressSegment> comicProgressSegments() const;
+    ComicProgressTarget comicTargetFromSegments(const QVector<ComicProgressSegment> &segs, double ratio) const;
+    double comicProgressBarRatioForCurrent() const;
     QString pageLabelForSpread(int start) const;
     void drawStageLoading(QPainter &p, bool withText, const Palette &pal) const;
 
@@ -269,6 +303,15 @@ private:
     void seekToRatio(double ratio);
     void seekFromSliderX(double x);
     void setHover(HitKind kind, int arg);
+    void applySettingSliderFromX(int sliderId, double x);
+    double settingSliderRatio(SettingSlider id) const;
+    QString settingSliderValueText(SettingSlider id) const;
+    void commitGeometrySetting(bool immediate);
+    void clearThumbCache();
+    void applySpreadTone(SpreadEntry &e) const;
+    void applyThumbTone(ThumbEntry &e) const;
+    void applyScaledTone(ScaledEntry &e) const;
+    bool spreadReady(int start) const;
 
     // ---- 漫画 ----
     QSize pageSize(int page);
@@ -305,7 +348,7 @@ private:
     void schedulePreload();
     void pumpPreload();
     int canonicalSpreadStart(int pageIndex) const;
-    const SpreadEntry *spreadEntry(int start) const;
+    SpreadEntry *spreadEntry(int start);
     void insertSpreadEntry(const SpreadEntry &entry);
     void trimSpreadCache();
     QSet<int> protectedSpreadStarts() const;
@@ -337,6 +380,12 @@ private:
     void startFlipAnimation(int fromPage, int direction, bool jumpStyle = false);
     void stopFlipAnimation();
     void tickFlipAnimation();
+
+    // 单页 / 双页 / 卷轴切换时的过渡底图：先盖住旧画面，新模式首帧就绪后淡出，绝不露出空舞台
+    void beginModeGhost();
+    void clearModeGhost();
+    bool modeFrameReady();
+    void paintModeGhost(QPainter &p);
 
     // 平滑滚动（小说正文 / 漫画卷轴）
     void smoothScrollTo(double target);
@@ -417,6 +466,10 @@ private:
     // ---- 鼠标手势 ----
     bool m_draggingSlider = false;
     double m_sliderDragRatio = 0.0;    // 拖动进度条时的目标比例（松手才真正跳页，避免拖动中反复解码卡顿）
+    bool m_settingSliderDragging = false; // 正在拖动设置面板里的滑条（缩放 / 页间距 / 亮度 / 对比度 / 字号 / 行距）
+    int m_activeSettingSlider = -1;       // 当前拖动的 SettingSlider 枚举值
+    bool m_geometryDirtyWhileDrag = false; // 拖动缩放 / 页间距滑条后需要重渲染当前页
+    QTimer *m_settingCommitTimer = nullptr; // 滑条拖动停顿后防抖提交，避免每个像素都开一次后台渲染
     QPointF m_mousePos;                // 最近一次鼠标位置（进度条 hover 时用来显示预览气泡）
     bool m_stagePressed = false;
     bool m_stagePanning = false;
@@ -442,7 +495,7 @@ private:
     QThreadPool *m_renderPool = nullptr;    // 当前页 / 可见页：2 线程（双页可并行解码）
     QThreadPool *m_preloadPool = nullptr;   // 邻近页预加载：1 线程，绝不挤占前台
     QThreadPool *m_thumbPool = nullptr;     // 进度条缩略图：1 线程
-    quint64 m_renderEpoch = 0;              // 缓存 / 布局 / 亮度变化时递增，旧任务结果直接丢弃
+    quint64 m_renderEpoch = 0;              // 仅布局 / 缩放 / 页间距 / 模式变化时递增；旧缓存保留作过渡底图
     QHash<int, SpreadEntry> m_spreadCache;
     QList<int> m_spreadOrder;
     QSet<int> m_pendingSpreadStarts;
@@ -486,6 +539,11 @@ private:
     double m_scrollY = 0.0;            // 卷轴模式（漫画）与小说正文共用的垂直滚动偏移
     double m_scrollPanX = 0.0;
     bool m_scrollMetricsDirty = true;
+    QPixmap m_modeGhost;                 // 模式切换前舞台快照（含舞台底色），淡出后释放
+    QElapsedTimer m_modeGhostClock;
+    QTimer *m_modeGhostTimer = nullptr;
+    bool m_modeGhostActive = false;
+    bool m_modeGhostReleasing = false;
     bool m_preloadPending = false;
     QList<int> m_preloadQueue;
     QSizeF m_lastCacheStageSize;
