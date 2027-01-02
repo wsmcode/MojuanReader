@@ -27,8 +27,13 @@
 #include <QDesktopServices>
 #include <QDateTime>
 #include <QDialog>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDropEvent>
 #include <QListWidget>
 #include <QMenu>
+#include <QMimeData>
 #include <QResizeEvent>
 #include "../L10n.h"
 namespace {
@@ -488,6 +493,8 @@ class BookCard : public QFrame
 {
     Q_OBJECT
 public:
+    static constexpr const char *kDragMime = "application/x-mojuan-shelf-card";
+
     explicit BookCard(qint64 bookId, QWidget *parent = nullptr)
         : QFrame(parent), m_bookId(bookId)
     {
@@ -495,6 +502,7 @@ public:
         setAttribute(Qt::WA_Hover, true);
         setFocusPolicy(Qt::StrongFocus);   // 第 21 步：支持键盘 Tab / 方向键导航与可见焦点框
         setCursor(Qt::PointingHandCursor);
+        setAcceptDrops(true);
         m_checkDot = new QLabel(this);
         m_checkDot->setAlignment(Qt::AlignCenter);
         m_checkDot->setFixedSize(22, 22);
@@ -503,6 +511,17 @@ public:
     }
 
     qint64 bookId() const { return m_bookId; }
+
+    void setDropEnabled(bool on) { m_dropEnabled = on; }
+    void setDropHighlight(bool on)
+    {
+        if (m_dropHighlight == on)
+            return;
+        m_dropHighlight = on;
+        update();
+        if (QWidget *p = parentWidget())
+            p->update();
+    }
 
     void setCheckable(bool on)
     {
@@ -531,6 +550,7 @@ signals:
     void activated(qint64 bookId);
     void toggled(qint64 bookId);
     void menuRequested(qint64 bookId, const QPoint &globalPos);
+    void cardDropped(qint64 sourceCardId);   // 有卡片被拖放到本卡片上
 
 protected:
     void resizeEvent(QResizeEvent *event) override
@@ -602,8 +622,84 @@ protected:
 
     void mousePressEvent(QMouseEvent *event) override
     {
+        if (event->button() == Qt::LeftButton) {
+            m_pressPos = event->position().toPoint();
+            m_pressActive = !m_checkable;
+            m_suppressClick = false;
+        }
         setFocus(Qt::MouseFocusReason);
         QFrame::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (m_pressActive && !m_checkable && (event->buttons() & Qt::LeftButton)) {
+            const QPoint delta = event->position().toPoint() - m_pressPos;
+            if (delta.manhattanLength() >= QApplication::startDragDistance()) {
+                m_pressActive = false;
+                m_suppressClick = true;
+                auto *drag = new QDrag(this);
+                auto *mime = new QMimeData;
+                mime->setData(QString::fromLatin1(kDragMime), QByteArray::number(m_bookId));
+                drag->setMimeData(mime);
+                QPixmap shot = grab();
+                if (!shot.isNull()) {
+                    const QPixmap scaled = shot.scaled(qMax(1, shot.width() * 3 / 4),
+                                                       qMax(1, shot.height() * 3 / 4),
+                                                       Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                    QPixmap ghost(scaled.size());
+                    ghost.fill(Qt::transparent);
+                    QPainter gp(&ghost);
+                    gp.setOpacity(0.78);
+                    gp.drawPixmap(0, 0, scaled);
+                    gp.end();
+                    drag->setPixmap(ghost);
+                    drag->setHotSpot(QPoint(event->position().toPoint().x() * 3 / 8,
+                                            event->position().toPoint().y() * 3 / 8));
+                }
+                drag->exec(Qt::MoveAction);
+                return;
+            }
+        }
+        QFrame::mouseMoveEvent(event);
+    }
+
+    void dragEnterEvent(QDragEnterEvent *event) override
+    {
+        const QByteArray data = event->mimeData()->data(QString::fromLatin1(kDragMime));
+        bool ok = false;
+        const qint64 src = data.toLongLong(&ok);
+        if (!m_dropEnabled || m_checkable || !ok || src == m_bookId) {
+            event->ignore();
+            return;
+        }
+        setDropHighlight(true);
+        event->acceptProposedAction();
+    }
+
+    void dragMoveEvent(QDragMoveEvent *event) override
+    {
+        event->acceptProposedAction();
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent *event) override
+    {
+        setDropHighlight(false);
+        QFrame::dragLeaveEvent(event);
+    }
+
+    void dropEvent(QDropEvent *event) override
+    {
+        setDropHighlight(false);
+        const QByteArray data = event->mimeData()->data(QString::fromLatin1(kDragMime));
+        bool ok = false;
+        const qint64 src = data.toLongLong(&ok);
+        if (!ok || src == m_bookId) {
+            event->ignore();
+            return;
+        }
+        event->acceptProposedAction();
+        emit cardDropped(src);
     }
 
     void paintEvent(QPaintEvent *event) override
@@ -613,6 +709,24 @@ protected:
         // 子控件留透明洞时局部重绘会把桌面漏出来（悬停时卡片右缘会出现 1px 黑线）。
         QPainter p(this);
         p.fillRect(rect(), Theme::paper());
+        if (m_dropHighlight) {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(QPen(Theme::accent(), 2));
+            p.setBrush(Theme::withAlpha(Theme::accent(), 22));
+            p.drawRoundedRect(QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0), 8, 8);
+            p.setPen(Theme::accent());
+            QFont f = font();
+            f.setPixelSize(12);
+            f.setBold(true);
+            p.setFont(f);
+            const QString hint = m_bookId < 0 ? L10n::ui(QStringLiteral("松手加入此分组"))
+                                              : L10n::ui(QStringLiteral("松手与它组成分组"));
+            const QRect band(0, height() - 34, width(), 34);
+            p.fillRect(band, Theme::withAlpha(Theme::accent(), 215));
+            p.setPen(QColor(0xfb, 0xfa, 0xf6));
+            p.drawText(band, Qt::AlignCenter, hint);
+            return;
+        }
         if (!m_hovered && !hasFocus() && !(m_checkable && m_checked))
             return;
         p.setRenderHint(QPainter::Antialiasing, true);
@@ -636,6 +750,12 @@ protected:
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
+        m_pressActive = false;
+        if (m_suppressClick) {
+            m_suppressClick = false;
+            QFrame::mouseReleaseEvent(event);
+            return;
+        }
         if (event->button() == Qt::LeftButton && rect().contains(event->position().toPoint())) {
             if (m_checkable)
                 emit toggled(m_bookId);
@@ -722,6 +842,11 @@ private:
     bool m_hovered = false;
     bool m_checkable = false;
     bool m_checked = false;
+    bool m_dropEnabled = false;
+    bool m_dropHighlight = false;
+    bool m_pressActive = false;
+    bool m_suppressClick = false;
+    QPoint m_pressPos;
     QLabel *m_checkDot = nullptr;
 };
 
@@ -777,14 +902,47 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
 
     auto *titleCol = new QVBoxLayout;
     titleCol->setSpacing(4);
-    auto *title = new QLabel(L10n::ui(QStringLiteral("书架")), inner);
-    title->setObjectName(QStringLiteral("PageTitle"));
-    titleCol->addWidget(title);
+    m_pageTitle = new QLabel(L10n::ui(QStringLiteral("书架")), inner);
+    m_pageTitle->setObjectName(QStringLiteral("PageTitle"));
+    titleCol->addWidget(m_pageTitle);
     m_subLabel = new QLabel(L10n::ui(QStringLiteral("本地漫画与小说")), inner);
     m_subLabel->setObjectName(QStringLiteral("PageSub"));
     titleCol->addWidget(m_subLabel);
+
+    // 分组视图复用页头：返回按钮 + 分组名 + 副标题 + 重命名/解散，不再额外占一行把卡片往下压
+    m_groupBackBtn = new QPushButton(L10n::ui(QStringLiteral("← 返回书架")), inner);
+    m_groupBackBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_groupBackBtn->setCursor(Qt::PointingHandCursor);
+    m_groupBackBtn->setFixedHeight(30);
+    m_groupBackBtn->hide();
+    connect(m_groupBackBtn, &QPushButton::clicked, this, [this] { setCollectionFilterInternal(0); });
+    header->addWidget(m_groupBackBtn, 0, Qt::AlignVCenter);
+    header->addSpacing(2);
     header->addLayout(titleCol);
     header->addStretch(1);
+
+    m_groupRenameBtn = new QPushButton(L10n::ui(QStringLiteral("重命名…")), inner);
+    m_groupRenameBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_groupRenameBtn->setCursor(Qt::PointingHandCursor);
+    m_groupRenameBtn->setFixedHeight(30);
+    m_groupRenameBtn->hide();
+    connect(m_groupRenameBtn, &QPushButton::clicked, this, [this] {
+        if (m_collectionFilter > 0)
+            editCollectionName(m_collectionFilter);
+    });
+    header->addWidget(m_groupRenameBtn, 0, Qt::AlignVCenter);
+
+    m_groupDissolveBtn = new QPushButton(L10n::ui(QStringLiteral("解散分组…")), inner);
+    m_groupDissolveBtn->setObjectName(QStringLiteral("GhostBtn"));
+    m_groupDissolveBtn->setCursor(Qt::PointingHandCursor);
+    m_groupDissolveBtn->setFixedHeight(30);
+    m_groupDissolveBtn->hide();
+    connect(m_groupDissolveBtn, &QPushButton::clicked, this, [this] {
+        if (m_collectionFilter > 0)
+            deleteCollectionWithConfirm(m_collectionFilter);
+    });
+    header->addWidget(m_groupDissolveBtn, 0, Qt::AlignVCenter);
+    header->addSpacing(4);
 
     auto *chips = new QWidget(inner);
     auto *chipLay = new QHBoxLayout(chips);
@@ -830,7 +988,8 @@ ShelfPage::ShelfPage(Database *database, const QString &libraryRoot, AppSettings
     m_cardsHost->installEventFilter(this);
     m_cardsLayout = new QVBoxLayout(m_cardsHost);
     m_cardsLayout->setContentsMargins(0, 0, 0, 0);
-    m_cardsLayout->setSpacing(0);
+    m_cardsLayout->setSpacing(12);
+    m_cardsLayout->setAlignment(Qt::AlignTop);   // 组视图里返回栏 + 卡片紧贴顶部，不被侧栏高度拉散
 
     lay->addLayout(m_bodyLayout);
     lay->addStretch(1);
@@ -1934,9 +2093,21 @@ void ShelfPage::reload()
     const bool novelTab = m_typeFilter.has_value() && *m_typeFilter == BookType::Novel;
     const QString tabName = novelTab ? L10n::ui(QStringLiteral("小说")) : L10n::ui(QStringLiteral("漫画"));
     const int tabCount = novelTab ? novels : comics;
-    m_subLabel->setText(L10n::ui(QStringLiteral("%1 · 共 %2 本%3"))
-                        .arg(tabName).arg(tabCount)
-                        .arg(hasExtraFilters() ? L10n::ui(QStringLiteral(" · 已筛选")) : QString()));
+    const bool inGroupView = m_collectionFilter > 0;
+    m_groupBackBtn->setVisible(inGroupView);
+    m_groupRenameBtn->setVisible(inGroupView);
+    m_groupDissolveBtn->setVisible(inGroupView);
+    if (inGroupView) {
+        OrganizationDao org(*m_database);
+        const std::optional<Collection> group = org.findCollection(m_collectionFilter);
+        m_pageTitle->setText(group && !group->name.isEmpty() ? group->name : L10n::ui(QStringLiteral("分组")));
+        m_subLabel->setText(L10n::ui(QStringLiteral("分组 · %1 本")).arg(org.booksInCollection(m_collectionFilter).size()));
+    } else {
+        m_pageTitle->setText(L10n::ui(QStringLiteral("书架")));
+        m_subLabel->setText(L10n::ui(QStringLiteral("%1 · 共 %2 本%3"))
+                            .arg(tabName).arg(tabCount)
+                            .arg(hasExtraFilters() ? L10n::ui(QStringLiteral(" · 已筛选")) : QString()));
+    }
 
     QString queryError;
     m_entries = queryEntries(&queryError);
@@ -1947,9 +2118,6 @@ void ShelfPage::reload()
     }
 
     m_items = buildItems(m_entries);
-    if (m_collectionFilter > 0)
-        m_cardsLayout->addWidget(buildGroupHeader(m_collectionFilter, m_cardsHost));
-
     if (m_items.isEmpty()) {
         m_cardsLayout->addWidget(buildEmptyState(total, false, QString(), m_cardsHost));
         emit contentChanged();
@@ -2170,6 +2338,10 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfItem> &items, QWidget *parent)
             connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
             connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
             connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+            card->setDropEnabled(m_collectionFilter == 0);
+            connect(card, &BookCard::cardDropped, this, [this, targetId = -item.groupId](qint64 sourceId) {
+                handleCardDrop(sourceId, targetId);
+            });
             if (m_batchMode) {
                 card->setCheckable(true);
                 bool allSelected = !item.members.isEmpty();
@@ -2234,6 +2406,10 @@ QWidget *ShelfPage::buildGrid(const QList<ShelfItem> &items, QWidget *parent)
         connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
         connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
         connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+        card->setDropEnabled(m_collectionFilter == 0);
+        connect(card, &BookCard::cardDropped, this, [this, targetId = book.id](qint64 sourceId) {
+            handleCardDrop(sourceId, targetId);
+        });
         if (m_batchMode) {
             card->setCheckable(true);
             card->setChecked(m_batchSelected.contains(book.id));
@@ -2301,6 +2477,10 @@ QWidget *ShelfPage::buildList(const QList<ShelfItem> &items, QWidget *parent)
             connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
             connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
             connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+            card->setDropEnabled(m_collectionFilter == 0);
+            connect(card, &BookCard::cardDropped, this, [this, targetId = -item.groupId](qint64 sourceId) {
+                handleCardDrop(sourceId, targetId);
+            });
             if (m_batchMode) {
                 card->setCheckable(true);
                 bool allSelected = !item.members.isEmpty();
@@ -2375,6 +2555,10 @@ QWidget *ShelfPage::buildList(const QList<ShelfItem> &items, QWidget *parent)
         connect(card, &BookCard::activated, this, &ShelfPage::openInfo);
         connect(card, &BookCard::toggled, this, &ShelfPage::toggleBatchSelection);
         connect(card, &BookCard::menuRequested, this, &ShelfPage::showCardMenu);
+        card->setDropEnabled(m_collectionFilter == 0);
+        connect(card, &BookCard::cardDropped, this, [this, targetId = book.id](qint64 sourceId) {
+            handleCardDrop(sourceId, targetId);
+        });
         if (m_batchMode) {
             card->setCheckable(true);
             card->setChecked(m_batchSelected.contains(book.id));
@@ -2468,6 +2652,11 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
     Theme::polishMenu(&menu);
     QAction *infoAct = menu.addAction(L10n::ui(QStringLiteral("查看简介")));
     QAction *readAct = menu.addAction(L10n::ui(QStringLiteral("开始阅读")));
+    QAction *leaveGroupAct = nullptr;
+    if (m_collectionFilter > 0) {
+        const std::optional<Collection> cur = org.findCollection(m_collectionFilter);
+        leaveGroupAct = menu.addAction(L10n::ui(QStringLiteral("移出分组「%1」")).arg(cur ? cur->name : QString()));
+    }
     QAction *wantAct = menu.addAction(inReadingList ? L10n::ui(QStringLiteral("移出待读")) : L10n::ui(QStringLiteral("加入待读")));
     QAction *revealAct = menu.addAction(L10n::ui(QStringLiteral("在文件夹中显示")));
     menu.addSeparator();
@@ -2569,6 +2758,14 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
         emit messageRequested(inReadingList
                               ? L10n::ui(QStringLiteral("已移出待读清单：《%1》")).arg(bookTitle)
                               : L10n::ui(QStringLiteral("已加入待读清单：《%1》")).arg(bookTitle));
+    } else if (chosen == leaveGroupAct) {
+        QString error;
+        if (!org.removeBookFromCollection(m_collectionFilter, bookId, &error)) {
+            emit messageRequested(L10n::ui(QStringLiteral("移出分组失败：%1")).arg(error));
+            return;
+        }
+        emit messageRequested(L10n::ui(QStringLiteral("已把《%1》移出当前分组")).arg(bookTitle));
+        reloadKeepingScroll();
     } else if (chosen == revealAct) {
         revealInFolder(bookId);
     } else if (chosen == removeAct) {
@@ -2720,6 +2917,99 @@ void ShelfPage::showCardMenu(qint64 bookId, const QPoint &globalPos)
         refreshSidebar();
         reloadKeepingScroll();
     }
+}
+
+void ShelfPage::handleCardDrop(qint64 sourceId, qint64 targetId)
+{
+    if (!m_database || !m_database->isOpen() || sourceId == targetId)
+        return;
+    OrganizationDao org(*m_database);
+    BookDao books(*m_database);
+    auto titleOf = [&books](qint64 id) {
+        const std::optional<Book> b = books.findById(id);
+        return b ? b->title : QString();
+    };
+    QString error;
+
+    if (targetId < 0) {
+        const qint64 gid = -targetId;
+        const std::optional<Collection> targetGroup = org.findCollection(gid);
+        if (!targetGroup)
+            return;
+        const QList<qint64> existing = org.booksInCollection(gid);
+        if (sourceId > 0) {
+            if (existing.contains(sourceId))
+                return;
+            if (!org.addBookToCollection(gid, sourceId, existing.size(), QString(), &error)) {
+                emit messageRequested(L10n::ui(QStringLiteral("加入分组失败：%1")).arg(error));
+                return;
+            }
+            emit messageRequested(L10n::ui(QStringLiteral("已把《%1》加入分组「%2」"))
+                                  .arg(titleOf(sourceId), targetGroup->name));
+            reloadKeepingScroll();
+            return;
+        }
+        // 分组拖到分组上：合并到目标分组，源分组随后解散（书不会丢）
+        const qint64 sgid = -sourceId;
+        if (sgid == gid)
+            return;
+        const std::optional<Collection> sourceGroup = org.findCollection(sgid);
+        if (!sourceGroup)
+            return;
+        int order = existing.size();
+        const QList<qint64> moving = org.booksInCollection(sgid);
+        for (qint64 bookId : moving) {
+            if (existing.contains(bookId))
+                continue;
+            org.addBookToCollection(gid, bookId, order, QString(), &error);
+            ++order;
+        }
+        org.deleteCollection(sgid, &error);
+        emit messageRequested(L10n::ui(QStringLiteral("已把分组「%1」合并到「%2」"))
+                              .arg(sourceGroup->name, targetGroup->name));
+        reloadKeepingScroll();
+        return;
+    }
+
+    if (sourceId < 0) {
+        // 分组拖到单本书上：这本书被拖入该分组
+        const qint64 gid = -sourceId;
+        const std::optional<Collection> g = org.findCollection(gid);
+        if (!g)
+            return;
+        const QList<qint64> ids = org.booksInCollection(gid);
+        if (ids.contains(targetId))
+            return;
+        if (!org.addBookToCollection(gid, targetId, ids.size(), QString(), &error)) {
+            emit messageRequested(L10n::ui(QStringLiteral("加入分组失败：%1")).arg(error));
+            return;
+        }
+        emit messageRequested(L10n::ui(QStringLiteral("已把《%1》加入分组「%2」"))
+                              .arg(titleOf(targetId), g->name));
+        reloadKeepingScroll();
+        return;
+    }
+
+    // 两本单书拖到一起：新建分组收纳这两本
+    bool ok = false;
+    const QString name = PaperDialog::getText(this, L10n::ui(QStringLiteral("新建分组")),
+                                              L10n::ui(QStringLiteral("分组名称：")), &ok,
+                                              L10n::ui(QStringLiteral("新分组")));
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    Collection c;
+    c.name = name.trimmed();
+    c.kind = CollectionKind::Unordered;
+    c.parentId = 0;
+    const qint64 gid = org.createCollection(c, &error);
+    if (gid <= 0) {
+        emit messageRequested(L10n::ui(QStringLiteral("新建分组失败：%1")).arg(error));
+        return;
+    }
+    org.addBookToCollection(gid, sourceId, 0, QString(), &error);
+    org.addBookToCollection(gid, targetId, 1, QString(), &error);
+    emit messageRequested(L10n::ui(QStringLiteral("已新建分组「%1」并放入 2 本书")).arg(c.name));
+    reloadKeepingScroll();
 }
 
 void ShelfPage::revealInFolder(qint64 bookId)

@@ -142,6 +142,7 @@ private:
 
     void openInfo(qint64 bookId);
     void showCardMenu(qint64 bookId, const QPoint &globalPos);
+    void handleCardDrop(qint64 sourceCardId, qint64 targetCardId);
     void revealInFolder(qint64 bookId);
     void removeBookWithConfirm(qint64 bookId);
     const ShelfEntry *findEntry(qint64 bookId) const;
@@ -190,6 +191,10 @@ private:
     int m_minFavoriteLevel = 0;   // 动态分类：最低收藏评分（0 不限）
 
     QLabel *m_subLabel = nullptr;
+    QLabel *m_pageTitle = nullptr;
+    QPushButton *m_groupBackBtn = nullptr;
+    QPushButton *m_groupRenameBtn = nullptr;
+    QPushButton *m_groupDissolveBtn = nullptr;
     QWidget *m_canvas = nullptr;
     QWidget *m_cardsHost = nullptr;
     QVBoxLayout *m_cardsLayout = nullptr;
