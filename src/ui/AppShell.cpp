@@ -604,16 +604,6 @@ QPushButton#EpisodeViewBtn {
 QPushButton#EpisodeViewBtn:hover { color: #5c4a36; background: #f3ece0; }
 QPushButton#EpisodeViewBtn:checked { background: #f0e4d5; border-color: #e0c9ae; color: #865127; font-weight: 600; }
 QPushButton#EpisodeViewBtn:focus { outline: none; }
-QPushButton#EpisodeExpandBtn {
-    background: #fbfaf6;
-    border: 1px solid #d9cfbd;
-    border-radius: 15px;
-    color: #6b5a48;
-    font-size: 12px;
-    padding: 3px 18px;
-}
-QPushButton#EpisodeExpandBtn:hover { border-color: #b98b5e; color: #5a412a; background: #f7efe2; }
-QPushButton#EpisodeExpandBtn:pressed { background: #efe4d3; }
 QPushButton#EpisodePill {
     background: #fbf8f1;
     border: 1px solid #d9cfbd;
@@ -648,7 +638,7 @@ QPushButton#EpisodeCardBtn {
 }
 QPushButton#EpisodeCardBtn:hover { background: #efe6d8; color: #5c4a36; }
 QPushButton#EpisodeCardBtn:disabled { color: #c7bfb0; }
-QScrollArea#EpisodeCoverScroll { background: transparent; border: none; }
+QScrollArea#EpisodeCoverScroll, QScrollArea#EpisodeCardScroll { background: transparent; border: none; }
 QFrame#EpisodeCoverCard {
     background: #f3efe6;
     border: 1px solid #e6dfd2;

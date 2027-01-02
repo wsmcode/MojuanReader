@@ -181,8 +181,6 @@ private:
     QList<QPushButton *> m_episodeKindBtns;   // 分集排列方式：有序 / 无序
     QList<QPushButton *> m_episodeViewBtns;   // 分集三种展示方式：紧凑 / 卡片 / 封面
     int m_episodeViewMode = 0;                // 0 = 紧凑胶囊（默认，图一），1 = 卡片网格（图二），2 = 封面横排（图三）
-    bool m_episodeExpanded = false;           // 卡片 / 封面视图超过 10 集时是否展开全部（默认折叠）
-    bool m_episodeCollapseDecided = false;    // 本次进入该视图 / 本书时是否已判定过初始折叠状态
     qint64 m_selectedEpisodeFileId = -1;
     bool m_coverDragging = false;             // 封面横排按住拖动横向浏览
     QPoint m_coverDragStart;
