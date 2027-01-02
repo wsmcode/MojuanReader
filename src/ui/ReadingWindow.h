@@ -219,7 +219,7 @@ private:
     void setReadingBrightness(int percent);
     void setReadingContrast(int percent);
     void setStageBg(const QColor &color);
-    void setComicPage(int pageIndex, bool resetPan);
+    void setComicPage(int pageIndex, bool resetPan, int flipDir = 0);
     int nextComicTarget(int from) const;
     int prevComicTarget(int from) const;
     void jumpToEpisode(int episode);
@@ -238,11 +238,26 @@ private:
     void trimImageCache();
     void invalidateScaledCache();
     void schedulePreload();
-    void preloadAround();
+    void pumpPreload();
+    void warmScaledSpread(int page);
     void ensureScrollMetrics();
     int currentScrollPage();
     void centerScrollOnPage(int page);
     void clampScroll();
+
+    // 翻页过渡（单页 / 双页：旧页轻推淡出、新页滑入）
+    QVector<int> spreadPages(int pageIndex) const;
+    void spreadTargets(const QVector<int> &pages, QVector<QSize> *targets, double *totalW);
+    void drawSpread(QPainter &p, const QVector<int> &pages, const QPointF &offset, qreal opacity, const Palette &pal);
+    void startFlipAnimation(int fromPage, int direction);
+    void stopFlipAnimation();
+    void tickFlipAnimation();
+    bool isFlipProtectedPage(int page) const;
+
+    // 平滑滚动（小说正文 / 漫画卷轴）
+    void smoothScrollTo(double target);
+    void stopSmoothScroll();
+    void tickSmoothScroll();
 
     // ---- 小说 ----
     double currentNovelTextWidth() const;
@@ -316,6 +331,7 @@ private:
 
     // ---- 鼠标手势 ----
     bool m_draggingSlider = false;
+    double m_sliderDragRatio = 0.0;    // 拖动进度条时的目标比例（松手才真正跳页，避免拖动中反复解码卡顿）
     QPointF m_mousePos;                // 最近一次鼠标位置（进度条 hover 时用来显示预览气泡）
     bool m_stagePressed = false;
     bool m_stagePanning = false;
@@ -323,6 +339,20 @@ private:
     QPointF m_stagePressPan;
     double m_stagePressScrollPanX = 0.0;
     int m_wheelAccum = 0;
+    int m_wheelPixelAccum = 0;         // 触控板 / 高精度滚轮累计
+
+    // ---- 翻页过渡动画 ----
+    bool m_flipActive = false;
+    int m_flipFromPage = 0;
+    int m_flipDirection = 1;
+    double m_flipProgress = 0.0;
+    QElapsedTimer m_flipClock;
+    QTimer *m_flipTimer = nullptr;
+
+    // ---- 平滑滚动 ----
+    QTimer *m_scrollTimer = nullptr;
+    double m_smoothScrollTarget = 0.0;
+    bool m_smoothScrollActive = false;
 
     // ---- 漫画状态 ----
     ComicMode m_comicMode = ComicMode::Single;
@@ -348,6 +378,7 @@ private:
     double m_scrollPanX = 0.0;
     bool m_scrollMetricsDirty = true;
     bool m_preloadPending = false;
+    QList<int> m_preloadQueue;
     QSizeF m_lastCacheStageSize;
 
     // ---- 小说状态 ----

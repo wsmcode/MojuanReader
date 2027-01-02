@@ -707,3 +707,10 @@ git -C F:\my\MojuanReader diff               # 看未提交改动
   - **自动化测试**：新增 `tests/cache_tests.cpp` / `MojuanCacheTests`，覆盖首次加载入缓存、二次读取命中同一底层数据不重复解码、替换文件后失效重载、缺失 / 损坏文件不缓存、清空后计数与占用归零；CMake 注册 `cache_tests` 到 CTest。
   - **CI**：新增 `.github/workflows/ci.yml`，在 `windows-latest` 的 MSYS2 MINGW64 环境安装 GCC / CMake / Ninja / Qt6 / zlib，Release 配置构建后以 `QT_QPA_PLATFORM=offscreen` 运行全部 4 组 CTest（`data_tests / import_tests / reading_tests / cache_tests`）。
   - **验证**：本地 `ctest` 4/4 全过；`MojuanCacheTests` 输出 4 passed（含 init / cleanup）；Release 构建实机启动阅读页与书架页，封面显示与缓存命中前一致。
+
+- 阅读窗口体验优化（「编辑漫画」前）：
+  - **进度条拖动不卡顿**：按住 / 拖动进度条只更新滑块位置与目标页码气泡（`m_sliderDragRatio`），不改页、不解码；松手才 `seekToRatio` 真正跳页并触发短过渡。拖动期间不自动隐藏浮层；单击进度条同样在松手时生效，保持「先看目标、确认再跳」的预览语义。
+  - **漫画翻页过渡**：单页 / 双页翻页改为 190ms ease-out 过渡（`m_flipTimer` + `QElapsedTimer` 按真实时间计进度）：旧页留在底层保持不透明并轻让 5.5% 舞台宽，新页从翻页方向滑入并淡入，全程不透出舞台底色闪白；支持正向 / 反向及快速连翻打断重启。重构 `paintComic` 的排版为 `spreadPages / spreadTargets / drawSpread` 复用，翻页期间原图缓存与缩放缓存共同保护旧页、避免动画中途被淘汰重算。
+  - **预加载更温和**：原图预加载由「一次同步解码后续 4 页」改为 `m_preloadQueue` 逐页处理（每页间隔 20ms），并暂停在翻页动画 / 平滑滚动期间，避免抢 GUI 线程掉帧；补上往前预载 1~2 页，缩放缓存从 4 条增到 6 条并改为 LRU（命中移到队尾）；只对前后相邻的一组页做 `SmoothTransformation` 预缩放，更远页只预载原图，减少无谓的大图缩放卡顿。
+  - **平滑滚动与输入**：小说正文一屏滚动 / 滚轮滚动、漫画卷轴模式的滚轮 / 翻页键滚动都改为 60fps 指数缓动（`m_scrollTimer`，约 0.3 每帧逼近目标，离目标越远越快、临近收住）；支持触控板 / 高精度滚轮的 `pixelDelta`（小说 / 卷轴按像素滚，分页漫画累计 90px 翻一页）；新增鼠标侧键（后退 / 前进）翻页 / 滚一屏。
+  - **验证**：`ctest` 4/4 全过（data / import / reading / cache）；Release 实机打开《Ubunchu》双页（4–5 / 12）点右侧翻页，40ms 截图可见旧页从左让位、新页滑入淡入，190ms 已落定到 6–7；拖进度条从第 6–7 页拖到 75%，拖动中画面仍是 6–7 而气泡显示「第 1 集 · 第 10–11 页 · 75%」，松手 250ms 后落到 10–11 页；设置面板切卷轴模式后滚轮滚动正常；《雾港来信》滚轮 / 跨章正常。测完关闭应用，已用备份还原开发书库与 `reading/mode=double`。
