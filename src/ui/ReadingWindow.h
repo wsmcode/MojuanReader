@@ -19,6 +19,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include <atomic>
 #include <memory>
 
 class AppSettings;
@@ -180,15 +181,6 @@ private:
         int toneCt = -1;
         QColor toneBg;
     };
-    /** 分段进度条中的一集（段宽按集内页数占全书页数的比例分配） */
-    struct ComicProgressSegment
-    {
-        int episode = -1;
-        int start = 0;
-        int count = 0;
-        double x = 0.0;
-        double width = 0.0;
-    };
     /** 后台渲染任务回传结果（纯数据，可跨线程传递） */
     struct PagedRenderResult
     {
@@ -199,6 +191,9 @@ private:
         QVector<QSize> nativeSizes;
         QImage image;
         QSizeF logicalSize;
+        double zoom = 1.0;      // 本张底图实际按哪个缩放渲染（不能读处理结果时的 m_zoom，缩放可能已变）
+        int gap = 0;
+        qreal dpr = 1.0;
         bool failed = false;
         bool preload = false;
     };
@@ -292,9 +287,8 @@ private:
                            const QString &valueText, const Palette &pal) const;
     QString progressBubbleText(double ratio) const;
     ComicProgressTarget comicProgressTarget(double ratio) const;
-    QVector<ComicProgressSegment> comicProgressSegments() const;
-    ComicProgressTarget comicTargetFromSegments(const QVector<ComicProgressSegment> &segs, double ratio) const;
     double comicProgressBarRatioForCurrent() const;
+    int progressCurrentPage() const;
     QString pageLabelForSpread(int start) const;
     void drawStageLoading(QPainter &p, bool withText, const Palette &pal) const;
     void drawLoadingIndicator(QPainter &p, const QString &text, const Palette &pal) const;
@@ -359,6 +353,7 @@ private:
     void submitPagedRender(int start, bool preload);
     void submitScaledRender(int page, const QSize &target, bool preload);
     void submitThumbRender(int key, const QVector<int> &pages);
+    void releaseRenderPools();
     void handlePagedResult(const PagedRenderResult &r);
     void handleScaledResult(const ScaledRenderResult &r);
     void handleThumbResult(const ThumbRenderResult &r);
@@ -497,6 +492,8 @@ private:
 
     // ---- 后台漫画页面渲染 ----
     std::shared_ptr<const ComicSeries> m_renderSeries;
+    std::shared_ptr<std::atomic_bool> m_cancelFlag; // 关闭窗口时置位：后台任务尽快放弃，不再占用 CPU
+    std::shared_ptr<std::atomic<quint64>> m_taskEpoch; // 当前有效渲染 epoch：缩放/布局变化后，旧 epoch 的排队任务直接放弃，不堵塞线程池
     QThreadPool *m_renderPool = nullptr;    // 当前页 / 可见页：2 线程（双页可并行解码）
     QThreadPool *m_preloadPool = nullptr;   // 邻近页预加载：1 线程，绝不挤占前台
     QThreadPool *m_thumbPool = nullptr;     // 进度条缩略图：1 线程
